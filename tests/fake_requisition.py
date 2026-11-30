@@ -13,6 +13,12 @@ tested end to end without the real server (which the tests must not write to):
 * execute: members, not_after window, nonce claim and exact retry by
   body digest, binding, display digest, single spend LAST
   on the allow path, the signed decision and its response;
+* the release (Requisition's execute API, read 2026-11-24): every 200 answer of an execute, allow
+  or deny, carries two UNSIGNED wrapper members beside the signed decision: ``release_id`` (the nonce claim's id,
+  which is also the decision's SIGNED ``subject_id``) and ``replayed``, a boolean: ``false`` on the one answer that
+  created the claim, ``true`` on every later answer of it (an exact retry, which returns the same signed bytes).
+  A refusal with an error body (409 ``nonce_reused_with_different_body``, ``decision_superseded``, ...) carries
+  neither;
 * records: the lab labels and key id (bin/lab-verify DEV_KEY_IDS), Ed25519
   over the signed payload's bytes, receipt_hash = SHA-256 of them;
 * the chain (Requisition's lab as of 2026-11-09): every record is appended to its ``chain_scope``
@@ -545,7 +551,9 @@ class FakeRequisition:
                 exp = parse_instant(json.loads(found["record"]["signed_payload"])["metadata"]["exp"]) if found else None
                 if self.force_deny or row is None or row.get("revoked") or exp is None or now >= exp:
                     return 409, {"error": "decision_superseded"}, None
-            return 200, self._tampered(self._with_cosignature(dict(stored), stored["decision"])), None
+            # the exact retry: the stored answer, byte for byte, released again as a replay
+            return 200, self._tampered(self._release(self._with_cosignature(dict(stored), stored["decision"]),
+                                                     claim["id"], True)), None
         verdict, code = "allow", None
         found = self.statements.get(body["statement_id"])
         if self.force_deny:
@@ -597,8 +605,16 @@ class FakeRequisition:
         }
         if "decision" in self.mldsa87_kinds:  # the AgentReceipt form beside the envelope
             response["receipt"] = self.agent_receipt_form(record)
-        self.claims[(self.caller_id, body["nonce"])] = {"digest": digest, "response": response}
-        return 200, self._tampered(self._with_cosignature(dict(response), record)), None
+        self.claims[(self.caller_id, body["nonce"])] = {"digest": digest, "response": response, "id": claim_id}
+        # the answer that created the claim: the only one that is replayed: false
+        return 200, self._tampered(self._release(self._with_cosignature(dict(response), record), claim_id, False)), None
+
+    @staticmethod
+    def _release(answer, claim_id, replayed):
+        """Requisition's release members: the nonce claim this answer belongs to and whether it is a later answer of
+        it. Unsigned wrapper members, merged last; the signed ``decision`` is the same on every answer."""
+        assert isinstance(replayed, bool)
+        return {**answer, "release_id": claim_id, "replayed": replayed}
 
     def _tampered(self, answer):
         return self.response_tamper(dict(answer)) if self.response_tamper else answer

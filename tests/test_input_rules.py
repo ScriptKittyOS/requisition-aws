@@ -42,6 +42,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from requisition_aws import interceptor as icp
+from requisition_aws.caller import LegacySessionCaller
 from requisition_aws.client import loads_strict
 from requisition_aws.keys import KeyError_, KeyRegistry
 from requisition_aws.mcp_target import serve
@@ -208,7 +209,7 @@ def test_real_keys_are_acceptable_and_low_y_mixed_order_points_are_not():
 ], ids=lambda v: v.hex() if isinstance(v, bytes) else "")
 def test_from_bytes_skips_the_key_and_keeps_the_others(raw, what):
     good = Ed25519PrivateKey.generate()
-    registry = KeyRegistry.from_bytes(key_file(("bad", raw), ("good", raw_public(good))))
+    registry = KeyRegistry.from_bytes(key_file(("bad", raw), ("good", raw_public(good))), accept_signers=None)
     assert registry.algorithm("bad") is None, what
     assert registry.verify(envelope("bad", SIG_IDENTITY)) is False
     assert registry.algorithm("good") == "ed25519"
@@ -216,7 +217,7 @@ def test_from_bytes_skips_the_key_and_keeps_the_others(raw, what):
 
 
 def test_the_identity_key_no_longer_verifies_r_identity_s_zero_for_any_message():
-    registry = KeyRegistry.from_bytes(key_file(("id", enc(1, 0)), ("id-retired", enc(P + 1, 0))))
+    registry = KeyRegistry.from_bytes(key_file(("id", enc(1, 0)), ("id-retired", enc(P + 1, 0))), accept_signers=None)
     for key_id in ("id", "id-retired"):
         for payload in ("anything", "{\"decision\":\"allow\"}"):
             assert registry.verify(envelope(key_id, SIG_IDENTITY, payload)) is False
@@ -232,9 +233,9 @@ def test_the_key_file_is_read_with_the_strict_loader():
     good = raw_public(Ed25519PrivateKey.generate())
     one = key_file(("k", good)).decode()
     with pytest.raises((KeyError_, ValueError)):
-        KeyRegistry.from_bytes(('{"entries":[],' + one[1:]).encode())  # "entries" twice: never "the last one"
+        KeyRegistry.from_bytes(('{"entries":[],' + one[1:]).encode(), accept_signers=None)  # "entries" twice: never "the last one"
     with pytest.raises((KeyError_, ValueError)):
-        KeyRegistry.from_bytes(one.replace('"active"', "NaN").encode())
+        KeyRegistry.from_bytes(one.replace('"active"', "NaN").encode(), accept_signers=None)
 
 
 # --- 4. ambiguous credentials and session headers -------------------------------------------------
@@ -253,7 +254,7 @@ def test_a_second_credential_in_any_case_is_no_caller_key(sigv4_caller, sic, fak
 @pytest.mark.parametrize("first, second", [("Mcp-Session-Id", "mcp-session-id"), ("mcp-session-id", "MCP-SESSION-ID")])
 def test_the_legacy_session_lookup_refuses_two_case_variants(gate, fake, first, second):
     for a, b in ((first, second), (second, first)):
-        interceptor = build_ic(gate)  # the default source: legacy_session
+        interceptor = build_ic(gate, LegacySessionCaller(acknowledged=True))  # the acknowledged legacy source
         ev = call_event(sigv4(AKID_A), 1, modern=False)
         headers = ev["mcp"]["gatewayRequest"]["headers"]
         headers[a], headers[b] = "mcp-session-a", "mcp-session-b"
@@ -261,7 +262,8 @@ def test_the_legacy_session_lookup_refuses_two_case_variants(gate, fake, first, 
         assert error["code"] == icp.FAIL_CLOSED and error["data"]["code"] == "caller_identity_absent"
         assert requisition_calls(fake) == []
     single = call_event(sigv4(AKID_A), 1, modern=False, session="mcp-session-a")
-    assert "request_id" in body_of(build_ic(gate).handle(single))["result"]["_meta"]["requisition"]
+    legacy_ic = build_ic(gate, LegacySessionCaller(acknowledged=True))
+    assert "request_id" in body_of(legacy_ic.handle(single))["result"]["_meta"]["requisition"]
 
 
 def test_a_mcp_standard_header_twice_on_the_target_is_a_header_mismatch(target, fake):

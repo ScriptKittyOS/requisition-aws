@@ -108,9 +108,9 @@ def _a_message_openssl_accepts():
 
 def test_a_record_signed_by_a_mixed_order_key_is_not_verified_by_the_gate():
     registry, envelope = _a_message_openssl_accepts()
-    keys = KeyRegistry.from_bytes(json.dumps(registry).encode())
+    keys = KeyRegistry.from_bytes(json.dumps(registry).encode(), accept_signers=None)
     assert keys.verify(envelope) is False  # the key is never held
-    assert keys.check(envelope) == "unknown_key"
+    assert keys.check(envelope) == "registry_missing_key"
 
 
 def test_verify_chain_refuses_the_mixed_order_key_by_name_not_as_a_bad_signature(tmp_path):
@@ -118,7 +118,7 @@ def test_verify_chain_refuses_the_mixed_order_key_by_name_not_as_a_bad_signature
     (tmp_path / "keys.json").write_text(json.dumps(registry))
     (tmp_path / "export.json").write_text(json.dumps({"records": [envelope]}))
     done = subprocess.run([sys.executable, "-I", str(ROOT / "bin" / "verify_chain.py"), "--registry", str(tmp_path / "keys.json"),
-                           "--export", str(tmp_path / "export.json"), "--json"], capture_output=True, text=True, timeout=300)
+                           "--export", str(tmp_path / "export.json"), "--json", "--accept-signer", "any"], capture_output=True, text=True, timeout=300)
     assert [f["code"] for f in json.loads(done.stdout)["failures"]] == ["key_not_prime_order"], done.stdout
 
 
@@ -175,7 +175,7 @@ def test_a_non_canonical_r_that_the_released_verifier_accepts_is_refused_by_veri
     (tmp_path / "keys.json").write_text(json.dumps(registry))
     (tmp_path / "export.json").write_text(json.dumps({"records": [envelope]}))
     done = subprocess.run([sys.executable, "-I", str(ROOT / "bin" / "verify_chain.py"), "--registry", str(tmp_path / "keys.json"),
-                           "--export", str(tmp_path / "export.json"), "--json"], capture_output=True, text=True, timeout=300)
+                           "--export", str(tmp_path / "export.json"), "--json", "--accept-signer", "any"], capture_output=True, text=True, timeout=300)
     assert [f["code"] for f in json.loads(done.stdout)["failures"]] == ["signature_invalid"], done.stdout
 
 
@@ -191,5 +191,5 @@ def test_the_gate_checks_the_signature_encoding_itself_not_only_through_the_back
             return type("K", (), {"verify": staticmethod(lambda signature, data: None)})()
 
     monkeypatch.setattr(backend, "Ed25519PublicKey", AcceptsAnything)
-    keys = KeyRegistry.from_bytes(json.dumps(registry).encode())
+    keys = KeyRegistry.from_bytes(json.dumps(registry).encode(), accept_signers=None)
     assert keys.check(envelope) == "signature_invalid"

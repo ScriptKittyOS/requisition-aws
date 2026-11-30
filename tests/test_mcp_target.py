@@ -34,11 +34,12 @@ CLIENT_META = {"io.modelcontextprotocol/protocolVersion": MODERN,
 def make_target(server, tmp_path, clock, *, tools=None, keys=True, **kw):
     client = Client(server.base_url, server.credential, server.principal, timeout=5)
     gate = Gate(client, Store(str(tmp_path / "store.json"), clock=clock), approval_base_url="http://127.0.0.1:4000",
-                keys=KeyRegistry.from_bytes(client.keys()) if keys else None, clock=clock)
+                keys=KeyRegistry.from_bytes(client.keys(), accept_signers=None) if keys else None, clock=clock)
     reg = ToolRegistry()
     reg.register(TOOL, ACT_TYPE, SEED_SCHEMA)
     ledger = Ledger(str(tmp_path / "ledger.jsonl"))
     events = []
+    kw.setdefault("allow_legacy_session_caller", True)  # one caller, acknowledged; a caller_header overrides it
     target = McpTarget(gate, reg, tools or {TOOL: refund_tool(ledger)}, target_id="target-test",
                        agent_name="agentcore-gateway", session="sess-1",
                        on_event=lambda k, d: events.append((k, d)), **kw)
@@ -285,7 +286,7 @@ def test_a_signed_deny_does_not_run(target, fake):
 
 def test_an_allow_signed_by_another_key_does_not_run(fake, tmp_path, clock):
     t, ledger, _ = make_target(fake, tmp_path, clock)
-    t.gate.keys = KeyRegistry.from_bytes(json.dumps(FakeRequisition(now=clock.now).registry).encode())
+    t.gate.keys = KeyRegistry.from_bytes(json.dumps(FakeRequisition(now=clock.now).registry).encode(), accept_signers=None)
     call(t, 1)
     fake.approve(next(iter(fake.requests)))
     status, body = call(t, 2)

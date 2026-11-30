@@ -3,7 +3,7 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """bin/lab-verify -- check a Requisition lab record offline. It never reports trust.
 
-    python3 -I bin/lab-verify --receipt RECORD.json --registry LAB-KEYS.json --act-hash HEX [--accept-signer LABEL]... [--cosignature-checked-by-caller] [--at TIME]
+    python3 -I bin/lab-verify --receipt RECORD.json --registry LAB-KEYS.json --act-hash HEX [--accept-signer LABEL]... [--allow-classical-only] [--at TIME]
         [--checkpoint NOTE --inclusion-proof PROOF.json --witness-policy POLICY [--held-size N --held-root ROOT |
          --held-state FILE [--write-held-state]] [--consistency-proof PROOF.json]
          [--key-transition RECORD.json [--held-to-transition-proof PROOF.json]]]
@@ -16,19 +16,21 @@ under "statement". LAB-KEYS.json is the lab key file (mix requisition.lab.keygen
 WHAT A LAB RECORD IS, AND WHY THIS NEVER SAYS "VERIFIED". A lab record is a legacy agent_receipt.v1
 receipt signed by a lab key: a DEV key held in the app's environment, or a lab KMS key (below).
 The best it can be is DEGRADED (lab): a lab key, legacy
-format, not a trust root. So a record that passes every check here exits 5 (on the Ed25519 path a CEASE
-record, which authorises nothing, exits 0; on the ML-DSA-87 path, where no signature is checked, 7: see EXIT
-CODES), and the unchanged verifier's exit 0 is never quoted without this verdict.
+format, not a trust root. So a record that passes every check here exits 8, a status of its own that no refusal
+shares (on the Ed25519 path a CEASE record, which authorises nothing, exits 0; on the ML-DSA-87 path, where no
+signature is checked, 7: see EXIT CODES), and the unchanged verifier's exit 0 is never quoted without this verdict.
 
 THE TWO PATHS, chosen by the lab key file's entry for the record's key_id (its "algorithm"; an entry
 without one, or with any other value, is refused: default deny):
 
   * ed25519 -- the record goes, as read, to the UNCHANGED stdlib verifier
     bench/holytrinity-v2/verifier/verify_receipt.py (released by tag; this file never edits or
-    copies it), run as a stranger runs it: python3 -I verify_receipt.py --receipt --registry. Any
-    verdict of its other than exit 0 is passed through UNCHANGED, its exit and its words, so its
+    copies it), run as a stranger runs it: python3 -I verify_receipt.py --receipt --registry
+    --allow-classical-only (this file judges the post-quantum expectation itself). Any verdict of its other than
+    exit 0, and other than cosignature_stripped (its last refusal: this file then makes its own checks and refuses
+    the record lab_cosignature_stripped), is passed through UNCHANGED, its exit and its words, so its
     codes stay its own (registry_missing_key for a production record checked against the lab key
-    file). On its exit 0 the lab checks below run, and a record that passes them exits 5
+    file). On its exit 0 the lab checks below run, and a record that passes them exits 8
     lab_dev_key, or lab_kms_key when a lab KMS key signed it (a CEASE record: exit 0).
   * mldsa87 -- verify_receipt.py is NOT run: it checks Ed25519 only, by its own rule (its
     THE RULE THIS FILE BOUNDS), and requires a 32-byte key. Python's standard library has no
@@ -42,11 +44,20 @@ A record whose key_id the key file does not name, or names twice, goes to the un
 on either path: those are its trust questions, answered in its words.
 
 THE KEY RULE. One rule for when a key may sign
-(lib/autonomous_agency/authority/execute_api/lab_key_rule.ex is its text; lab/requisition_key_rule_vectors.v1.json
-its vectors, run against this file by test/autonomous_agency_web/v1/lab_verify_key_rule_test.exs): a key is refused
+(the issuing system's key rule is its text; its key rule vectors, requisition_key_rule_vectors.v1.json, are run
+against this file by the issuing system's tests): a key is refused
 if it is compromised or revoked (key_revoked), if its status is not active or retired (key_status_unusable), if its
 window is unreadable, if the record's signed occurred_at is unreadable, or if occurred_at is outside
-valid_from <= occurred_at < valid_to (key_not_valid_at_signing); a retired key verifies exactly its own window.
+valid_from <= occurred_at < valid_to (key_not_valid_at_signing); a retired key verifies exactly its own window. ONE
+PUBLIC KEY, ONE STANDING: the rule is applied to every entry of the key file that holds the record's entry's public key
+(key_standing_of_entries), and the strictest answer is the key's: one public key under two ids takes the strictest
+standing of its entries. THE KEY FILE IS ONE TRUST ROOT (default deny): every entry of the key file other than the
+record's must pass its own form (an object; a key_id that is text; a public_key that is canonical base64 of its
+algorithm's length, 32 bytes for ed25519 and 2,592 for mldsa87; a public_key_fingerprint that is the SHA-256 of those
+bytes; a valid_from that is an instant and a valid_to that is null or an instant), else the key file is refused as a
+whole (lab_key_file_malformed, exit 5), on both paths, before the key rule: no entry is dropped in silence, so a
+compromised entry in a form this file does not read never leaves its key's standing. The record's own entry is judged
+by its own checks (on the Ed25519 path, verify_receipt.py's).
 This file applies the rule ITSELF, once (apply_key_rule), on both paths and BEFORE the unedited verify_receipt.py,
 which does not know a signer and treats a retired key with no valid_to as open-ended (lab_key_revoked,
 lab_key_status_not_active, lab_key_window_unreadable, lab_signed_instant_unreadable, lab_key_not_valid_at_signing,
@@ -57,8 +68,10 @@ read as a JSON object gets no key rule; it never passes (checks 4 and 5), and on
 answer of verify_receipt.py other than exit 0 is passed through, exit 6 included.
 --accept-signer LABEL (repeatable, never empty: an empty accepted-signers set is a configuration error) is the relying
 party's policy: a record whose key file entry's signer is not one of the labels is refused lab_signer_not_accepted.
-Without it any signer verifies: --accept-signer kms makes KMS custody bound what verifies (the dev
-keys are exportable). The inputs are read STRICTLY: a duplicated member, NaN/Infinity, a number outside the
+ONE DEFAULT ACCEPT SET: without it the set is kms alone (KMS custody bounds what verifies; the dev keys are
+exportable), so a development key's record is refused lab_signer_not_accepted unless --accept-signer dev is given
+(since 0.3.0; before, any signer verified). --accept-signer any accepts every signer, a key file entry with no signer
+included; any beside a label is a usage error. Every pass of this file is a lab pass (exit 8) whatever is accepted. The inputs are read STRICTLY: a duplicated member, NaN/Infinity, a number outside the
 double range, a byte-order mark, bytes that are not UTF-8, nesting deeper than 64 containers or an integer outside
 +-(2^53-1) are refused (exit 2); verify_receipt.py is handed only bytes this file has already read.
 
@@ -70,18 +83,40 @@ the one carried beside the record and the one the signed bytes announce (one lin
 its key id and the signer and algorithm the key file given states for that key id; when the key file does not name
 the key id exactly once, or there is none, the line says the signer is unknown. A key id is printed escaped and only
 up to 128 characters. On the ML-DSA-87 path, where this file checks no signature at all, the same lines are printed
-for a record that has a co-signature. The exit code is unchanged. A caller that checks the co-signature itself (verify_offline.py)
-passes --cosignature-checked-by-caller and these lines are not printed: they would sit inside that caller's PASS, which did check it.
+for a record that has a co-signature. The exit code is unchanged. These lines are printed whoever runs this file: a
+caller that checks the co-signature itself (verify_offline.py) shows them as this file's answer and says, in its own
+words, what it checked. No flag of this file silences them, and none lifts a refusal below.
+POST-QUANTUM BY POLICY (PQ-EXPECT) AND A STRIPPED CO-SIGNATURE, as verify_offline.py applies them, whoever runs this
+file: a record whose signed metadata.cosign.status is "signed"
+and that carries no co-signature beside the envelope (a member "cosignature" that is an object whose signature, key_id,
+signed_payload and receipt_hash are text; null, empty or another type is none) was stripped (lab_cosignature_stripped,
+exit 5); and when
+the key file holds any entry whose algorithm is mldsa87, an ML-DSA-87 signature over the record is expected, which this
+file does not compute: an Ed25519 record that carries a co-signature is answered not checked (exit 7,
+lab_signature_unchecked_mldsa87), one that carries none lab_pq_missing (exit 5). --allow-classical-only lifts the
+expectation (not the stripped check). Both are judged after every other check, so they never hide a refusal.
 
 THE CHECKS, in order (an accusation needs standing, so it waits until the key file names the key):
-  1. the inputs: two readable JSON files, the envelope's four fields strings, an act hash given;
-  2. the key file's entry for the key_id, exactly one (else the verifier, above), its algorithm;
-  3. receipt_hash is the SHA-256 of signed_payload, compared here before anything else accuses the
+  1. the inputs: two readable JSON files, the envelope's signed_payload, signature and key_id strings, an act hash
+     given; THE KEY FILE FORM: every object in the key file's entries names its algorithm exactly ed25519 or mldsa87,
+     else the key file is not read (usage, exit 2, "verdict_code: lab_key_algorithm_unknown"), whichever entry the
+     record names, so a misspelt algorithm never switches the post-quantum expectation off;
+  2. the key file's entry for the key_id, exactly one (else the verifier, above);
+  3. receipt_hash is text (else lab_receipt_hash_missing, exit 1) and is the SHA-256 of signed_payload, compared here
+     before anything else accuses the
      record: the unchanged verifier reads the signed occurred_at first, so a one-byte change that
      breaks the JSON or the instant reaches it as a trust refusal (exit 5), and every one-byte change
      of signed_payload must exit 1;
-  4. THE KEY RULE (above), then the path's own check: the Ed25519 key material and the verifier
-     (ed25519), or the entry's fingerprint, key length and the signature's form (mldsa87);
+  4. THE KEY FILE IS ONE TRUST ROOT (above: every other entry passes its own form, else lab_key_file_malformed), THE
+     KEY RULE (above), then the path's own check: the Ed25519 key material and the verifier
+     (ed25519), or the entry's fingerprint, key length and the signature's form (mldsa87), and then, on the
+     ML-DSA-87 path where no verifier runs, the signed bytes read by the reading rule (else
+     lab_signed_payload_unreadable) and every member the record displays beside its envelope compared with the
+     signed member of the same name, by type and value, as verify_receipt.py compares them on the Ed25519 path
+     (else lab_displayed_field_mismatch; a displayed member the signed bytes do not carry is ignored);
+     then, on both paths, THE FAMILY: a record whose signed metadata.profile is present and is not lab, or whose
+     signed receipt_type is requisition.<kind>.v<N> (N from 1) and not a lab kind, is of a family this release
+     does not read: lab_record_family_unsupported (exit 5), not judged, never accused;
   5. the signed payload is a JSON object whose receipt_type is a lab kind (requisition.lab.), or an
      effector allow's (receipt_type the act type, subject_type effector, signed
      metadata.record_kind requisition.lab.decision.v0);
@@ -111,8 +146,9 @@ THE CHECKS, in order (an accusation needs standing, so it waits until the key fi
      can check.
 
 A RECORD SIGNED BY A LAB KMS KEY is checked exactly as above on its path. A record that passes
-is still DEGRADED (lab): on the Ed25519 path it exits 5 with verdict_code lab_kms_key (the
-record's signed signer is kms; lab_dev_key is a signer-dev record's only;
+is still DEGRADED (lab): on the Ed25519 path it exits 8 with verdict_code lab_kms_key (the
+record's signed signer is kms and every entry of the key file that holds its public key says signer kms: A KMS PASS;
+any other pass is lab_dev_key;
 a CEASE exits 0 there, lab_recorded_no_authority, as for a dev key),
 on the ML-DSA-87 path 7 with lab_signature_unchecked_mldsa87 as for any record there. The message says
 ONLY what this file can establish offline: the record was signed by a lab key the
@@ -121,15 +157,21 @@ pinned public key (on the ML-DSA-87 path: by mix requisition.lab.verify_mldsa87,
 the private key is held in AWS KMS and never exported is the key file's statement, not checked.
 
 EXIT CODES: 0 (on the Ed25519 path, a CEASE record that passed: RECORDED (no authority),
-lab_recorded_no_authority), 5 (a lab record that passed with its Ed25519 signature checked: lab_dev_key or
-lab_kms_key; or a trust refusal: the verifier's; on either path lab_key_revoked,
+lab_recorded_no_authority), 8 (a lab record that passed with its Ed25519 signature checked: lab_dev_key or
+lab_kms_key; a status of its own, so a caller that branches on the status never takes a pass for a refusal), 5 (a
+trust refusal: the verifier's; on either path lab_key_revoked,
 lab_key_status_not_active, lab_key_window_unreadable, lab_signed_instant_unreadable, lab_key_not_valid_at_signing
 (THE KEY RULE) or lab_signer_not_accepted (--accept-signer); lab_key_not_prime_order (the Ed25519 key material);
-lab_key_fingerprint_mismatch or lab_key_public_key_malformed (the ML-DSA-87 entry); or lab_verifier_unavailable),
-1 (a refusal of the record, or of an entry whose algorithm is absent or not known: every other lab_ code), 2 (usage),
+lab_record_family_unsupported (THE FAMILY, check 4); lab_helper_hash_mismatch (HELPER-PIN: the verify_receipt.py
+beside this file is not the one of this release, or is absent; judged right after the arguments);
+lab_key_fingerprint_mismatch or lab_key_public_key_malformed (the ML-DSA-87 entry); lab_key_file_malformed (THE KEY
+FILE IS ONE TRUST ROOT); lab_pq_missing or
+lab_cosignature_stripped (POST-QUANTUM BY POLICY, above); or lab_verifier_unavailable), 1 (a refusal of the record:
+every other lab_ code), 2 (usage; THE KEY FILE FORM's ends with "verdict_code: lab_key_algorithm_unknown"),
 7 (on the ML-DSA-87 path, a record whose bytes, binding and labels check out and whose signature this file did NOT
-check: lab_signature_unchecked_mldsa87; no flag changes it), and whatever else the unchanged verifier answered, passed
-through (1, 2, 5 or 6). Every exit-0, exit-1, exit-5 and exit-7
+check, and on the Ed25519 path a record whose expected post-quantum co-signature this file did NOT check:
+lab_signature_unchecked_mldsa87; no flag but --allow-classical-only, on the Ed25519 path, changes it), and whatever else the unchanged verifier answered, passed
+through (1, 2, 5 or 6). Every exit-0, exit-1, exit-5, exit-7 and exit-8
 answer of this file, and every exit-1 or exit-5 verdict of the verifier, ends with one line
 "verdict_code: <code>". Codes of this file are its own, each lab_-prefixed,
 sharing no spelling with the verifier's, a step-0 code or a DenialTaxonomy code.
@@ -145,17 +187,19 @@ was open at that instant. No exit depends on a time. On
 the ML-DSA-87 path this file checked no signature, so it prints UNCHECKED_LINE in the sentence's place, reports no
 deadline and compares no time.
 
-LOG CHECKPOINTS (bench/holytrinity-v2/verifier/CHECKPOINTS.md). The checkpoint flags are handed, as given, to
-verify_receipt.py on the Ed25519 path, which checks the record against a checkpoint of the evaluation environment's
+LOG CHECKPOINTS (CHECKPOINTS.md, beside verify_receipt.py). The checkpoint flags but --write-held-state are handed,
+as given, to verify_receipt.py on the Ed25519 path, which checks the record against a checkpoint of the evaluation environment's
 log: its inclusion under a checkpoint the log key and the witnesses of the relying party's policy signed, not older
 than the tree size the relying party holds. Its refusals (exit 5, checkpoint_ codes) are passed through unchanged, as
 every verdict of it is. On its exit 0 this file requires its line "log checkpoint: all checks held: ..." (else
 lab_verifier_unavailable) and prints its "log checkpoint:" lines in its own verdict. On the ML-DSA-87 path no
 verify_receipt.py runs, so a record there given the checkpoint flags is refused lab_checkpoint_unchecked_mldsa87
-(exit 5): its log checkpoint is not checked by this file.
+(exit 5): its log checkpoint is not checked by this file. --write-held-state is never handed on: this file writes the
+--held-state file itself, only once every check of its own held (a lab pass, or a CEASE recorded), by HELD-STATE (one
+text with verify_receipt.py's: never lowered, never in place, under a lock file, after a second read).
 
 STANDARD LIBRARY ONLY, AND THE IMPORT LIST BELOW IS THE WHOLE OF WHAT THIS FILE MAY REACH; a test
-pins it exactly (test/autonomous_agency_web/v1/lab_verify_pins_test.exs). Nothing here signs, and
+pins it exactly (a pin test of the issuing system). Nothing here signs, and
 nothing here verifies a signature itself.
 """
 
@@ -168,6 +212,11 @@ import sys
 import tempfile
 
 EXIT_LAB, EXIT_REFUSED, EXIT_USAGE = 5, 1, 2
+# A lab record that passed every check with its Ed25519 signature checked (lab_dev_key, lab_kms_key): DEGRADED, never
+# trust, and a status of its own, which no refusal shares (EXIT_LAB is the status of the trust refusals)
+EXIT_LAB_PASS = 8
+# ONE DEFAULT ACCEPT SET: the signers accepted when the relying party names none (--accept-signer)
+DEFAULT_ACCEPT_SIGNERS = frozenset({"kms"})
 # A record on the ML-DSA-87 path whose signature this file did not check: a status of its own, neither a pass's nor 0,
 # so that no caller branching on the status takes "not checked" for "checked" (default deny)
 EXIT_UNCHECKED = 7
@@ -184,6 +233,12 @@ VERIFIER = os.path.join(
     "verify_receipt.py",
 )
 
+# HELPER-PIN: the SHA-256 of the verify_receipt.py this file runs, judged right after the arguments and before any file is
+# read; a file there with other bytes, or none, is lab_helper_hash_mismatch (exit 5), never run. A planted
+# verify_receipt.py beside this file would otherwise decide its verdict. lab_verify_pins_test compares it with the tree's
+# file, so a change to verify_receipt.py changes this pin in the same commit.
+VERIFY_RECEIPT_SHA256 = "ea511d6d8b5c7853745b535e03af68e0caa78a891be6f5fac5392db63f5a3c93"
+
 ENVELOPE = ("signature", "key_id", "signed_payload", "receipt_hash")
 
 # The log checkpoint's flags, handed to verify_receipt.py as given (LOG CHECKPOINTS, above), and the line by which it
@@ -192,8 +247,8 @@ CHECKPOINT_FLAGS = ("--checkpoint", "--inclusion-proof", "--witness-policy", "--
                     "--consistency-proof", "--key-transition", "--held-state", "--held-to-transition-proof")
 CHECKPOINT_HELD = "log checkpoint: all checks held: inclusion, witness quorum, not older than the held size"
 
-# LabSigner's seat table (lib/autonomous_agency/authority/execute_api/lab_signer.ex, seats/0). A
-# named second copy: lab_verify_pins_test.exs fails when the two differ.
+# LabSigner's seat table (the issuing system's lab signer, seats/0). A named second copy: a pin test of the issuing
+# system fails when the two differ.
 DEV_KEY_IDS = {
     "ed25519": "requisition_lab_dev_ed25519_v0",
     "mldsa87": "requisition_lab_dev_mldsa87_v0",
@@ -208,7 +263,7 @@ LABELS = {
     "hands": "one-person",
 }
 
-# Hands.values/0 (lib/autonomous_agency/authority/execute_api/hands.ex), the values the hands label is derived to: the
+# Hands.values/0 (the issuing system's hands label), the values the hands label is derived to: the
 # hands values a lab record may sign, weakest first. LABELS' hands is the first (a record whose evidence meets no stronger
 # rule); check_lab_record accepts either, refuses any other value by name, never upgrades one, and says what the stronger
 # one rests on.
@@ -229,17 +284,16 @@ HANDS_VALUES_EARLIER = (
 HANDS_ACCEPTED = HANDS_VALUES + HANDS_VALUES_EARLIER
 HANDS_FIRST = (HANDS_VALUES[0], HANDS_VALUES_EARLIER[0])
 
-# LabKms.key_id_prefixes/0 (lib/autonomous_agency/authority/execute_api/lab_kms.ex), the lab KMS
-# keys' key id prefix by algorithm. A named second copy: lab_verify_pins_test.exs fails when the two
-# differ. A KMS key id is the prefix + the key ARN's resource id.
+# LabKms.key_id_prefixes/0 (the issuing system's lab KMS keys), the lab KMS keys' key id prefix by algorithm. A named
+# second copy: a pin test of the issuing system fails when the two differ. A KMS key id is the prefix + the key ARN's resource id.
 KMS_KEY_ID_PREFIX = {
     "ed25519": "requisition_lab_kms_ed25519_",
     "mldsa87": "requisition_lab_kms_mldsa87_",
 }
 KMS_SIGNER = "kms"
 
-# Vocabulary.act_hash_algs/0 (lib/autonomous_agency/authority/execute_api/vocabulary.ex): the labels an act hash may
-# be bound under. A named second copy: lab_verify_pins_test.exs fails when the two differ.
+# Vocabulary.act_hash_algs/0 (the issuing system's vocabulary): the labels an act hash may be bound under. A named
+# second copy: a pin test of the issuing system fails when the two differ.
 ACT_HASH_ALGS = (
     "sha256+rfc8785-v1",
     "sha256+requisition-canonical-v3",
@@ -252,6 +306,23 @@ ACT_HASH_ALGS = (
 CEASE_VERDICTS = ("recorded_no_authority",)
 
 LAB_KIND_PREFIX = "requisition.lab."
+# FAMILY: a record of a family this release does not read (a production record, or a requisition.<kind>.v<N> record that
+# is not a lab kind) is not judged: record_family_unsupported, exit 5, never an accusation, so a relying party holding
+# this release is told to take a later one, not told the record is forged.
+LAB_PROFILE = "lab"
+
+
+def later_family_type(receipt_type):
+    """True for a receipt_type of the form requisition.<kind>(.<kind>)*.v<N>, each kind of a-z and _, N a decimal from 1
+    with no leading zero, that is not a lab kind (requisition.lab.)."""
+    if not isinstance(receipt_type, str) or receipt_type.startswith(LAB_KIND_PREFIX):
+        return False
+    parts = receipt_type.split(".")
+    version = parts[-1]
+    return (len(parts) >= 3 and parts[0] == "requisition"
+            and all(part and all(c in "abcdefghijklmnopqrstuvwxyz_" for c in part) for part in parts[1:-1])
+            and len(version) >= 2 and version[0] == "v" and version[1] in "123456789"
+            and all(c in "0123456789" for c in version[1:]))
 # An ARM or ENGAGE allow carries the act type in receipt_type, as the box requires,
 # and the lab's decision kind in its signed metadata.record_kind (Effector's @decision_type)
 EFFECTOR_RECORD_KIND = "requisition.lab.decision.v0"
@@ -290,13 +361,36 @@ def _no_constant(name):
 
 
 def _finite_float(lexeme):
+    # a negative zero written with an exponent and no fraction (-0e5): Python's reader keeps its sign and Erlang's drops
+    # it, so a text two runtimes read to two values is not read (verify_receipt.py's reading rule)
+    if lexeme[:2] == "-0" and lexeme[2:3] in ("e", "E"):
+        raise ValueError("a negative zero written with an exponent and no fraction (%s)" % lexeme)
     value = float(lexeme)
     if value in (float("inf"), float("-inf")):  # 1e400: a valid lexeme, never an infinite float here
         raise ValueError("a number outside the double range (RFC 8259 section 9 limit)")
     return value
 
 
-MAX_DEPTH = 64  # containers; the 65th is refused (requisition-ts src/json.ts MAX_DEPTH; lab_key_rule.ex decode_bounded/1)
+def _no_lone_surrogate(value):
+    """The value, or ValueError when a string or a member name holds an unpaired surrogate: the text was UTF-8, so a
+    lone surrogate can only be written as a \\u escape, and no UTF-8 text can carry the code point it reads to."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if any(0xD800 <= ord(ch) <= 0xDFFF for ch in item):
+                raise ValueError("a string holds an unpaired surrogate")
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            for name, inner in item.items():
+                if any(0xD800 <= ord(ch) <= 0xDFFF for ch in name):
+                    raise ValueError("a member name holds an unpaired surrogate")
+                stack.append(inner)
+    return value
+
+
+MAX_DEPTH = 64  # containers; the 65th is refused (requisition-ts src/json.ts MAX_DEPTH; the issuing system's bounded reader)
 MAX_INTEGER = 9_007_199_254_740_991  # CanonicalPayload v3's integer range (canonical.MAX_INTEGER)
 
 
@@ -331,11 +425,27 @@ def loads_strict(data):
     """requisition_aws.client.loads_strict's rule, copied (this file runs under -I and cannot import the package):
     duplicate members, NaN/Infinity/-Infinity and numbers that are not finite doubles refused; bytes decoded as
     strict UTF-8 (no UTF-16/32 detection, no surrogatepass); a BOM refused; nesting deeper than MAX_DEPTH (64)
-    containers and an integer outside +-(2^53-1) refused. Every refusal is a ValueError."""
+    containers and an integer outside +-(2^53-1) refused; a negative zero written with an exponent and no fraction
+    refused; a string or member name holding an unpaired surrogate refused. Every refusal is a ValueError. The input
+    files AND the signed bytes are read through here, on both paths."""
     if isinstance(data, (bytes, bytearray)):
         data = bytes(data).decode("utf-8")
     _check_depth(data)
-    return json.loads(data, object_pairs_hook=_no_dupes, parse_constant=_no_constant, parse_float=_finite_float, parse_int=_bounded_int)
+    return _no_lone_surrogate(json.loads(data, object_pairs_hook=_no_dupes, parse_constant=_no_constant,
+                                         parse_float=_finite_float, parse_int=_bounded_int))
+
+
+# The largest input file that is read, in bytes (verify_receipt.py's MAX_INPUT_BYTES): a larger file is not read
+# (usage, exit 2), and no more than this many bytes plus one are taken into memory.
+MAX_INPUT_BYTES = 1048576
+
+
+def read_bounded(path):
+    with open(path, "rb") as handle:
+        data = handle.read(MAX_INPUT_BYTES + 1)
+    if len(data) > MAX_INPUT_BYTES:
+        raise ValueError("%s is larger than %d bytes" % (path, MAX_INPUT_BYTES))
+    return data
 
 
 # --- THE KEY RULE: a byte copy of requisition_aws/keys.py's (tests pin the sources equal and run the shared vectors)
@@ -344,9 +454,18 @@ _INSTANT_SHAPE = "dddd-dd-ddTdd:dd:ddZ"
 
 
 def _is_instant(value):
-    """Exactly ``YYYY-MM-DDTHH:MM:SSZ`` (ASCII digits only), the one spelling every verifier accepts."""
-    return (isinstance(value, str) and len(value) == 20
-            and all((c in "0123456789") if m == "d" else c == m for c, m in zip(value, _INSTANT_SHAPE)))
+    """Exactly ``YYYY-MM-DDTHH:MM:SSZ`` (ASCII digits only), the one spelling every verifier accepts, naming a real date
+    and time (the record format specification, section 1.3): month 01 to 12, a day that month has in that year of the
+    proleptic Gregorian calendar, hour 00 to 23, minute and second 00 to 59. A text of that form that names no real date
+    or time (30 February, 24:00:00, a leap second) is not an instant, and is never compared as text."""
+    if not (isinstance(value, str) and len(value) == 20
+            and all((c in "0123456789") if m == "d" else c == m for c, m in zip(value, _INSTANT_SHAPE))):
+        return False
+    year, month, day = int(value[0:4]), int(value[5:7]), int(value[8:10])
+    if not 1 <= month <= 12 or int(value[11:13]) > 23 or int(value[14:16]) > 59 or int(value[17:19]) > 59:
+        return False
+    leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+    return 1 <= day <= (31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[month - 1]
 
 
 def key_standing(entry, occurred_at, accept_signers=None):
@@ -371,6 +490,20 @@ def key_standing(entry, occurred_at, accept_signers=None):
     if accept_signers is not None and (isinstance(signer, (list, dict)) or signer not in accept_signers):
         return "signer_not_accepted"
     return None
+
+
+_KEY_RULE_ORDER = ("key_revoked", "key_status_unusable", "key_window_unreadable", "signed_instant_unreadable",
+                   "key_not_valid_at_signing", "signer_not_accepted")
+
+
+def key_standing_of_entries(entries, occurred_at, accept_signers=None):
+    """THE KEY RULE over every well-formed entry that holds one public key, the record's own entry among them: None when
+    each of them lets the key sign at ``occurred_at``, else the first reason in the rule's order. One public key under
+    two ids takes the strictest standing of its entries: a revoked, compromised or retired entry beats an active one,
+    and the narrower window holds."""
+    reasons = [key_standing(entry, occurred_at, accept_signers) for entry in entries]
+    refused = [reason for reason in reasons if reason is not None]
+    return min(refused, key=_KEY_RULE_ORDER.index) if refused else None
 
 
 # --- ED25519 KEY MATERIAL: one text in keys.py, verify_chain.py, bin/lab-verify and bin/lab-log-verify ---
@@ -620,14 +753,20 @@ def usage(message):
 
 
 def b64(value):
+    """Canonical base64 only (verify_receipt.py's b64, the same rule): the padded standard alphabet, and the text must
+    be what encoding its bytes gives back, so the unused low bits of the last character are zero. Any other text has
+    no bytes: one signature or key has one spelling."""
+    if not isinstance(value, str):
+        return None
     try:
-        return base64.b64decode(value, validate=True)
+        raw = base64.b64decode(value, validate=True)
     except Exception:
         return None
+    return raw if base64.b64encode(raw).decode("ascii") == value else None
 
 
 def options(argv):
-    opts = {"cosignature-checked-by-caller": False, "checkpoint": [], "at": None}
+    opts = {"allow-classical-only": False, "checkpoint": [], "at": None}
     index = 0
     while index < len(argv):
         flag = argv[index]
@@ -636,8 +775,9 @@ def options(argv):
                 usage("%s requires a non-empty signer label: an empty accepted-signers set is a configuration error" % flag)
             opts.setdefault("accept-signer", set()).add(argv[index + 1])
             index += 2
-        elif flag == "--cosignature-checked-by-caller":
-            opts["cosignature-checked-by-caller"] = True
+        elif flag == "--allow-classical-only":
+            # POST-QUANTUM BY POLICY: the relying party accepts Ed25519 alone under a key file that pins ML-DSA-87
+            opts["allow-classical-only"] = True
             index += 1
         elif flag in CHECKPOINT_FLAGS:
             if index + 1 >= len(argv):
@@ -647,7 +787,8 @@ def options(argv):
             opts["checkpoint"] += [flag, argv[index + 1]]
             index += 2
         elif flag == "--write-held-state":
-            opts["checkpoint"].append(flag)
+            # HELD-STATE: never handed to verify_receipt.py; this file writes the file itself, after its own pass
+            opts["write-held-state"] = True
             index += 1
         elif flag in ("--receipt", "--registry", "--act-hash"):
             if index + 1 >= len(argv):
@@ -671,18 +812,32 @@ def options(argv):
     for name in ("receipt", "registry", "act-hash"):
         if name not in opts:
             usage("--%s is required" % name)
+    if "any" in opts.get("accept-signer", ()) and len(opts["accept-signer"]) > 1:
+        usage("--accept-signer any is every signer: it is given alone, never beside a signer label")
+    if opts.get("write-held-state") and "--held-state" not in opts["checkpoint"]:
+        usage("--write-held-state writes the file --held-state names")
     return opts
+
+
+def check_helper_pin():
+    """HELPER-PIN (above): the verify_receipt.py this file runs has the pinned SHA-256, else lab_helper_hash_mismatch."""
+    try:
+        with open(VERIFIER, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest()
+    except OSError:
+        digest = None
+    if digest != VERIFY_RECEIPT_SHA256:
+        no_trust(
+            "the verify_receipt.py this file runs (%s) is %s, not the file of this release (sha256 %s); it is not "
+            "run, and no record is judged." % (VERIFIER, "absent" if digest is None else "sha256 " + digest,
+                                               VERIFY_RECEIPT_SHA256),
+            verdict_code="lab_helper_hash_mismatch",
+        )
 
 
 def run_verifier(receipt_bytes, registry_bytes, checkpoint=()):
     """The unchanged verifier over exactly the bytes this file read, with the log checkpoint's flags as given:
-    (exit, stdout, stderr)."""
-    if not os.path.isfile(VERIFIER):
-        no_trust(
-            "the unchanged verifier is not at %s, so no Ed25519 signature can be checked."
-            % VERIFIER,
-            verdict_code="lab_verifier_unavailable",
-        )
+    (exit, stdout, stderr). Its bytes were checked against HELPER-PIN before any file was read."""
     with tempfile.TemporaryDirectory() as scratch:
         receipt_path = os.path.join(scratch, "record.json")
         registry_path = os.path.join(scratch, "registry.json")
@@ -690,12 +845,39 @@ def run_verifier(receipt_bytes, registry_bytes, checkpoint=()):
             handle.write(receipt_bytes)
         with open(registry_path, "wb") as handle:
             handle.write(registry_bytes)
+        # this file judges the post-quantum expectation itself (POST-QUANTUM BY POLICY), so the verifier is run with
+        # --allow-classical-only, as any relying party may run it; a stripped co-signature it still refuses (no flag
+        # lifts that), and verified_but_stripped reads that answer
         done = subprocess.run(
-            [sys.executable, "-I", VERIFIER, "--receipt", receipt_path, "--registry", registry_path] + list(checkpoint),
+            [sys.executable, "-I", VERIFIER, "--receipt", receipt_path, "--registry", registry_path,
+             "--allow-classical-only"] + list(checkpoint),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
     return done.returncode, done.stdout, done.stderr
+
+
+def verified_but_stripped(rc, err, receipt):
+    """True when the unchanged verifier answered cosignature_stripped (exit 5): its last refusal but the post-quantum
+    expectation, which it is run without (--allow-classical-only), so every check of it before that one held. This file
+    then makes its own checks and refuses the record lab_cosignature_stripped at the place of that check
+    (check_post_quantum). The answer must be about this record: the signed bytes say "signed" and this file finds no
+    co-signature beside them, else the verifier's answer is not one this file can read (lab_verifier_unavailable)."""
+    codes = [line[len("verdict_code: "):].strip() for line in err.decode("utf-8", "replace").splitlines()
+             if line.startswith("verdict_code: ")]
+    if rc != 5 or codes[-1:] != ["cosignature_stripped"]:
+        return False
+    try:
+        cosign = loads_strict(receipt["signed_payload"].encode("utf-8"))["metadata"]["cosign"]
+        announced = cosign["status"] == "signed"
+    except (ValueError, KeyError, TypeError):
+        announced = False
+    if not announced or carries_cosignature(receipt):
+        no_trust(
+            "the unchanged verifier answered cosignature_stripped for a record that this file does not find stripped.",
+            verdict_code="lab_verifier_unavailable",
+        )
+    return True
 
 
 def pass_through(rc, out, err):
@@ -718,10 +900,68 @@ def pass_through(rc, out, err):
     sys.exit(rc)
 
 
-def apply_key_rule(entry, key_id, payload, accept):
+# THE KEY FILE IS ONE TRUST ROOT (the module docstring): the length of a public key by its algorithm (THE KEY FILE FORM,
+# check 1, has already refused any other algorithm)
+KEY_BYTES = {"ed25519": 32, "mldsa87": 2592}
+
+
+def entry_form_fault(item):
+    """None when a key file entry passes its own form, else what fails, in words (verify_receipt.py's entry_form_fault,
+    the same rule)."""
+    if not isinstance(item, dict):
+        return "is not an object"
+    if not isinstance(item.get("key_id"), str):
+        return "has no key_id that is text"
+    raw = b64(item.get("public_key"))
+    if raw is None or len(raw) != KEY_BYTES.get(item.get("algorithm"), -1):
+        return "has no public_key that is canonical base64 of its algorithm's length"
+    if item.get("public_key_fingerprint") != hashlib.sha256(raw).hexdigest():
+        return "does not hash to its own public_key_fingerprint"
+    if not _is_instant(item.get("valid_from")):
+        return "has no usable valid_from"
+    if item.get("valid_to") is not None and not _is_instant(item.get("valid_to")):
+        return "has an unreadable valid_to"
+    return None
+
+
+def check_key_file_entries(entries, entry):
+    """THE KEY FILE IS ONE TRUST ROOT (check 4): every entry but the record's passes its own form, else the key file is
+    refused as a whole (lab_key_file_malformed, exit 5)."""
+    for index, other in enumerate(entries):
+        fault = None if other is entry else entry_form_fault(other)
+        if fault is not None:
+            key_id = other.get("key_id") if isinstance(other, dict) else None
+            no_trust(
+                "entry %d of the key file (key_id %s) %s: the key file is one trust root, and an entry this file cannot "
+                "read is never dropped (a compromised entry in such a form would leave its key's standing in silence); "
+                "the key file is refused as a whole, whichever entry the record names."
+                % (index, repr(key_id)[:128] if isinstance(key_id, str) else "none that is text", fault),
+                verdict_code="lab_key_file_malformed",
+            )
+
+
+def carries_cosignature(receipt):
+    """True when the record carries a co-signature beside its envelope: a member cosignature that is an object whose
+    signature, key_id, signed_payload and receipt_hash are text. Any other value (null, empty, another type) is none."""
+    cosignature = receipt.get("cosignature")
+    return isinstance(cosignature, dict) and all(isinstance(cosignature.get(name), str) for name in ENVELOPE)
+
+
+def same_key_entries(entries, entry):
+    """ONE PUBLIC KEY, ONE STANDING: the entry and every other entry of the key file that holds its public key (each
+    other entry passed its own form: check_key_file_entries)."""
+    def raw_of(item):
+        raw = b64(item.get("public_key"))
+        return raw if raw is not None and hashlib.sha256(raw).hexdigest() == item.get("public_key_fingerprint") else None
+
+    mine = raw_of(entry)
+    return [entry] + [e for e in entries if isinstance(e, dict) and e is not entry and mine is not None and raw_of(e) == mine]
+
+
+def apply_key_rule(entry, key_id, payload, accept, entries=()):
     """THE KEY RULE, once, for both paths and BEFORE the unedited verify_receipt.py: a retired key without an
     end, an instant with a trailing newline or a signer outside --accept-signer are refused here, whatever
-    verify_receipt.py would say."""
+    verify_receipt.py would say. It is applied to every entry that holds the entry's public key (same_key_entries)."""
     try:
         signed = loads_strict(payload)
     except ValueError:
@@ -729,14 +969,23 @@ def apply_key_rule(entry, key_id, payload, accept):
         return
     if not isinstance(signed, dict):
         return
-    reason = key_standing(entry, signed.get("occurred_at"), accept)
+    group = same_key_entries(entries, entry)
+    reason = key_standing_of_entries(group, signed.get("occurred_at"), accept)
     if reason is None:
         return
+    # the entry the reason is about: the record's own, or the other entry of its public key that refuses
+    entry = next((e for e in group if key_standing(e, signed.get("occurred_at"), accept) == reason), entry)
+    who = "key_id %r" % key_id
+    if entry.get("key_id") != key_id:
+        who += ", by the entry %r that holds the same public key," % str(entry.get("key_id"))[:128]
     allowed = "; --accept-signer allows only %s" % ", ".join('"%s"' % label for label in sorted(accept)) if accept else ""
+    if accept is DEFAULT_ACCEPT_SIGNERS:
+        allowed = ('; no --accept-signer was given, so the set is the default, "kms" alone (--accept-signer dev accepts '
+                   "a development key, whose pass is a lab pass)")
     said = (
-        'key_id %r is refused by the key rule: %s (status %r, signer "%s", window [%s, %s)%s); both paths apply the '
-        "same rule." % (key_id, reason, entry.get("status"), entry.get("signer"), entry.get("valid_from"),
-                         entry.get("valid_to"), allowed)
+        '%s is refused by the key rule: %s (status %r, signer "%s", window [%s, %s)%s); both paths apply the '
+        "same rule." % (who, reason, entry.get("status"), entry.get("signer"), entry.get("valid_from"),
+                        entry.get("valid_to"), allowed)
     )
     # one literal verdict_code per reason: the codes census reads the keyword, never a computed code
     if reason == "key_revoked":
@@ -796,6 +1045,72 @@ def check_mldsa87_entry(entry, key_id, signature):
             "the signature is not base64 of %d bytes, the form of an ML-DSA-87 signature (its "
             "validity is not checked here)." % MLDSA87_SIGNATURE_BYTES,
             verdict_code="lab_signature_malformed",
+        )
+
+
+# DISPLAY-EVERY-PATH: the members a record displays beside its envelope are compared with the signed members of the same
+# name, as verify_receipt.py compares them on the Ed25519 path (its ENVELOPE and IGNORED, and its `tagged` equality,
+# copied: a named second copy, test/support/conformance/lab_displayed.py runs the rule over every signed member). A
+# displayed member the signed bytes do not carry is ignored (it is no claim about them); only public_key is ignored
+# by name.
+DISPLAY_IGNORED = ("public_key",)
+
+
+def tagged(value):
+    """Type-tagged form, so equality never merges an int with a float or a bool with 1 (verify_receipt.py's tagged)."""
+    if value is None:
+        return ("null",)
+    if isinstance(value, bool):
+        return ("bool", value)
+    if isinstance(value, int):
+        return ("int", value)
+    if isinstance(value, float):
+        return ("float", value.hex())
+    if isinstance(value, str):
+        return ("str", value)
+    if isinstance(value, list):
+        return ("list", [tagged(v) for v in value])
+    if isinstance(value, dict):
+        return ("object", sorted((k, tagged(v)) for k, v in value.items()))
+    return ("other", repr(value))
+
+
+def read_signed(payload):
+    """The signed bytes read by the reading rule (loads_strict) as a JSON object, else the record is refused."""
+    try:
+        signed = loads_strict(payload)
+    except ValueError:
+        signed = None
+    if not isinstance(signed, dict):
+        refuse("the signed payload is not a strict JSON object.", verdict_code="lab_signed_payload_unreadable")
+    return signed
+
+
+def check_displayed(receipt, signed):
+    """DISPLAY-EVERY-PATH on the ML-DSA-87 path, where no verify_receipt.py runs to make the comparison."""
+    for name in receipt:
+        if name in ENVELOPE or name in DISPLAY_IGNORED or name not in signed:
+            continue
+        if tagged(receipt[name]) != tagged(signed[name]):
+            refuse(
+                "the record displays the member %r with another value than the SIGNED bytes carry; a reader takes the "
+                "displayed member for part of the record, and no signature stands behind it." % name[:128],
+                verdict_code="lab_displayed_field_mismatch",
+            )
+
+
+def check_family(signed):
+    """FAMILY (above), after the path's signature checks and before the kind and the labels: a signed metadata.profile
+    that is present and is not lab, or a signed receipt_type of a later family, is not judged by this release."""
+    metadata = signed.get("metadata")
+    profile = metadata.get("profile", LAB_PROFILE) if isinstance(metadata, dict) else LAB_PROFILE
+    receipt_type = signed.get("receipt_type")
+    if profile != LAB_PROFILE or later_family_type(receipt_type):
+        no_trust(
+            "the record is of a family this release of bin/lab-verify does not read (signed profile %r, receipt_type "
+            "%r): it is not judged, neither passed nor accused; a later release reads it."
+            % (str(profile)[:64], str(receipt_type)[:128]),
+            verdict_code="lab_record_family_unsupported",
         )
 
 
@@ -927,6 +1242,91 @@ def check_lab_record(payload, key_id, act_hash, entry):
     return signed
 
 
+# --- HELD-STATE: one text in verify_receipt.py, bin/lab-verify and verify_offline.py (CHECKPOINTS.md, "The held-state
+# file"). Only the outermost tool of a run writes the file, and only once its final verdict is a pass; an inner tool is
+# never handed --write-held-state. The write never lowers the file and never happens in place: under an exclusive lock
+# file <file>.lock (created, never waited on), the file is read again; it is replaced, by a temporary file in its own
+# directory flushed, synced and renamed over it, only when it is still what this run read at its start and it is
+# absent, or names the same origin with a smaller size. A test passes HELD_STATE_HOOK through runpy's init_globals to
+# act between this run's read and its write; in every other run it is None.
+HELD_STATE_HOOK = globals().get("HELD_STATE_HOOK")
+
+
+def write_held_state(path, text, origin, size, before, read):
+    """Write `text`, the state of the checkpoint judged (`origin`, `size`), to the held-state file at `path`. `before`
+    is the file's JSON value as this run read it at its start (None: absent); `read` reads it again. Returns the line
+    that says what happened, or None when there is nothing to write; ValueError (a usage error) when the lock file
+    exists or the write fails, in which case the file is as it was."""
+    if HELD_STATE_HOOK is not None:
+        HELD_STATE_HOOK(path)
+    lock = path + ".lock"
+    try:
+        os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        raise ValueError("cannot write the held-state file: %s exists (another run, or a stale lock to remove)" % lock)
+    except OSError as error:
+        raise ValueError("cannot write the held-state file %s: %s" % (path, error))
+    temporary = os.path.join(os.path.dirname(os.path.abspath(path)), ".%s.%d.tmp" % (os.path.basename(path), os.getpid()))
+    try:
+        try:
+            now = read(path)
+        except FileNotFoundError:
+            now = None
+        except (OSError, ValueError):
+            now = ()  # no longer readable: not what this run read, and not this run's to replace
+        if now != before:
+            return "log checkpoint: the held-state file changed during this run; not written"
+        held_size = before.get("size") if isinstance(before, dict) else None
+        if before is not None and not (before.get("origin") == origin and isinstance(held_size, int)
+                                       and not isinstance(held_size, bool) and held_size < size):
+            return None
+        with open(temporary, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        return "log checkpoint: the held-state file now holds size %d" % size
+    except OSError as error:
+        raise ValueError("cannot write the held-state file %s: %s" % (path, error))
+    finally:
+        for leftover in (temporary, lock):  # the temporary is left only when the rename did not happen
+            try:
+                os.remove(leftover)
+            except OSError:
+                pass
+# --- end of HELD-STATE ---
+
+
+def held_state_before(opts):
+    """The held-state file as this run reads it at its start (None: absent), when --write-held-state is given."""
+    if not opts.get("write-held-state"):
+        return None
+    path = opts["checkpoint"][opts["checkpoint"].index("--held-state") + 1]
+    try:
+        return loads_strict(read_bounded(path))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        usage("the held-state file is not readable: %s" % error)
+
+
+def held_state_written(opts, before):
+    """After a pass: the checkpoint's state (origin, size and root, the first three lines of the note verify_receipt.py
+    accepted) written by HELD-STATE; the line that says what happened, or ""."""
+    if not opts.get("write-held-state"):
+        return ""
+    flags = opts["checkpoint"]
+    try:
+        rows = read_bounded(flags[flags.index("--checkpoint") + 1]).decode("utf-8").split("\n")
+        origin, size, root = rows[0], int(rows[1]), rows[2]
+        text = json.dumps({"origin": origin, "root": root, "size": size}, sort_keys=True) + "\n"
+        written = write_held_state(flags[flags.index("--held-state") + 1], text, origin, size, before,
+                                   lambda path: loads_strict(read_bounded(path)))
+    except (OSError, ValueError, IndexError) as error:
+        usage("cannot write the held-state file: %s" % error)
+    return "" if written is None else written + "\n"
+
+
 def checkpoint_lines(out, checkpoint):
     """With the checkpoint flags given: verify_receipt.py's "log checkpoint:" lines, which must include the line
     saying every check held (a verifier that ignored the flags says nothing of the log); else ""."""
@@ -965,7 +1365,7 @@ def check_hands(metadata):
 
 
 def hands_line(signed):
-    """What the stronger signed hands value rests on, said on every path that exits 5 or 7 for a record that passed; it repeats
+    """What the stronger signed hands value rests on, said on every path that exits 8 or 7 for a record that passed; it repeats
     the signed value and never states a stronger one. A record signed with the first value gets no line (its answer is
     unchanged)."""
     metadata = signed["metadata"]
@@ -977,7 +1377,7 @@ def hands_line(signed):
 
 
 def signed_verdict(signed):
-    """The record's signed verdict, said on every path that exits 5 or 7 for a record that passed: the exit judges the record's integrity, never whether it allows."""
+    """The record's signed verdict, said on every path that exits 8 or 7 for a record that passed: the exit judges the record's integrity, never whether it allows."""
     verdict = signed["metadata"].get("verdict")
     if isinstance(verdict, str):
         line = "signed verdict: %s (the record's own; the exit code does not tell an allow from a deny)" % verdict
@@ -986,24 +1386,74 @@ def signed_verdict(signed):
     return line + hands_line(signed)
 
 
+def key_file_form(entries):
+    """THE KEY FILE FORM (check 1): None when every object in the key file's entries names its algorithm exactly ed25519
+    or mldsa87 (or there is no entries list: the verifier's trust question), else the message naming the first that
+    does not."""
+    for index, entry in enumerate(entries if isinstance(entries, list) else []):
+        algorithm = entry.get("algorithm") if isinstance(entry, dict) else None
+        if isinstance(entry, dict) and not (isinstance(algorithm, str) and algorithm in DEV_KEY_IDS):
+            return ("its entry %d (key_id %r) names algorithm %r; a key file names ed25519 or mldsa87 only, and an entry "
+                    "without one is not read (default deny)"
+                    % (index, str(entry.get("key_id"))[:128], str(entry.get("algorithm"))[:64]))
+    return None
+
+
+def check_post_quantum(receipt, signed, entries, opts, ed25519):
+    """POST-QUANTUM BY POLICY and a stripped co-signature (module docstring), after every other check and before the
+    held-state file is written. No flag lifts the stripped refusal; --allow-classical-only lifts the expectation."""
+    cosign = signed["metadata"].get("cosign")
+    if isinstance(cosign, dict) and cosign.get("status") == "signed" and not carries_cosignature(receipt):
+        no_trust(
+            "the signed metadata.cosign.status is \"signed\", and no co-signature is beside the record (a member "
+            "cosignature that is an object whose signature, key_id, signed_payload and receipt_hash are text): it was "
+            "stripped. The record says it carries a post-quantum signature it does not carry.",
+            verdict_code="lab_cosignature_stripped",
+        )
+    pinned = isinstance(entries, list) and any(isinstance(e, dict) and e.get("algorithm") == "mldsa87" for e in entries)
+    if not ed25519 or not pinned or opts["allow-classical-only"]:
+        return
+    if carries_cosignature(receipt):
+        print(
+            "the record's Ed25519 signature, bytes, binding and labels check out under the key file given; the key file "
+            "pins an ML-DSA-87 key, so a post-quantum signature over the record is expected, and the co-signature beside "
+            "it is NOT checked by this tool (verify_offline.py checks it).\n\n%s\n\nverdict_code: "
+            "lab_signature_unchecked_mldsa87" % UNCHECKED_LINE
+        )
+        sys.exit(EXIT_UNCHECKED)
+    no_trust(
+        "the key file pins an ML-DSA-87 key, so a post-quantum signature over the record is expected, and the record "
+        "carries none (no co-signature beside it); --allow-classical-only lifts the expectation.",
+        verdict_code="lab_pq_missing",
+    )
+
+
 def main(argv):
     opts = options(argv)
-    accept = opts.get("accept-signer")  # None: any signer; else the set of accepted signer labels
+    check_helper_pin()
+    # ONE DEFAULT ACCEPT SET: no --accept-signer is kms alone; --accept-signer any is every signer (None)
+    accept = opts.get("accept-signer", DEFAULT_ACCEPT_SIGNERS)
+    accept = None if accept == {"any"} else accept
+    held_before = held_state_before(opts)
     try:
-        with open(opts["receipt"], "rb") as handle:
-            receipt_bytes = handle.read()
-        with open(opts["registry"], "rb") as handle:
-            registry_bytes = handle.read()
+        receipt_bytes = read_bounded(opts["receipt"])
+        registry_bytes = read_bounded(opts["registry"])
         receipt = loads_strict(receipt_bytes)
         registry = loads_strict(registry_bytes)
     except (OSError, ValueError) as error:
         usage("cannot read input: %s" % error)
 
-    if not isinstance(receipt, dict) or not all(isinstance(receipt.get(f), str) for f in ENVELOPE):
-        usage("the record must be a JSON object carrying the four strings %s" % ", ".join(ENVELOPE))
+    if not isinstance(receipt, dict) or not all(isinstance(receipt.get(f), str) for f in ENVELOPE if f != "receipt_hash"):
+        usage("the record must be a JSON object carrying the strings signature, key_id and signed_payload")
     payload, signature, key_id = receipt["signed_payload"], receipt["signature"], receipt["key_id"]
 
     entries = registry.get("entries") if isinstance(registry, dict) else None
+    form = key_file_form(entries)
+    if form is not None:
+        # THE KEY FILE FORM (check 1): a usage error that names the form of the key file read
+        print("usage: bin/lab-verify: the key file is not read: %s\n\nverdict_code: lab_key_algorithm_unknown" % form,
+              file=sys.stderr)
+        sys.exit(EXIT_USAGE)
     matches = [e for e in entries if isinstance(e, dict) and e.get("key_id") == key_id] if isinstance(entries, list) else []
     if len(matches) != 1:
         # no entry, two entries or no entries list: the unchanged verifier's trust questions
@@ -1017,15 +1467,14 @@ def main(argv):
         )
     entry = matches[0]
 
-    algorithm = entry.get("algorithm")
-    if not isinstance(algorithm, str) or algorithm not in DEV_KEY_IDS:
-        refuse(
-            "the lab key file's entry for key_id %r names algorithm %r; this verifier knows "
-            "ed25519 and mldsa87 only, and an entry without one is refused (default deny)."
-            % (key_id, algorithm),
-            verdict_code="lab_key_algorithm_unknown",
-        )
+    algorithm = entry.get("algorithm")  # ed25519 or mldsa87: THE KEY FILE FORM (check 1) read no other
 
+    if not isinstance(receipt.get("receipt_hash"), str):
+        refuse(
+            "the record carries no receipt_hash as text: it states no digest of its own bytes, and a check that has "
+            "nothing to hold the record to is not skipped.",
+            verdict_code="lab_receipt_hash_missing",
+        )
     if hashlib.sha256(payload.encode("utf-8")).hexdigest() != receipt["receipt_hash"]:
         refuse(
             "receipt_hash is not the SHA-256 of signed_payload: the record's bytes are not the "
@@ -1033,18 +1482,27 @@ def main(argv):
             verdict_code="lab_receipt_hash_mismatch",
         )
 
-    apply_key_rule(entry, key_id, payload, accept)
+    check_key_file_entries(entries, entry)
+    apply_key_rule(entry, key_id, payload, accept, entries)
     if algorithm == "ed25519":
         check_ed25519_material(entry, receipt["signature"])
 
     if algorithm == "ed25519":
         rc, out, err = run_verifier(receipt_bytes, registry_bytes, opts["checkpoint"])
-        if rc != 0:
+        stripped = verified_but_stripped(rc, err, receipt)
+        if rc != 0 and not stripped:
             pass_through(rc, out, err)
-        checkpoint = checkpoint_lines(out, opts["checkpoint"])
+        # a stripped record ends refused (check_post_quantum) or by an earlier lab check: no checkpoint was judged
+        checkpoint = "" if stripped else checkpoint_lines(out, opts["checkpoint"])
+        check_family(read_signed(payload))
         signed = check_lab_record(payload, key_id, opts["act-hash"], entry)
+        check_post_quantum(receipt, signed, entries, opts, ed25519=True)
         kms = signed["metadata"].get("signer") == KMS_SIGNER
-        cosig = ("" if opts["cosignature-checked-by-caller"] else cosignature_line(receipt, signed, entries)) + checkpoint
+        # A KMS PASS: the signed signer is kms and every entry of the key file that holds this public key says kms
+        kms_pass = kms and all(e.get("signer") == KMS_SIGNER for e in same_key_entries(entries, entry))
+        # every check held: the record passes, so the held-state file may now be written (HELD-STATE), once, here
+        checkpoint += held_state_written(opts, held_before)
+        cosig = cosignature_line(receipt, signed, entries) + checkpoint
         if signed["metadata"].get("verdict") == "recorded_no_authority":
             print(
                 "the unchanged verify_receipt.py: exit 0 (the Ed25519 signature and the receipt hash "
@@ -1061,14 +1519,17 @@ def main(argv):
             "the lab checks: kind, labels, key id and act hash bound.\n%s\n%s\n" % (key_id, signed_verdict(signed), cosig)
         )
         said = "\n\n" + pass_text(signed, opts["at"])
-        if kms:
+        if kms_pass:
             print(head + kms_degraded(signed) + said + "\n\nverdict_code: lab_kms_key")
         else:
             print(head + DEGRADED_ED25519 + said + "\n\nverdict_code: lab_dev_key")
-        sys.exit(EXIT_LAB)
+        sys.exit(EXIT_LAB_PASS)
 
     check_mldsa87_entry(entry, key_id, signature)
+    check_displayed(receipt, read_signed(payload))
+    check_family(read_signed(payload))
     signed = check_lab_record(payload, key_id, opts["act-hash"], entry)
+    check_post_quantum(receipt, signed, entries, opts, ed25519=False)
     if opts["checkpoint"]:
         no_trust(
             "the record's own signature is ML-DSA-87, so verify_receipt.py, which judges the log checkpoint, is not "
@@ -1078,11 +1539,7 @@ def main(argv):
     not_compared = (
         "" if opts["at"] is None else "\nNo time was compared: this tool did not check this record's signature."
     )
-    cosig = (
-        ""
-        if opts["cosignature-checked-by-caller"]
-        else cosignature_line(receipt, signed, entries, "this tool checked no signature of this record")
-    )
+    cosig = cosignature_line(receipt, signed, entries, "this tool checked no signature of this record")
     kms_note = (
         "\n" + kms_degraded(signed, " by mix requisition.lab.verify_mldsa87 (not by this verifier)")
         if signed["metadata"].get("signer") == KMS_SIGNER
@@ -1098,4 +1555,16 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    try:
+        main(sys.argv[1:])
+    except SystemExit:
+        raise
+    except BaseException as error:
+        # Last resort, for an exception no check above foresaw (verify_receipt.py's guard): usage, exit 2, never a
+        # traceback and never an exit another verdict owns; the exception's type is named so the defect can be reported.
+        try:
+            sys.stdout.flush()
+            print("internal error (%s): bin/lab-verify could not evaluate the input; nothing was judged."
+                  % type(error).__name__, file=sys.stderr)
+        finally:
+            sys.exit(EXIT_USAGE)

@@ -69,6 +69,10 @@ CSV_COLUMNS = ["chain_scope", "sequence", "signature", "key_id", "signed_payload
 # --- running it ---------------------------------------------------------------------------------
 
 
+# ONE DEFAULT ACCEPT SET: the fake's key is a development key, so an ok of these chains is a lab pass, exit 8
+LAB_PASS = 8
+
+
 def run(tmp_path, registry, export, held=(), *flags, as_json=True):
     reg = tmp_path / "registry.json"
     if isinstance(registry, dict):
@@ -79,13 +83,15 @@ def run(tmp_path, registry, export, held=(), *flags, as_json=True):
     for h in held:
         args += ["--held", str(h)]
     args += list(flags)
+    if "--accept-signer" not in args:
+        args += ["--accept-signer", "any"]  # ONE DEFAULT ACCEPT SET: these chains are a development key's; the default is kms
     if as_json:
         args.append("--json")
     cwd = tmp_path / "cwd"
     cwd.mkdir(exist_ok=True)
     proc = subprocess.run(args, capture_output=True, text=True, cwd=cwd, env={"PATH": os.environ.get("PATH", "")},
                           timeout=120)
-    report = json.loads(proc.stdout) if as_json and proc.returncode in (0, 1) else None
+    report = json.loads(proc.stdout) if as_json and proc.returncode in (0, 1, LAB_PASS) else None
     return proc, report
 
 
@@ -161,11 +167,11 @@ class Chain:
         self.fake.base_url = self.fake.start()
         client = Client(self.fake.base_url, self.fake.credential, self.fake.principal, timeout=5)
         self.gate = Gate(client, Store(str(tmp_path / f"chain-{id(self)}.json"), clock=clock),
-                         approval_base_url="http://127.0.0.1:4000", keys=KeyRegistry.from_bytes(client.keys()),
+                         approval_base_url="http://127.0.0.1:4000", keys=KeyRegistry.from_bytes(client.keys(), accept_signers=None),
                          clock=clock, allow_classical_only=True)  # seat_absent / over-bound chains are the premise
         self.args = arguments_object("refund-agent", "s-chain", ACT_TYPE, refund_args())
         self.fake.pump_denies(2)
-        s = self.gate.file_or_find(ACT_TYPE, self.args)
+        s = self.gate.file_or_find(ACT_TYPE, self.args, caller="test-caller")
         self.fake.approve(s.request_id)
         self.h0, self.snap = self.fake.head(), self.fake.snapshot()
         s = self.gate.read(s, self.args)
@@ -212,7 +218,7 @@ def test_script_is_standard_library_only_and_runs_isolated(chain, tmp_path):
             imports.add(line.split()[1].split(".")[0])
     assert imports and imports <= set(sys.stdlib_module_names), imports - set(sys.stdlib_module_names)
     proc, report = run(tmp_path, chain.fake.registry, write(tmp_path, "e.json", chain.export))
-    assert proc.returncode == 0, proc.stderr
+    assert proc.returncode == LAB_PASS, proc.stderr
 
 
 def test_the_ed25519_routine_is_a_pinned_copy_of_verify_receipt():
@@ -223,17 +229,18 @@ def test_the_ed25519_routine_is_a_pinned_copy_of_verify_receipt():
 def test_a_good_export_with_held_records_is_ok(chain, tmp_path):
     held = write(tmp_path, "held.json", [chain.D, chain.O])
     proc, report = run(tmp_path, chain.fake.registry, write(tmp_path, "e.json", chain.export), [held])
-    assert proc.returncode == 0 and report["result"] == "ok" and report["failures"] == []
+    assert proc.returncode == LAB_PASS and report["result"] == "ok" and report["failures"] == []
     assert report["chain_scope"] == signed(chain.S)["chain_scope"]
     text, _ = run(tmp_path, chain.fake.registry, write(tmp_path, "e.json", chain.export), [held], as_json=False)
-    assert text.returncode == 0 and text.stdout.strip().splitlines()[-2:] == ["RESULT ok", PASS_LINE]
+    assert text.returncode == LAB_PASS and text.stdout.strip().splitlines()[-3:] == [
+        "RESULT ok", PASS_LINE, "verdict_code: lab_dev_key"]
 
 
 def test_the_sql_export_csv_form_is_read(chain, tmp_path):
     path = tmp_path / "export.csv"
     path.write_text(to_csv(rows_of(chain.export)))
     proc, report = run(tmp_path, chain.fake.registry, path, [write(tmp_path, "h.json", chain.O)])
-    assert proc.returncode == 0 and report["result"] == "ok"
+    assert proc.returncode == LAB_PASS and report["result"] == "ok"
 
 
 def test_export_short_when_the_export_ends_before_a_held_record(chain, tmp_path):
@@ -346,36 +353,45 @@ def test_require_pq_on_agent_tool_records(clock, tmp_path, cosign, ok):
         export = write(tmp_path, "e.json", c.export)
         proc, report = run(tmp_path, c.fake.registry, export, [], "--require-pq")
         if ok:
-            assert proc.returncode == 0 and report["result"] == "ok", report
+            assert proc.returncode == LAB_PASS and report["result"] == "ok", report
         else:
             assert proc.returncode == 1 and codes(report) == {"pq_missing"}
-        # without --require-pq an Ed25519-only agent-tool record is not a failure
+        # without --require-pq the key file's ML-DSA-87 entry expects it too (PQ-EXPECT); --allow-classical-only lifts it
         proc, report = run(tmp_path, c.fake.registry, export)
-        assert proc.returncode == 0
+        assert (proc.returncode, codes(report) if not ok else set()) == ((LAB_PASS, set()) if ok else (1, {"pq_missing"}))
+        proc, report = run(tmp_path, c.fake.registry, export, [], "--allow-classical-only")
+        assert proc.returncode == LAB_PASS, report
     finally:
         c.stop()
 
 
-def test_require_pq_a_stripped_cosignature_is_pq_missing(clock, tmp_path):
+def test_require_pq_a_stripped_cosignature_is_cosignature_stripped(clock, tmp_path):
+    """A record whose signed cosign.status is signed and whose co-signature is absent was stripped: refused
+    cosignature_stripped, its own code (it was pq_missing before the codes were split)."""
     c = Chain(clock, tmp_path, cosign="signed")
     try:
         rows = rows_of(c.export)
         i = next(k for k, r in enumerate(rows) if r["record"]["receipt_hash"] == c.D["receipt_hash"])
         rows[i] = {"record": rows[i]["record"]}
         proc, report = run(tmp_path, c.fake.registry, write(tmp_path, "e.json", export_of(rows)), [], "--require-pq")
-        assert proc.returncode == 1 and "pq_missing" in codes(report)
+        assert proc.returncode == 1 and "cosignature_stripped" in codes(report)
         csv_path = tmp_path / "e.csv"
         csv_path.write_text(to_csv(rows_of(c.export)))
         proc, report = run(tmp_path, c.fake.registry, csv_path, [], "--require-pq")
-        assert proc.returncode == 0, report
+        assert proc.returncode == LAB_PASS, report
     finally:
         c.stop()
 
 
-def test_require_pq_does_not_apply_to_records_without_a_cosign_member(chain, tmp_path):
-    # the fake without cosign signs no cosign member: like every non-agent-tool record, Ed25519 only
-    proc, report = run(tmp_path, chain.fake.registry, write(tmp_path, "e.json", chain.export), [], "--require-pq")
-    assert proc.returncode == 0 and report["result"] == "ok"
+def test_require_pq_applies_to_every_record_that_binds_an_act_with_or_without_a_cosign_member(chain, tmp_path):
+    # PQ-EXPECT: a record that binds an act (it signs act_hash) is judged whether or not it signs a cosign member, so
+    # a record cannot leave the expectation by leaving the member out; --allow-classical-only does not lift
+    # --require-pq
+    export = write(tmp_path, "e.json", chain.export)
+    proc, report = run(tmp_path, chain.fake.registry, export, [], "--require-pq")
+    assert proc.returncode == 1 and codes(report) == {"pq_missing"}, report
+    proc, report = run(tmp_path, chain.fake.registry, export, [], "--require-pq", "--allow-classical-only")
+    assert proc.returncode == 1 and codes(report) == {"pq_missing"}, report
 
 
 # --- the real lab records (tests/fixtures/real_lab_chain, PROVENANCE.md) -------------------------

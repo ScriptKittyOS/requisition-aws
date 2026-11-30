@@ -136,8 +136,8 @@ def test_idempotency_key_distinguishes_int_and_string_ids():
 
 def test_propose_is_deduplicated_on_act_hash(gate, fake):
     args = args_obj()
-    first = gate.file_or_find(ACT_TYPE, args)
-    second = gate.file_or_find(ACT_TYPE, args)
+    first = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
+    second = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     assert first.request_id == second.request_id
     assert first.filed_now and not second.filed_now
     assert sum(1 for m, p in fake.calls if m == "POST" and p == "/v1/sanction-requests") == 1
@@ -146,7 +146,7 @@ def test_propose_is_deduplicated_on_act_hash(gate, fake):
 
 def test_sanctioned_execute_allow_then_spent_closes_dedupe(gate, fake, clock):
     args = args_obj()
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     fake.approve(s.request_id)
     s = gate.read(s, args)
     assert s.status == "sanctioned" and s.statement_id
@@ -160,13 +160,13 @@ def test_sanctioned_execute_allow_then_spent_closes_dedupe(gate, fake, clock):
     spent = gate.execute_fresh(s, args, "key-2")
     assert not spent.allowed and spent.code == "statement_spent" and spent.signature_checked
     # the spent request is never matched again: a new identical call files a new request
-    s2 = gate.file_or_find(ACT_TYPE, args)
+    s2 = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     assert s2.request_id != s.request_id and s2.filed_now
 
 
 def test_allow_is_not_runnable_after_exec_not_after(gate, fake, clock):
     args = args_obj()
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     fake.approve(s.request_id)
     d = gate.execute(gate.read(s, args), args, "k")
     clock.advance(61)
@@ -175,7 +175,7 @@ def test_allow_is_not_runnable_after_exec_not_after(gate, fake, clock):
 
 def test_a_stored_not_after_in_the_past_fails_closed(gate, fake, clock):
     args = args_obj()
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     fake.approve(s.request_id)
     s = gate.read(s, args)
     body = gate.client.execute_body(ACT_TYPE, args, s.statement_id, "k", "2026-11-09T12:00:30Z")
@@ -189,26 +189,26 @@ def test_a_stored_not_after_in_the_past_fails_closed(gate, fake, clock):
 
 def test_refused_request_is_closed(gate, fake):
     args = args_obj()
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     fake.refuse(s.request_id)
     s = gate.read(s, args)
     assert s.status == "refused" and s.refused_code
-    assert gate.file_or_find(ACT_TYPE, args).request_id != s.request_id
+    assert gate.file_or_find(ACT_TYPE, args, caller="test-caller").request_id != s.request_id
 
 
 def test_unknown_stored_request_is_refiled(gate, fake):
     args = args_obj()
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     del fake.requests[s.request_id]
-    s2 = gate.file_or_find(ACT_TYPE, args)
+    s2 = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     assert s2.request_id != s.request_id
 
 
 def test_intake_refusal_sends_nothing(gate, fake):
     with pytest.raises(canonical.IntakeRefusal):
-        gate.file_or_find(ACT_TYPE, args_obj(reason="task-123 refund"))
+        gate.file_or_find(ACT_TYPE, args_obj(reason="task-123 refund"), caller="test-caller")
     with pytest.raises(canonical.IntakeRefusal):
-        gate.file_or_find(ACT_TYPE, args_obj(amount_minor=12.5))
+        gate.file_or_find(ACT_TYPE, args_obj(amount_minor=12.5), caller="test-caller")
     assert fake.calls == [("GET", "/v1/keys")]
 
 
@@ -218,7 +218,7 @@ def test_a_tampered_decision_is_refused(gate, fake, monkeypatch):
     import hashlib
 
     args = args_obj()
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     fake.approve(s.request_id)
     s = gate.read(s, args)
     real = gate.client.execute
@@ -239,7 +239,7 @@ def test_a_tampered_decision_is_refused(gate, fake, monkeypatch):
 
 def test_a_statement_for_other_arguments_is_refused(gate, fake):
     args = args_obj()
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     fake.approve(s.request_id)
     with pytest.raises(RecordInvalid):
         gate.read(s, args_obj(amount_minor=999999))
@@ -249,10 +249,10 @@ def test_wrong_pinned_key_refuses(client, store, clock, fake):
     other = type(fake)(act_types={}, now=clock.now)
     keys = __import__("requisition_aws.keys", fromlist=["KeyRegistry"]).KeyRegistry.from_bytes(
         json.dumps(other.registry).encode()
-    )
+    , accept_signers=None)
     g = Gate(client, store, approval_base_url="http://x", keys=keys, clock=clock)
     args = args_obj()
-    s = g.file_or_find(ACT_TYPE, args)
+    s = g.file_or_find(ACT_TYPE, args, caller="test-caller")
     fake.approve(s.request_id)
     with pytest.raises(RecordInvalid):
         g.read(s, args)

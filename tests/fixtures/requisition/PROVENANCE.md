@@ -6,8 +6,8 @@ folder). The tests run `bin/verify_offline.py` with this `bin/lab-verify` (its `
 rule's source text in it with `requisition_aws/keys.py` (`tests/test_key_rule.py`).
 
 ```
-f1eb3e83eaca075343a88d4431de0ba0a893b3bf1a15bce9dabf7659acb28b94  bin/lab-verify
-7eb65bcd2cf2d87e962e32603702315397b41c2d19d386629782e4713bc90351  bench/holytrinity-v2/verifier/verify_receipt.py
+fbad20aa55a793d09386b1567ee626088a23f5485c32c3654c667ad91a040960  bin/lab-verify
+ea511d6d8b5c7853745b535e03af68e0caa78a891be6f5fac5392db63f5a3c93  bench/holytrinity-v2/verifier/verify_receipt.py
 ```
 
 Requisition's own test suite checks that these two files are still byte copies of its own and that the sha256 lines

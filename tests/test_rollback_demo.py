@@ -70,12 +70,13 @@ def test_the_demo_flow_refuses_the_reminted_approval_and_the_stranger_check_fail
         registry_path = tmp_path / "lab-keys.json"
         registry_path.write_bytes(keys_bytes)
         gate = Gate(client, Store(str(tmp_path / "store.json"), clock=clock), approval_base_url=fake.base_url,
-                    keys=KeyRegistry.from_bytes(keys_bytes), clock=clock, require_pq=cosign == "signed")
+                    keys=KeyRegistry.from_bytes(keys_bytes, accept_signers=None), clock=clock, require_pq=cosign == "signed")
         reg = ToolRegistry()
         reg.register(demo.TOOL, ACT_TYPE, SEED_SCHEMA)
         ledger = Ledger(str(tmp_path / "ledger.jsonl"))
         target = McpTarget(gate, reg, {demo.TOOL: refund_tool(ledger)}, target_id="t-rollback",
-                           agent_name="agentcore-gateway-demo", session="rollback-test")
+                           agent_name="agentcore-gateway-demo", session="rollback-test",
+                           allow_legacy_session_caller=True)  # the demo's one local caller, acknowledged
         t = Transcript()
         out = demo.run_rollback(FakeLab(fake, clock), gate, target, ledger, registry_path, tmp_path, t)
         text = "\n".join(t.lines)
@@ -96,11 +97,12 @@ def test_the_flow_stops_when_records_were_appended_between_snapshot_and_mint(tmp
         keys_bytes = client.keys()
         (tmp_path / "k.json").write_bytes(keys_bytes)
         gate = Gate(client, Store(str(tmp_path / "s.json"), clock=clock), approval_base_url=fake.base_url,
-                    keys=KeyRegistry.from_bytes(keys_bytes), clock=clock)
+                    keys=KeyRegistry.from_bytes(keys_bytes, accept_signers=None), clock=clock)
         reg = ToolRegistry()
         reg.register(demo.TOOL, ACT_TYPE, SEED_SCHEMA)
         ledger = Ledger(str(tmp_path / "l.jsonl"))
-        target = McpTarget(gate, reg, {demo.TOOL: refund_tool(ledger)}, target_id="t", agent_name="a", session="s")
+        target = McpTarget(gate, reg, {demo.TOOL: refund_tool(ledger)}, target_id="t", agent_name="a", session="s",
+                           allow_legacy_session_caller=True)
 
         class Interleaved(FakeLab):
             def snapshot(self):

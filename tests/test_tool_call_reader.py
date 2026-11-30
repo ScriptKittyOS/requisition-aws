@@ -66,6 +66,7 @@ BOUNDED_READS = {
     ("bin/verify_offline.py", "check_cosignature"),
     ("bin/verify_offline.py", "load"),
     ("bin/verify_offline.py", "main"),
+    ("bin/verify_offline.py", "refusal_of_binding"),
     ("deploy/gateway/capture_tools_list.py", "live_pages"),
     ("deploy/gateway/capture_tools_list.py", "main"),
     ("deploy/registration/fill_gateway_digest.py", "main"),
@@ -76,7 +77,7 @@ BOUNDED_READS = {
     ("requisition_aws/gate.py", "_send"),
     ("requisition_aws/gate.py", "_signed"),
     ("requisition_aws/interceptor.py", "caller_from_env"),
-    ("requisition_aws/keys.py", "_occurred_at"),
+    ("requisition_aws/keys.py", "_signed"),
     ("requisition_aws/keys.py", "_parse"),
     ("requisition_aws/settings.py", "json_map"),
 }
@@ -128,7 +129,7 @@ def test_a_record_and_a_key_file_with_a_large_integer_are_still_refused():
     with pytest.raises(ValueError):
         fence.position_of(record)
     with pytest.raises(Exception):
-        keys.KeyRegistry.from_bytes(json.dumps({"entries": [], "n": BIG}).encode())
+        keys.KeyRegistry.from_bytes(json.dumps({"entries": [], "n": BIG}).encode(), accept_signers=None)
 
 
 # --- the MCP target ------------------------------------------------------------------------------------

@@ -105,8 +105,10 @@ def meta(out):
 
 
 def passed(out, ev):
+    # the built body, and the target's caller header set to the caller key (the fixture's SigV4 key)
     return out == {"interceptorOutputVersion": "1.0",
-                   "mcp": {"transformedGatewayRequest": {"body": ev["mcp"]["gatewayRequest"]["body"]}}}
+                   "mcp": {"transformedGatewayRequest": {"headers": {"X-Requisition-Caller": "sigv4:AKIAFIXTURENOTREAL01"},
+                                                         "body": ev["mcp"]["gatewayRequest"]["body"]}}}
 
 
 # --- (a) expired cached credential: one re-read, the same request retried once, success ----------------
@@ -305,6 +307,7 @@ def test_from_env_takes_the_source_and_the_interval(fake, tmp_path, secret):
         "REQUISITION_GATEWAY_ID": "gw-1", "REQUISITION_TOOLS": json.dumps({GATEWAY_TOOL: ACT_TYPE}),
         "REQUISITION_SEED": str(seed), "REQUISITION_STORE": str(tmp_path / "store.json"),
         "REQUISITION_KEYS_FILE": str(keys), "REQUISITION_REQUIRE_PQ": "0", "REQUISITION_CRED_REREAD_SECONDS": "30",
+        "REQUISITION_ALLOW_SINGLE_INSTANCE_STORE": "1",  # a local file store, one instance (required to start: test_single_release.py)
     }
     ic = icp.from_env(env, credential_source=secret)
     assert ic.reread_interval == 30.0
@@ -323,7 +326,7 @@ def test_lambda_handler_passes_the_source_to_the_interceptor(fake, tmp_path, sec
                  "REQUISITION_PRINCIPAL": fake.principal, "REQUISITION_GATEWAY_ID": "gw-1",
                  "REQUISITION_TOOLS": json.dumps({GATEWAY_TOOL: ACT_TYPE}), "REQUISITION_SEED": str(seed),
                  "REQUISITION_STORE": str(tmp_path / "store.json"), "REQUISITION_KEYS_FILE": str(keys),
-                 "REQUISITION_REQUIRE_PQ": "0"}.items():
+                 "REQUISITION_REQUIRE_PQ": "0", "REQUISITION_ALLOW_SINGLE_INSTANCE_STORE": "1"}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.setattr(icp, "_INTERCEPTOR", None)
     remint(fake, secret)

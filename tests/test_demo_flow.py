@@ -61,7 +61,9 @@ def test_the_whole_demo_flow(gate, registry, fake, tmp_path):
     assert fake.credential not in text
     assert "APPROVE AT   http://127.0.0.1:4000/approvals" in text
     assert "signed verdict: deny statement_spent" in text
-    assert text.count("verdict_code: lab_dev_key") == 3  # the statement, the allow, the spent deny
+    # the statement, the allow, the spent deny: each in lab-verify's answer (behind "  | ") and as verify_offline.py's
+    # own last line, a development key's pass being a lab pass (exit 8)
+    assert text.count("verdict_code: lab_dev_key") == 6
 
 
 def test_timeout_resumes_and_the_hook_refuses(gate, registry, fake, tmp_path):
@@ -95,7 +97,7 @@ def test_the_whole_demo_flow_with_newer_routes_and_pq_required(tmp_path, clock):
     try:
         client = Client(server.base_url, server.credential, server.principal, timeout=5)
         gate = Gate(client, Store(str(tmp_path / "s.json"), clock=clock), approval_base_url="http://127.0.0.1:4000",
-                    keys=KeyRegistry.from_bytes(client.keys()), clock=clock, require_pq=True)
+                    keys=KeyRegistry.from_bytes(client.keys(), accept_signers=None), clock=clock, require_pq=True)
         reg = ToolRegistry()
         reg.register(TOOL, ACT_TYPE, SEED_SCHEMA)
         SENT.clear()
@@ -138,12 +140,13 @@ def test_the_target_flow(tmp_path, clock):
     try:
         client = Client(server.base_url, server.credential, server.principal, timeout=5)
         gate = Gate(client, Store(str(tmp_path / "s.json"), clock=clock), approval_base_url="http://127.0.0.1:4000",
-                    keys=KeyRegistry.from_bytes(client.keys()), clock=clock)
+                    keys=KeyRegistry.from_bytes(client.keys(), accept_signers=None), clock=clock)
         reg = ToolRegistry()
         reg.register("payments_refund_send", ACT_TYPE, SEED_SCHEMA)
         ledger = Ledger(str(tmp_path / "ledger.jsonl"))
         target = McpTarget(gate, reg, {"payments_refund_send": refund_tool(ledger)}, target_id="t-1",
-                           agent_name="agentcore-gateway-demo", session="demo-target")
+                           agent_name="agentcore-gateway-demo", session="demo-target",
+                           allow_legacy_session_caller=True)  # the demo's one local caller, acknowledged
         records = capture_records(gate, ACT_TYPE)
         t = Transcript()
         out = run_target_flow(target, ledger, refund_args(amount_minor=4200), t, approval_url="http://127.0.0.1:4000/approvals",

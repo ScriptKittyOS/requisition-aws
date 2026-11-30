@@ -1,0 +1,5 @@
+# The OpenPGP keys whose signature on a release tag .github/release/verify-tag.sh accepts, one per line:
+#   openpgp <primary key fingerprint, 40 upper-case hex digits> <release|test> <label>
+# The public keys themselves are in RELEASE-SIGNERS.asc. A key with the status "test" is never accepted by the
+# release workflow.
+openpgp D7680C0A98097814BEA0D39041CF37DDAE6B3873 release Release key of Sudo Apt Holdings LLC (Script Kitty OS & Labs), OpenPGP Ed25519

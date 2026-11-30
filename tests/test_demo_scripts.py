@@ -66,7 +66,9 @@ def test_from_env_requires_the_key_file_and_builds(fake, tmp_path):
     keys.write_text(json.dumps(fake.registry))
     env = {"REQUISITION_URL": fake.base_url, "REQUISITION_CRED": fake.credential, "REQUISITION_PRINCIPAL": fake.principal,
            "REQUISITION_SEED": str(seed), "REQUISITION_STORE": str(tmp_path / "s.json"),
-           "REQUISITION_LEDGER": str(tmp_path / "l.jsonl"), "MCP_PORT": "8123"}
+           "REQUISITION_LEDGER": str(tmp_path / "l.jsonl"), "MCP_PORT": "8123",
+           "REQUISITION_CALLER_HEADER": "X-Requisition-Caller",  # required to start
+           "REQUISITION_ALLOW_SINGLE_INSTANCE_STORE": "1"}  # a local file store, one instance (required to start: test_single_release.py)
     with pytest.raises(KeyError):
         mcp_target.from_env(env)
     target, opts = mcp_target.from_env({**env, "REQUISITION_KEYS_FILE": str(keys), "REQUISITION_REQUIRE_PQ": "1"})

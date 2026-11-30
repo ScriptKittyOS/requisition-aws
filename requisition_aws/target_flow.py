@@ -24,6 +24,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from .client import MAX_ANSWER_BYTES
 from .demo_flow import Transcript
 from .gate import Gate
 from .mcp_target import CLIENT_META_DEFAULT, Ledger, McpTarget, serve
@@ -49,7 +50,10 @@ class McpHttpClient:
             conn.request("POST", self.path, body=json.dumps({"jsonrpc": "2.0", "id": rpc_id, "method": method,
                                                              "params": params}), headers=headers)
             resp = conn.getresponse()
-            return resp.status, json.loads(resp.read() or b"{}")
+            raw = resp.read(MAX_ANSWER_BYTES + 1)  # bounded
+            if len(raw) > MAX_ANSWER_BYTES:
+                raise ValueError(f"the target answered more than {MAX_ANSWER_BYTES} bytes; refused unread")
+            return resp.status, json.loads(raw or b"{}")
         finally:
             conn.close()
 
@@ -65,8 +69,8 @@ def capture_records(gate: Gate, act_type: str) -> list[dict]:
     seen: set[str] = set()
     orig_read, orig_send = gate._read, gate._send
 
-    def _read(request_id, act_type_, act_hash, args):
-        sanction = orig_read(request_id, act_type_, act_hash, args)
+    def _read(request_id, act_type_, act_hash, args, key=None):
+        sanction = orig_read(request_id, act_type_, act_hash, args, key)
         if sanction.statement and sanction.statement["receipt_hash"] not in seen:
             seen.add(sanction.statement["receipt_hash"])
             records.append({"kind": "statement", "record": sanction.statement, "arguments": args, "act_type": act_type,

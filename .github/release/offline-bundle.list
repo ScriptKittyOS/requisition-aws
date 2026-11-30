@@ -1,0 +1,15 @@
+# The dependency wheels of the release's offline bundles, by exact file name, one bundle per platform. Each file must be
+# in uv.lock (offline_bundle.py takes its URL and SHA-256 from there and refuses any other). The core dependencies are
+# cryptography and, through it, cffi and pycparser (`uv export --no-dev`). The bundles serve CPython 3.12, 3.13 and
+# 3.14 on Linux with glibc 2.17 or later (manylinux2014), on x86_64 and on aarch64.
+#   <bundle platform> <wheel file name>
+linux_x86_64 cryptography-50.0.2-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+linux_x86_64 cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+linux_x86_64 cffi-2.1.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+linux_x86_64 cffi-2.1.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+linux_x86_64 pycparser-3.12-py3-none-any.whl
+linux_aarch64 cryptography-50.0.2-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl
+linux_aarch64 cffi-2.1.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl
+linux_aarch64 cffi-2.1.1-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl
+linux_aarch64 cffi-2.1.1-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl
+linux_aarch64 pycparser-3.12-py3-none-any.whl

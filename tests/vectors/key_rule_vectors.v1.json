@@ -509,6 +509,331 @@
    "reference_differs": [
     "verify_receipt"
    ]
+  },
+  {
+   "name": "signed_instant_not_a_date_month_13",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-13-01T00:00:00Z",
+   "accept_signers": null,
+   "expect": "signed_instant_unreadable"
+  },
+  {
+   "name": "signed_instant_not_a_date_month_00",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2027-00-10T12:00:00Z",
+   "accept_signers": null,
+   "expect": "signed_instant_unreadable"
+  },
+  {
+   "name": "signed_instant_not_a_date_day_00",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-11-00T12:00:00Z",
+   "accept_signers": null,
+   "expect": "signed_instant_unreadable"
+  },
+  {
+   "name": "signed_instant_not_a_date_day_32",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-12-32T00:00:00Z",
+   "accept_signers": null,
+   "expect": "signed_instant_unreadable"
+  },
+  {
+   "name": "signed_instant_not_a_date_day_31_of_november",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-11-31T12:00:00Z",
+   "accept_signers": null,
+   "expect": "signed_instant_unreadable"
+  },
+  {
+   "name": "signed_instant_not_a_date_day_31_of_april",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2027-04-31T12:00:00Z",
+   "accept_signers": null,
+   "expect": "signed_instant_unreadable"
+  },
+  {
+   "name": "signed_instant_not_a_date_day_30_of_february",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2027-02-30T12:00:00Z",
+   "accept_signers": null,
+   "expect": "signed_instant_unreadable"
+  },
+  {
+   "name": "signed_instant_not_a_date_day_29_of_february_2027",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2027-02-29T12:00:00Z",
+   "accept_signers": null,
+   "expect": "signed_instant_unreadable"
+  },
+  {
+   "name": "signed_instant_not_a_date_day_29_of_february_2100",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2100-02-29T12:00:00Z",
+   "accept_signers": null,
+   "expect": "signed_instant_unreadable"
+  },
+  {
+   "name": "signed_instant_not_a_date_hour_24",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-11-20T24:00:00Z",
+   "accept_signers": null,
+   "expect": "signed_instant_unreadable"
+  },
+  {
+   "name": "signed_instant_not_a_date_hour_25",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-11-20T25:00:00Z",
+   "accept_signers": null,
+   "expect": "signed_instant_unreadable"
+  },
+  {
+   "name": "signed_instant_not_a_date_minute_60",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-11-20T12:60:00Z",
+   "accept_signers": null,
+   "expect": "signed_instant_unreadable"
+  },
+  {
+   "name": "signed_instant_not_a_date_second_60",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-11-20T23:59:60Z",
+   "accept_signers": null,
+   "expect": "signed_instant_unreadable"
+  },
+  {
+   "name": "signed_instant_not_a_date_second_61",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-11-20T12:00:61Z",
+   "accept_signers": null,
+   "expect": "signed_instant_unreadable"
+  },
+  {
+   "name": "valid_from_not_a_date_day_31_of_september",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-09-31T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-11-05T00:00:00Z",
+   "accept_signers": null,
+   "expect": "key_window_unreadable"
+  },
+  {
+   "name": "valid_from_not_a_date_second_60",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:60Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-11-05T00:00:00Z",
+   "accept_signers": null,
+   "expect": "key_window_unreadable"
+  },
+  {
+   "name": "valid_to_not_a_date_hour_24",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": "2026-11-20T24:00:00Z",
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-11-20T12:00:00Z",
+   "accept_signers": null,
+   "expect": "key_window_unreadable"
+  },
+  {
+   "name": "valid_to_not_a_date_day_31_of_november",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": "2026-11-31T00:00:00Z",
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-11-20T12:00:00Z",
+   "accept_signers": null,
+   "expect": "key_window_unreadable"
+  },
+  {
+   "name": "valid_to_not_a_date_month_13",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": "2026-13-01T00:00:00Z",
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-11-20T12:00:00Z",
+   "accept_signers": null,
+   "expect": "key_window_unreadable"
+  },
+  {
+   "name": "signed_instant_real_date_day_29_of_february_2028",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2028-02-29T12:00:00Z",
+   "accept_signers": null,
+   "expect": null
+  },
+  {
+   "name": "signed_instant_real_date_day_29_of_february_2400",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2400-02-29T00:00:00Z",
+   "accept_signers": null,
+   "expect": null
+  },
+  {
+   "name": "signed_instant_real_date_last_second_of_a_day",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-11-20T23:59:59Z",
+   "accept_signers": null,
+   "expect": null
+  },
+  {
+   "name": "signed_instant_real_date_last_day_of_november",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-11-30T23:59:59Z",
+   "accept_signers": null,
+   "expect": null
+  },
+  {
+   "name": "signed_instant_real_date_last_second_of_a_year",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": null,
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-12-31T23:59:59Z",
+   "accept_signers": null,
+   "expect": null
+  },
+  {
+   "name": "valid_to_real_date_last_second_of_november",
+   "entry": {
+    "status": "active",
+    "valid_from": "2026-11-01T00:00:00Z",
+    "valid_to": "2026-11-30T23:59:59Z",
+    "signer": "kms",
+    "status_changed_at": "2026-11-10T12:00:00Z"
+   },
+   "occurred_at": "2026-11-20T12:00:00Z",
+   "accept_signers": null,
+   "expect": null
   }
  ],
  "max_depth": 64,

@@ -57,7 +57,7 @@ def _memory(store):
 def test_a_forged_statement_signature_is_never_remembered(lab, tmp_path, clock, monkeypatch):
     gate = gate_for(lab, tmp_path / "s.json", clock)
     args = arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args())
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     lab.approve(s.request_id)
     real = gate.client.get_request
 
@@ -80,7 +80,7 @@ def test_a_forged_statement_signature_is_never_remembered(lab, tmp_path, clock, 
 def test_a_tampered_decision_is_never_remembered(lab, tmp_path, clock, monkeypatch):
     gate = gate_for(lab, tmp_path / "s.json", clock)
     args = arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args())
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     lab.approve(s.request_id)
     s = gate.read(s, args)
     before = _memory(gate.store)
@@ -108,7 +108,7 @@ def test_a_tampered_decision_is_never_remembered(lab, tmp_path, clock, monkeypat
 def test_a_tampered_outcome_is_never_remembered(lab, tmp_path, clock, monkeypatch):
     gate = gate_for(lab, tmp_path / "s.json", clock)
     args = arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args())
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     lab.approve(s.request_id)
     s = gate.read(s, args)
     allow = gate.execute(s, args, "k1")
@@ -138,7 +138,7 @@ def test_a_gate_without_its_key_file_refuses_at_the_read_and_remembers_nothing(l
     client = Client(lab.base_url, lab.credential, lab.principal, timeout=5)
     gate = Gate(client, Store(str(tmp_path / "s.json"), clock=clock), approval_base_url="http://x", clock=clock)
     args = arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args())
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     lab.approve(s.request_id)
     with pytest.raises(RecordInvalid, match="no pinned key file"):
         gate.read(s, args)

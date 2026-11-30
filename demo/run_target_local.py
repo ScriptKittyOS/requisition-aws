@@ -70,12 +70,13 @@ def main(argv=None) -> int:
         return 1
     registry_path = out_dir / "lab-keys.json"
     registry_path.write_bytes(keys_bytes)
-    gate = Gate(client, Store(str(out_dir / "store.json")), approval_base_url=url, keys=KeyRegistry.from_bytes(keys_bytes),
+    gate = Gate(client, Store(str(out_dir / "store.json")), approval_base_url=url, keys=KeyRegistry.from_bytes(keys_bytes, accept_signers=None),
                 require_pq=a.require_pq)  # at RUN time: the target runs the tool only on a checked ML-DSA-87 record
     tools = ToolRegistry.from_seed(a.seed, {"payments_refund_send": ACT_TYPE})
     ledger = Ledger(str(out_dir / "refund-ledger.jsonl"))
     target = McpTarget(gate, tools, {"payments_refund_send": refund_tool(ledger)}, target_id="requisition-target-local",
-                       agent_name="agentcore-gateway-demo", session=f"target-{run}")
+                       agent_name="agentcore-gateway-demo", session=f"target-{run}",
+                       allow_legacy_session_caller=True)  # one local caller (this script), acknowledged
     records = capture_records(gate, ACT_TYPE)
     t.say(f"run {run}; Requisition {url} (lab profile, dev-only); credential <elided>")
     out = run_target_flow(target, ledger, TOOL_ARGS, t, approval_url=f"{url}/approvals", poll=a.poll, timeout=a.timeout)

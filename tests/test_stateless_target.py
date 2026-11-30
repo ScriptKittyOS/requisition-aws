@@ -117,6 +117,7 @@ def test_from_env_reads_the_caller_header(fake, tmp_path):
         "REQUISITION_URL": fake.base_url, "REQUISITION_CRED": fake.credential, "REQUISITION_PRINCIPAL": fake.principal,
         "REQUISITION_SEED": str(seed), "REQUISITION_KEYS_FILE": str(keys), "REQUISITION_REQUIRE_PQ": "0",
         "REQUISITION_STORE": str(tmp_path / "s.json"), "REQUISITION_LEDGER": str(tmp_path / "l.jsonl"),
+        "REQUISITION_ALLOW_SINGLE_INSTANCE_STORE": "1",  # a local file store, one instance (required to start: test_single_release.py)
         "REQUISITION_CALLER_HEADER": "X-Requisition-Caller"})
     assert target.caller_header == HDR
 

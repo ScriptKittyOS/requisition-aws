@@ -1,0 +1,6 @@
+{
+ "key_id": "requisition_lab_dev_ed25519_v0",
+ "receipt_hash": "ec1a622516deb2df083284dea4f7dc0e4b825c83243c6ddd9de219ff517c0b73",
+ "signature": "paPPfxH0r78dzOZxXfsp/pWnKy9/CHpMHJ728zdMrFmR47GmZB7zZwm8a0O6LVQf6BYSoLvdKyakJmFFx4dDBg==",
+ "signed_payload": "{\"chain_scope\":\"requisition-lab:account:conformance-account-1\",\"metadata\":null,\"occurred_at\":\"2026-11-20T12:00:00Z\",\"payload_hash\":null,\"previous_hash\":null,\"receipt_type\":\"requisition.lab.decision.v0\",\"schema_version\":\"agent_receipt.v1\",\"sequence\":1,\"status\":\"recorded\",\"subject_id\":\"conformance-subject-1\",\"subject_type\":\"requisition.lab.nonce_claim\"}"
+}

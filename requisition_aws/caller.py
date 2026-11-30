@@ -10,16 +10,18 @@ AgentCore Gateway interceptors": "AgentCore Gateway authenticates the inbound re
 Gateway invokes the custom interceptor."). Three sources, chosen by configuration
 (``REQUISITION_CALLER_SOURCE``):
 
-* ``legacy_session`` (:class:`LegacySessionCaller`, the DEFAULT until a live call measures what the
-  Gateway forwards under AWS_IAM): the pre-G1 behaviour, the ``Mcp-Session-Id`` header. It is not a
-  caller identity; MCP 2026-07-28 removes it.
-* ``sigv4`` (:class:`SigV4Caller`): the access-key id of the SigV4 ``Authorization`` header, for an
+* ``sigv4`` (:class:`SigV4Caller`, the DEFAULT): the access-key id of the SigV4 ``Authorization`` header, for an
   ``AWS_IAM`` gateway. The Gateway checked the signature; this function cannot (it holds no secret).
   An access-key id names a credential, not a principal: one principal with two keys is two callers
   (that direction fails closed), and temporary (ASIA) keys rotate.
 * ``jwt`` (:class:`JwtCaller`): a bearer JWT verified HERE against a pinned issuer and JWKS
   (RS256 only), for a ``CUSTOM_JWT`` gateway: defence in depth, and the only sound source on a
   gateway whose authorizer is NONE.
+* ``legacy_session`` (:class:`LegacySessionCaller`): the pre-G1 behaviour, the ``Mcp-Session-Id`` header. It is
+  NOT a caller identity (any caller can send any session text; MCP 2026-07-28 removes it): two callers sending the
+  same text are one caller to the store, and one can spend the other's approval. It is built only when the
+  operator acknowledges that (``REQUISITION_ALLOW_LEGACY_SESSION_CALLER`` exactly ``1``,
+  :data:`LEGACY_SESSION_ACK`), and the entry point then warns at every start (:data:`UNVERIFIED_CALLER_NOTICE`).
 
 ``clientInfo`` is never the caller (MCP 2026-07-28 basic: "self-reported … SHOULD NOT rely on them
 for security decisions").
@@ -42,6 +44,15 @@ from . import canonical
 from .client import loads_strict
 
 SESSION_NAMESPACE = "requisition-aws/caller-session"
+#: the form of a caller header value the target accepts (and the interceptor sends): printable ASCII, no leading or
+#: trailing space, at most 512 characters; so never CR or LF
+CALLER_HEADER_FORM = re.compile(r"\A[!-~](?:[ -~]{0,510}[!-~])?\Z")
+#: the setting that must be exactly "1" for an entry point to run with an unverified caller: the interceptor's
+#: ``legacy_session`` source, or the target without a caller header
+LEGACY_SESSION_ACK = "REQUISITION_ALLOW_LEGACY_SESSION_CALLER"
+UNVERIFIED_CALLER_NOTICE = ("The caller is not verified: whoever sends the same session text is the same caller, so "
+                            "one caller can spend another caller's approval. Not for a deployment with more than one "
+                            "caller.")
 _SIGV4 = re.compile(
     r"\AAWS4-HMAC-SHA256 Credential=(A[KS]IA[A-Z0-9]{12,124})/[0-9]{8}/[a-z0-9-]+/[a-z0-9-]+/aws4_request(?:,|\Z)")
 _B64URL = re.compile(r"\A[A-Za-z0-9_-]*\Z")
@@ -70,9 +81,15 @@ def caller_session(caller_key: str, client_id: str | None) -> str:
 
 
 class LegacySessionCaller:
-    """The pre-G1 source: the raw ``Mcp-Session-Id`` is the signed session and part of the call key."""
+    """The pre-G1 source: the raw ``Mcp-Session-Id`` is the signed session and part of the call key. Unverified:
+    built only with ``acknowledged=True`` (the entry point's ``REQUISITION_ALLOW_LEGACY_SESSION_CALLER=1``)."""
 
     source = "legacy_session"
+
+    def __init__(self, *, acknowledged: bool = False):
+        if acknowledged is not True:
+            raise ValueError("the legacy_session caller is not verified (any caller can send any session text); it "
+                             f"is built only when acknowledged ({LEGACY_SESSION_ACK}=1)")
 
 
 class SigV4Caller:
@@ -100,8 +117,8 @@ def _b64url_int(value: Any) -> int:
 
 
 class JwtCaller:
-    """A bearer JWT verified against a pinned issuer and JWKS: ``jwt:<iss>|<sub>`` (``client_id``
-    when the token has no ``sub``, the M2M case), or None for anything else."""
+    """A bearer JWT verified against a pinned issuer and JWKS: ``jwt:<iss>|sub:<sub>``, or
+    ``jwt:<iss>|client:<client_id>`` when the token has no ``sub`` (the M2M case), or None for anything else."""
 
     source = "jwt"
 
@@ -156,10 +173,11 @@ class JwtCaller:
         if not (any(a in self.audiences for a in auds if isinstance(a, str))
                 or (isinstance(client_id, str) and client_id in self.clients)):
             return None
+        # the key names the claim it is: a subject and a client id of the same text are two callers
         if "sub" in claims:
-            subject = claims["sub"]
+            kind, subject = "sub", claims["sub"]
         else:
-            subject = client_id
+            kind, subject = "client", client_id
         if not isinstance(subject, str) or not subject:
             return None
-        return f"jwt:{self.issuer}|{subject}"
+        return f"jwt:{self.issuer}|{kind}:{subject}"

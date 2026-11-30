@@ -33,7 +33,7 @@ from .test_verify_offline import LAB_VERIFY, vo
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CHAIN = ROOT / "bin" / "verify_chain.py"
-VECTORS_SHA256 = "91e08c1d96be2a6bd84b299166f8046ea7c9c8af8ff1b9dddaa584ca5362d517"
+VECTORS_SHA256 = "8cc179ed05e26d72f988d2708a6db2330288934095e19125dc8bf92ab3fe1296"
 VECTORS = H.load_vectors()
 ALGORITHMS = ["ed25519", "mldsa87"]
 
@@ -52,8 +52,9 @@ def ids(vector):
 @pytest.mark.parametrize("vector", VECTORS, ids=ids)
 def test_the_gates_registry_follows_the_rule(vector, algorithm):
     registry, envelope = H.build(vector, algorithm)
-    options = {} if vector["accept_signers"] is None else {"accept_signers": vector["accept_signers"]}
-    keys = KeyRegistry.from_bytes(json.dumps(registry).encode(), **options)
+    # a vector with no accepted signers is the rule with none named: every signer, given explicitly (the constructor's
+    # default is kms alone, ONE DEFAULT ACCEPT SET)
+    keys = KeyRegistry.from_bytes(json.dumps(registry).encode(), accept_signers=vector["accept_signers"])
     assert keys.verify(envelope) is (vector["expect"] is None), vector["name"]
     assert keys.check(envelope) == vector["expect"], vector["name"]
 
@@ -80,7 +81,8 @@ def chain(tmp_path, vector, algorithm, *extra):
     registry, envelope = H.build(vector, algorithm)
     (tmp_path / "keys.json").write_text(json.dumps(registry))
     (tmp_path / "export.json").write_text(json.dumps({"records": [envelope]}))
-    for flag in vector["accept_signers"] or []:
+    # no accepted signers named in the vector: every signer, given explicitly (--accept-signer any; the default is kms)
+    for flag in vector["accept_signers"] or ["any"]:
         extra += ("--accept-signer", flag)
     done = subprocess.run([sys.executable, "-I", str(CHAIN), "--registry", str(tmp_path / "keys.json"), "--export",
                            str(tmp_path / "export.json"), "--json", *extra], capture_output=True, text=True, timeout=300)
@@ -93,7 +95,10 @@ def test_verify_chain_follows_the_rule_and_accuses_nobody(tmp_path, vector, algo
     done = chain(tmp_path, vector, algorithm)
     report = json.loads(done.stdout)
     if vector["expect"] is None:
-        assert (done.returncode, report["result"]) == (0, "ok"), (vector["name"], done.stdout, done.stderr)
+        # a pass under a key whose entry's signer is not kms is a lab pass: exit 8 (ONE DEFAULT ACCEPT SET)
+        lab = vector["entry"].get("signer") != "kms"
+        assert (done.returncode, report["result"], report["lab"]) == (8 if lab else 0, "ok", lab), (
+            vector["name"], done.stdout, done.stderr)
     else:
         codes = [f["code"] for f in report["failures"]]
         # a refusal of the KEY is a trust refusal under its own name, never signature_invalid (an accusation)
@@ -113,7 +118,7 @@ def _sources(path, wanted):
     return parts
 
 
-RULE = {"_INSTANT_SHAPE", "_is_instant", "key_standing"}
+RULE = {"_INSTANT_SHAPE", "_is_instant", "key_standing", "_KEY_RULE_ORDER", "key_standing_of_entries"}
 READER = {"MAX_DEPTH", "MAX_INTEGER", "_check_depth", "_bounded_int"}
 MATERIAL = {"_P", "_L", "_D", "_SQRT_M1", "_IDENTITY", "_decode_canonical_point", "_add", "_multiply", "ed25519_key_acceptable",
             "ed25519_signature_canonical"}
@@ -129,7 +134,7 @@ def test_the_rule_is_one_function_copied_byte_for_byte():
     """keys.py is the original; verify_chain.py, verify_offline.py and the committed copy of Requisition's
     bin/lab-verify run under -I and carry the same source."""
     original = _sources(ROOT / "requisition_aws" / "keys.py", RULE)
-    assert len(original) == 3
+    assert len(original) == 5
     for tool in (CHAIN, ROOT / "bin" / "verify_offline.py", LAB_VERIFY):
         assert _sources(tool, RULE) == original, tool
 
@@ -198,3 +203,20 @@ def test_verify_offline_carries_the_rule_and_no_unused_ed25519_screening(tool):
     needs and carries (test_the_ed25519_key_material_rule...), would be dead code here."""
     source = (ROOT / "bin" / tool).read_text()
     assert "_SQRT_M1" not in source and "def ed25519_key_acceptable" not in source
+
+
+def test_the_mldsa_check_of_verify_offline_takes_the_strictest_standing_of_the_entries_of_its_public_key():
+    """ONE PUBLIC KEY, ONE STANDING on verify_offline.py's own ML-DSA-87 check (the Ed25519 half is bin/lab-verify's):
+    the entry named and every other well-formed entry of its public key are judged, the first refusal in the rule's
+    order answering; an entry that fails its own fingerprint is no entry of the key."""
+    vector = next(v for v in VECTORS if v["name"] == "active_open_inside")
+    registry, envelope = H.build(vector, "mldsa87")
+    entry = registry["entries"][0]
+    other = dict(entry, key_id="requisition_lab_dev_mldsa87_v1", status="revoked")
+    broken = dict(other, public_key_fingerprint="00" * 32)
+    for entries, expect in (([entry, other], "key_revoked"), ([entry, broken], None)):
+        file = {"entries": entries}
+        assert [e.get("key_id") for e in vo.same_key_entries(file, entry)] == (
+            [entry["key_id"], other["key_id"]] if expect else [entry["key_id"]])
+        lines, ok = vo.check_mldsa87(envelope, entry, group=vo.same_key_entries(file, entry))
+        assert ok is (expect is None) and lines.code == expect if expect else ok, (expect, lines)

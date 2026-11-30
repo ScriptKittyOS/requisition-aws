@@ -1,0 +1,8 @@
+log log.conformance.invalid+0aebb576+AWLv9IRZJdJy8mTc7tzd4HqJDpMPEL39lS/sJslA4cy7
+witness w1 witness-1.conformance.invalid+6c157cfd+BJzw/b7RUw6TrupHKf53mOZAj2+bKScJ0EYM3PSzY8Dt
+witness w2 witness-2.conformance.invalid+f1a5ffe4+BEqEAverbHap0Tu2BxUotai5rTpMZbY/Jm/mCIxosvtD
+witness w3 witness-3.conformance.invalid+b6bf936b+BIzZWCzWE3EvlX4Bj28UHnUUg0iTDNSTiJVB/T3/SaV3
+group a any w1 w2
+group b 1 w3
+group top all a b
+quorum top

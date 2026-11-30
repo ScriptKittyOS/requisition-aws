@@ -70,7 +70,6 @@ from typing import Any
 from . import canonical
 
 NONCE_FORM = re.compile(r"\A[A-Za-z0-9_-]{1,128}\Z")  # the nonce form Requisition accepts at execute
-INSTANT_FORM = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")  # Requisition's instant form
 UUID_FORM = re.compile(r"\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z")
 NOT_AFTER_WINDOW = 300  # seconds: Requisition's bound on not_after
 HEX64 = re.compile(r"\A[0-9a-f]{64}\Z")
@@ -78,6 +77,11 @@ HEX96 = re.compile(r"\A[0-9a-f]{96}\Z")
 # the answers that mean "this server predates the route" (the Requisition version of 2026-10-26)
 UNSUPPORTED = {(404, "route_unknown"), (405, "method_not_allowed")}
 OUTCOMES = ("succeeded", "failed")
+# The most bytes of one answer the client reads. The largest legitimate answers measured: 4,230 bytes (an execute
+# answer of the real server, end-to-end runs) and 15,711 bytes (the test server's execute answer with ML-DSA-87
+# signed records; a co-signed one is under 10 KB; the key file with an ML-DSA-87 key about 4 KB). 1 MiB is more than
+# sixty times that. An answer past it is refused unread (RequisitionUnavailable): nothing of it is parsed or stored.
+MAX_ANSWER_BYTES = 1024 * 1024
 
 
 class RequisitionError(Exception):
@@ -104,9 +108,19 @@ def instant(t: _dt.datetime) -> str:
 
 
 def parse_instant(value: Any) -> _dt.datetime | None:
-    if not isinstance(value, str) or not INSTANT_FORM.match(value):
+    """The instant ``value`` names, or None when it names none: never an exception. An instant is the key rule's
+    (``keys._is_instant``, the record format specification's section 1.3): exactly ``YYYY-MM-DDTHH:MM:SSZ`` in ASCII
+    digits, a real date and time of the proleptic Gregorian calendar. Year 0000 is one, and a datetime holds no year
+    before 1: it is read as the earliest datetime, which no instant of a later year precedes. Every caller compares
+    an instant only with the present, so a year-0000 deadline reads as long past."""
+    from .keys import _is_instant  # keys imports this module: read when called, not at import
+
+    if not _is_instant(value):
         return None
-    return _dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=_dt.timezone.utc)
+    if value[:4] == "0000":
+        return _dt.datetime.min.replace(tzinfo=_dt.timezone.utc)
+    return _dt.datetime(int(value[0:4]), int(value[5:7]), int(value[8:10]), int(value[11:13]), int(value[14:16]),
+                        int(value[17:19]), tzinfo=_dt.timezone.utc)
 
 
 def _no_duplicates(pairs):
@@ -124,6 +138,33 @@ def _finite_float(lexeme: str) -> float:
     value = float(lexeme)
     if not math.isfinite(value):  # 1e400: a valid lexeme, never an infinite float in the program
         raise ValueError("a number outside the double range (RFC 8259 section 9 limit)")
+    return value
+
+
+def _read_float(lexeme: str) -> float:
+    """The reading rule's number (loads_strict): a negative zero written with an exponent and no fraction (-0e5) is
+    not read: Python's reader keeps its sign and Erlang's drops it, so two runtimes read the one text to two values."""
+    if lexeme[:2] == "-0" and lexeme[2:3] in ("e", "E"):
+        raise ValueError("a negative zero written with an exponent and no fraction (%s)" % lexeme)
+    return _finite_float(lexeme)
+
+
+def _no_lone_surrogate(value):
+    """The value, or ValueError when a string or a member name holds an unpaired surrogate: the text was UTF-8, so a
+    lone surrogate can only be written as a \\u escape, and no UTF-8 text can carry the code point it reads to."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if any(0xD800 <= ord(ch) <= 0xDFFF for ch in item):
+                raise ValueError("a string holds an unpaired surrogate")
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            for name, inner in item.items():
+                if any(0xD800 <= ord(ch) <= 0xDFFF for ch in name):
+                    raise ValueError("a member name holds an unpaired surrogate")
+                stack.append(inner)
     return value
 
 
@@ -166,9 +207,11 @@ def loads_strict(data: bytes | str) -> Any:
     * bytes that are not UTF-8 (section 8.1): never Python's UTF-16/UTF-32 detection nor its surrogatepass
       decoding of an encoded surrogate; a byte order mark is refused (json.loads refuses U+FEFF in text);
     * nesting deeper than MAX_DEPTH (64) containers, and an integer outside +-(2^53-1), the range CanonicalPayload v3
-      allows (one bound, the same in requisition-ts and in Requisition's bounded JSON reader).
+      allows (one bound, the same in requisition-ts and in Requisition's bounded JSON reader);
+    * the reading rule's two more: a string or member name holding an unpaired surrogate (written as an escape), and
+      a negative zero written with an exponent and no fraction (-0e5), which two runtimes read to two values.
     Every refusal is a ValueError (never a RecursionError)."""
-    return _loads(data, _bounded_int)
+    return _no_lone_surrogate(_loads(data, _bounded_int, _read_float))
 
 
 def _finite_int(lexeme):
@@ -189,11 +232,11 @@ def loads_tool_call(data: bytes | str) -> Any:
     return _loads(data, _finite_int)
 
 
-def _loads(data, parse_int):
+def _loads(data, parse_int, parse_float=_finite_float):
     if isinstance(data, (bytes, bytearray)):
         data = bytes(data).decode("utf-8")  # strict: UnicodeDecodeError is a ValueError
     _check_depth(data)
-    return json.loads(data, object_pairs_hook=_no_duplicates, parse_constant=_no_constant, parse_float=_finite_float, parse_int=parse_int)
+    return json.loads(data, object_pairs_hook=_no_duplicates, parse_constant=_no_constant, parse_float=parse_float, parse_int=parse_int)
 
 
 class _UnixHTTPConnection(http.client.HTTPConnection):
@@ -273,11 +316,13 @@ class Client:
             try:
                 conn.request(method, prefix + path, body=body, headers=headers)
                 resp = conn.getresponse()
-                status, raw = resp.status, resp.read()
+                status, raw = resp.status, resp.read(MAX_ANSWER_BYTES + 1)  # never more than the bound, plus one
             finally:
                 conn.close()
         except (OSError, http.client.HTTPException) as error:
             raise RequisitionUnavailable(f"Requisition unreachable: {type(error).__name__}") from None
+        if len(raw) > MAX_ANSWER_BYTES:
+            raise RequisitionUnavailable(f"Requisition answered more than {MAX_ANSWER_BYTES} bytes; refused unread")
         return status, raw
 
     def _json(self, method: str, path: str, body: bytes | None, ok: int) -> dict:

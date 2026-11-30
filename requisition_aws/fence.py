@@ -20,8 +20,23 @@ Two rules, nothing else:
   re-mints a new statement for an approval this relying party already acted on is refused
   ``approval_already_used``; the statement-keyed claim alone cannot see a re-mint (a new statement id).
 
-Check order: signatures (the gate) -> position memory -> at the claim, the approval -> the
-statement. Everything is persisted in one transaction before the effect.
+* **Single release (prevention, across instances).** Requisition answers an exact retry of an execute with
+  the SAME signed allow; only the unsigned ``replayed`` member of the answer tells the first answer of a nonce
+  claim (``false``) from every later one (``true``). The relying party takes a release into its store only from
+  an answer that says ``replayed: false``, keyed on the pair (the ``release_id`` it checked against the decision's
+  signed ``subject_id``, the decision's receipt hash), and acts on an allow only when its store holds that release
+  for the payload it verified. An allow answered as a replay of
+  a release this store does not hold is refused ``allow_already_released``. The causes, which the store cannot
+  tell apart: another instance received the first release; the first answer never arrived here (lost in transit,
+  or the instance stopped before reading it), arrived altered, or was refused before its release could be
+  recorded (it did not bind what was sent or state its release, or the store could not write); or this store was
+  lost since. A local failure AFTER the release is recorded (the key file read, the position memory write) is not
+  one of them: the release is recorded before those steps, and the retry acts. Nor is an altered answer for the
+  same release, sent to another instance, that reached a shared store first: it records its own payload's
+  release (another key), or, carrying the genuine payload, the very release this instance then holds.
+
+Check order: signatures (the gate) -> position memory -> the release -> at the claim, the release held, the
+approval -> the statement. Everything is persisted before the effect.
 
 WHAT IT CLAIMS, AND WHERE: the memory is the Store's file. It holds for an executor whose store
 survives: the Strands hook in the agent's own process and the local Gateway target and interceptor
@@ -41,6 +56,7 @@ AUTHORITY_EQUIVOCATED = "authority_equivocated"
 APPROVAL_ALREADY_USED = "approval_already_used"
 STATEMENT_ALREADY_USED = "statement_already_used"
 APPROVAL_UNKNOWN = "approval_unknown"
+ALLOW_ALREADY_RELEASED = "allow_already_released"
 STATEMENT_TYPE = "requisition.lab.statement.v0"
 
 
@@ -69,6 +85,11 @@ MESSAGES = {
     APPROVAL_ALREADY_USED: "this approval was already acted on here; a re-minted statement for it is refused",
     STATEMENT_ALREADY_USED: "this statement was already acted on here",
     APPROVAL_UNKNOWN: "the approval this statement names is not known here; refused (fail closed)",
+    ALLOW_ALREADY_RELEASED: "Requisition answered this allow as a replay (replayed: true) and this store does not "
+                            "hold its first release: another instance received it; or the first answer never "
+                            "arrived here, arrived altered, or was refused before its release could be recorded; "
+                            "or this store was lost since. It is not acted on here, and a new call needs a new "
+                            "approval",
 }
 
 

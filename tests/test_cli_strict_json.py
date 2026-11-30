@@ -18,6 +18,7 @@ from requisition_aws.client import loads_strict as package_loads
 
 from .test_verify_chain import chain, run as run_chain, write  # noqa: F401  (chain is a fixture)
 from .test_verify_offline import records, run as run_offline  # noqa: F401  (records: fixture)
+from .lab_pass import lab_pass
 
 BIN = pathlib.Path(__file__).resolve().parent.parent / "bin"
 
@@ -37,6 +38,10 @@ REFUSED_TEXT = [
     '{"a":1,"a":2}', '{"a":{"b":1,"b":1}}',
     "12345678901234567890",  # an integer outside +-(2^53-1) is outside the canonical form: refused by every reader
     "nan", "inf", "01", "+1", ".5", "1.", "[1,]", "{'a':1}", '{"a":1} x', "", " ", "\x0b{}",
+    # the reading rule: an unpaired surrogate, written as an escape, in a string or a member name; and a
+    # negative zero written with an exponent and no fraction, which two runtimes read to two values
+    '"\\ud800"', '{"a":"\\udc00"}', '{"a":["x\\ud83d"]}', '{"\\ud800":1}', '{"a":{"\\udfff":1}}',
+    "-0e5", "[-0E5]", '{"a":-0e+5}', '{"a":-0e-1}',
 ]
 REFUSED_BYTES = [
     b"\xef\xbb\xbf{}", '{"a":1}'.encode("utf-16-le"), '{"a":1}'.encode("utf-16-be"), '{"a":1}'.encode("utf-16"),
@@ -47,6 +52,8 @@ ACCEPTED = [
     ('{"a":1}', {"a": 1}), ("[1.5,-0,1e308,-2.5E-3]", [1.5, 0, 1e308, -2.5e-3]), ('"\\u00e9"', "é"),
     (' \t\r\n{"a":[true,false,null]} \n', {"a": [True, False, None]}),
     ('{"a":"é€\U0001f600"}', {"a": "é€\U0001f600"}),
+    # a surrogate PAIR written as escapes is one code point, and a negative zero with a fraction keeps its sign
+    ('"\\ud83d\\ude00"', "\U0001f600"), ("[-0.0e5]", [-0.0]),
 ]
 
 
@@ -101,7 +108,7 @@ def nan_member(obj):
 def test_verify_chain_refuses_a_registry_or_an_export_carrying_nan(chain, tmp_path):
     export = write(tmp_path, "e.json", chain.export)
     proc, _ = run_chain(tmp_path, chain.fake.registry, export)
-    assert proc.returncode == 0, proc.stderr  # the control: the same inputs without NaN
+    assert proc.returncode == 8, proc.stderr  # the control: the same inputs without NaN (a development key: a lab pass)
     registry = tmp_path / "registry-nan.json"
     registry.write_text(nan_member(chain.fake.registry))
     proc, report = run_chain(tmp_path, registry, export)
@@ -114,12 +121,12 @@ def test_verify_chain_refuses_a_registry_or_an_export_carrying_nan(chain, tmp_pa
 
 def test_verify_offline_refuses_a_registry_with_nan_or_arguments_with_a_bom(records, tmp_path):
     proc = run_offline(records, "allow")
-    assert proc.returncode == 0, proc.stdout + proc.stderr  # the control
+    assert lab_pass(proc), proc.stdout + proc.stderr  # the control
     registry = tmp_path / "registry-nan.json"
     registry.write_text(nan_member(json.loads(records["registry"].read_text())))
     proc = run_offline(records, "allow", registry=registry)
-    assert proc.returncode == 1 and "binding: UNREADABLE" in proc.stdout and "verdict: PASS" not in proc.stdout
+    assert proc.returncode == 2 and "input: NOT READ" in proc.stdout and "verdict: PASS" not in proc.stdout
     args = tmp_path / "args-bom.json"
     args.write_bytes(b"\xef\xbb\xbf" + records["args"].read_bytes())
     proc = run_offline(records, "allow", args=args)
-    assert proc.returncode == 1 and "binding: UNREADABLE" in proc.stdout and "verdict: PASS" not in proc.stdout
+    assert proc.returncode == 2 and "input: NOT READ" in proc.stdout and "verdict: PASS" not in proc.stdout

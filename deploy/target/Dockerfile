@@ -17,6 +17,16 @@
 #   REQUISITION_TARGET_ID, REQUISITION_SESSION_HEADER (a header the Gateway forwards via metadataConfiguration)
 #   REQUISITION_REQUIRE_PQ=1 (set below; the default)       refuse any record without a checked ML-DSA-87 signature
 #   REQUISITION_ALLOW_PLAINTEXT_PRIVATE=1                    only for http to a private IP literal (the VPC case)
+#   REQUISITION_ALLOW_SINGLE_INSTANCE_STORE=1                REQUIRED to start, and NOT set by this image: the store
+#       below is a file in this microVM, seen by this instance only, and no shared conditional-write store is built
+#       (requisition_aws/store.py from_env). Whoever deploys sets it, knowing that a retry which reaches another
+#       instance is refused there and needs a new approval. Without it the container refuses to start.
+#   REQUISITION_CALLER_HEADER                                REQUIRED to start (0.2.1): the header the target reads as
+#       the caller (in its allowedRequestHeaders). The target does NOT verify it: the interceptor sets it on every
+#       call it passes on (REQUISITION_TARGET_CALLER_HEADER there, default X-Requisition-Caller), and the target can
+#       trust it only when it accepts traffic solely from the gateway and the gateway's interceptor sets it; both are
+#       unmeasured live. Without it every caller is one caller, and the container starts only with
+#       REQUISITION_ALLOW_LEGACY_SESSION_CALLER=1 (it then warns UNVERIFIED CALLER).
 FROM --platform=linux/arm64 python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
 # deploy/target/requirements.txt: `uv export --no-dev --no-emit-project` from uv.lock, every wheel hashed
 COPY deploy/target/requirements.txt /tmp/requirements.txt

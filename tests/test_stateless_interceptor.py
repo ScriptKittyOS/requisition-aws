@@ -22,8 +22,8 @@ G1:
 
 Decided:
 * that the Gateway forwards the SigV4 ``Authorization`` to an interceptor under AWS_IAM is NOT
-  measured. The caller-key source is configuration (``legacy_session``, the pre-G1 behaviour and the
-  default until measured; ``sigv4``; ``jwt``); a missing key is FAIL_CLOSED with
+  measured. The caller-key source is configuration (``sigv4``, the default since 0.2.1; ``jwt``;
+  ``legacy_session``, the pre-G1 behaviour, only acknowledged); a missing key is FAIL_CLOSED with
   ``data.code = "caller_identity_absent"``; every tools/call logs the request's header NAMES (never a
   value), so one live call measures it.
 * deny by default kept: an allowlist of methods, everything else -32601; a gated tools/call
@@ -50,6 +50,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from requisition_aws import canonical
 from requisition_aws import interceptor as icp
+from requisition_aws.caller import LegacySessionCaller
 from requisition_aws.interceptor import Interceptor
 from requisition_aws.registry import ToolRegistry
 from requisition_aws.store import idempotency_key
@@ -119,7 +120,11 @@ def bearer(jwt):
 
 
 def jwt_key(sub):
-    return f"jwt:{ISSUER}|{sub}"
+    return f"jwt:{ISSUER}|sub:{sub}"
+
+
+def jwt_client_key(client_id):
+    return f"jwt:{ISSUER}|client:{client_id}"
 
 
 @pytest.fixture
@@ -173,8 +178,25 @@ def call_event(authorization: str | None, rpc_id=7, *, modern=True, session: str
 
 
 def passed_through(out, ev):
-    return out == {"interceptorOutputVersion": "1.0",
-                   "mcp": {"transformedGatewayRequest": {"body": ev["mcp"]["gatewayRequest"]["body"]}}}
+    """Passed on, as the approved record builds it: the request's name and arguments, of the caller's ``_meta`` only
+    ``progressToken``, and the protocol version the header declared (test_forwarded_members.py,
+    test_forwarded_protocol_version.py)."""
+    sent = ev["mcp"]["gatewayRequest"]["body"]
+    if sent.get("method") != "tools/call":  # the allow-listed methods pass unchanged
+        return out == {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayRequest": {"body": sent}}}
+    params = {"name": sent["params"]["name"], "arguments": sent["params"].get("arguments", {})}
+    meta = {k: v for k, v in (sent["params"].get("_meta") or {}).items() if k == "progressToken"}
+    declared = [v for k, v in ev["mcp"]["gatewayRequest"].get("headers", {}).items() if k.lower() == "mcp-protocol-version"]
+    if declared and declared[0] in icp.META_VERSIONS:  # set by the interceptor from the header, never the caller's _meta
+        meta["io.modelcontextprotocol/protocolVersion"] = declared[0]
+    if meta:
+        params["_meta"] = meta
+    body = {"jsonrpc": "2.0", "id": sent["id"], "method": "tools/call", "params": params}
+    passed = out.get("mcp", {}).get("transformedGatewayRequest")
+    # the target's caller header carries this function's caller key (test_target_caller_header.py checks its value)
+    return (set(out) == {"interceptorOutputVersion", "mcp"} and set(out["mcp"]) == {"transformedGatewayRequest"}
+            and isinstance(passed, dict) and passed.get("body") == body and set(passed) == {"headers", "body"}
+            and list(passed["headers"]) == ["X-Requisition-Caller"] and bool(passed["headers"]["X-Requisition-Caller"]))
 
 
 def meta_of(out):
@@ -286,7 +308,7 @@ def test_an_m2m_token_is_keyed_on_its_client_id_when_clients_are_pinned(jwt_call
     c = jwt_caller(audiences=(), clients=("client-a",))
     ok = sign_jwt(rsa_key, claims_for(clock(), sub=None, aud=None, client_id="client-a"))
     other = sign_jwt(rsa_key, claims_for(clock(), sub=None, aud=None, client_id="client-b"))
-    assert c.key({"Authorization": bearer(ok)}) == jwt_key("client-a")
+    assert c.key({"Authorization": bearer(ok)}) == jwt_client_key("client-a")
     assert c.key({"Authorization": bearer(other)}) is None
 
 
@@ -467,10 +489,10 @@ def test_jwt_inbound_runs_the_flow_and_refuses_an_unverified_token(gate, fake, j
     assert body_of(ic.handle(call_event(sigv4(AKID_A), 4)))["error"]["code"] == icp.FAIL_CLOSED
 
 
-def test_the_default_caller_source_is_the_pre_g1_legacy_session(gate, fake):
-    # until the forwarded Authorization is measured live, the default stays the pre-G1 behaviour:
+def test_the_acknowledged_legacy_session_source_is_the_pre_g1_behaviour(gate, fake):
+    # (until 0.2.1 this was the default; it is now built only acknowledged, test_caller_binding.py)
     # the raw Mcp-Session-Id is the signed session and part of the call key; no session: refused
-    ic = build_ic(gate)
+    ic = build_ic(gate, LegacySessionCaller(acknowledged=True))
     out = ic.handle(call_event(sigv4(AKID_A), 1, modern=False, session="mcp-session-0b1c2d3e"))
     rid = meta_of(out)["request_id"]
     display = filed_display(fake, rid)
@@ -613,9 +635,15 @@ def test_from_env_selects_the_caller_source(fake, tmp_path, jwks, rsa_key):
         "REQUISITION_URL": fake.base_url, "REQUISITION_CRED": fake.credential, "REQUISITION_PRINCIPAL": fake.principal,
         "REQUISITION_GATEWAY_ID": "gw-1", "REQUISITION_TOOLS": json.dumps({GATEWAY_TOOL: ACT_TYPE}),
         "REQUISITION_SEED": str(seed), "REQUISITION_KEYS_FILE": str(keys), "REQUISITION_REQUIRE_PQ": "0",
+        "REQUISITION_ALLOW_SINGLE_INSTANCE_STORE": "1",  # local file stores, one instance each (required to start: test_single_release.py)
     }
     text = lambda ic, ev: body_of(ic.handle(ev))  # noqa: E731
-    legacy = icp.from_env({**base, "REQUISITION_STORE": str(tmp_path / "s0.json")})  # default: legacy_session
+    default = icp.from_env({**base, "REQUISITION_STORE": str(tmp_path / "s9.json")})  # default: sigv4
+    assert default.caller.source == "sigv4"
+    assert "awaiting approval" in text(default, call_event(sigv4(AKID_A), 7))["result"]["content"][0]["text"]
+    assert text(default, call_event(None, 8, modern=False, session="s-1"))["error"]["data"]["code"] == "caller_identity_absent"
+    legacy = icp.from_env({**base, "REQUISITION_STORE": str(tmp_path / "s0.json"), "REQUISITION_CALLER_SOURCE": "legacy_session",
+                           "REQUISITION_ALLOW_LEGACY_SESSION_CALLER": "1"})  # the acknowledged pre-G1 source
     assert text(legacy, call_event(sigv4(AKID_A), 7))["error"]["data"]["code"] == "caller_identity_absent"
     assert "awaiting approval" in text(legacy, call_event(None, 8, modern=False, session="s-1"))["result"]["content"][0]["text"]
     iam = icp.from_env({**base, "REQUISITION_STORE": str(tmp_path / "s1.json"), "REQUISITION_CALLER_SOURCE": "sigv4"})

@@ -24,7 +24,7 @@ HEAVY = pathlib.Path(os.environ.get("REQUISITION_LOAD_WRAPPER") or "/nonexistent
 
 def records_for(gate, fake):
     args = arguments_object("refund-agent", "s-air", ACT_TYPE, refund_args())
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     fake.approve(s.request_id)
     s = gate.read(s, args)
     allow = gate.execute(s, args, "nonce-air")

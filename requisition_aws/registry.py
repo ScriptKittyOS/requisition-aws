@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""Tool -> act type registry. A tool not registered here is denied (deny by default)."""
+"""Tool -> act type registry. A tool not registered here is denied (deny by default).
+
+One act type, one tool: the signed act names the act type, not the tool, so two tool names on one act type
+would let an approval asked for one run the other. A second tool name for an act type already registered is refused
+(``register``, and so ``from_seed`` and the entry points' ``REQUISITION_TOOLS``). The forms also compare the tool
+called with the tool the proposal was filed for (gate.py, ``ToolMismatch``)."""
 
 from __future__ import annotations
 
@@ -30,6 +35,11 @@ class ToolRegistry:
         need one named; a pin outside the enum refuses (the registration is the catalog pin)."""
         if tool_name in self._tools:
             raise ValueError(f"tool {tool_name!r} registered twice")
+        other = next((b.tool_name for b in self._tools.values() if b.act_type == act_type), None)
+        if other is not None:
+            raise ValueError(f"tools {other!r} and {tool_name!r} both map to act type {act_type!r}: an approval names "
+                             "the act type, not the tool, so an approval for one would run the other; give each tool "
+                             "its own act type")
         pinned = _pinned(display_schema)
         if pin is not None and pin not in pinned:
             raise ValueError(f"tool {tool_name!r}: pin is not one of its act type's registered tool digests")

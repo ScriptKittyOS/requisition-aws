@@ -814,7 +814,7 @@ wheels = [
 
 [[package]]
 name = "requisition-aws"
-version = "0.1.0"
+version = "0.3.0"
 source = { virtual = "." }
 dependencies = [
     { name = "cryptography" },
@@ -836,8 +836,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "botocore", extras = ["crt"], marker = "extra == 'strands'", specifier = ">=1.43.126" },
-    { name = "cryptography", specifier = ">=46" },
-    { name = "strands-agents", marker = "extra == 'strands'" },
+    { name = "cryptography", specifier = ">=46,<51" },
+    { name = "strands-agents", marker = "extra == 'strands'", specifier = "==1.64.0" },
 ]
 provides-extras = ["strands"]
 
@@ -845,7 +845,7 @@ provides-extras = ["strands"]
 dev = [
     { name = "botocore", extras = ["crt"], specifier = ">=1.43.126" },
     { name = "pytest" },
-    { name = "strands-agents" },
+    { name = "strands-agents", specifier = "==1.64.0" },
 ]
 
 [[package]]

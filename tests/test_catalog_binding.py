@@ -151,7 +151,7 @@ def lab(clock, refund_tool):
 def gate_for(server, tmp_path, clock):
     client = Client(server.base_url, server.credential, server.principal, timeout=5)
     return Gate(client, Store(str(tmp_path / "store.json"), clock=clock), approval_base_url="http://127.0.0.1:4000",
-                keys=KeyRegistry.from_bytes(client.keys()), clock=clock)
+                keys=KeyRegistry.from_bytes(client.keys(), accept_signers=None), clock=clock)
 
 
 def calls(server):
@@ -205,12 +205,15 @@ def test_the_registry_reads_the_pinned_digests_and_the_forms_pin():
     reg = ToolRegistry()
     b1 = reg.register(TOOL, "payments.refund_send", SEED_SCHEMA)
     b2 = reg.register("one", V2, schema_v2("aa" * 48))
-    b3 = reg.register("two", V2, schema_v2("aa" * 48, "bb" * 48), pin="bb" * 48)
+    # one act type, one tool: a second tool name on V2 is refused (test_tool_name_binding.py); "two" is its own registry
+    with pytest.raises(ValueError, match="both map to act type"):
+        reg.register("two", V2, schema_v2("aa" * 48, "bb" * 48), pin="bb" * 48)
+    b3 = ToolRegistry().register("two", V2, schema_v2("aa" * 48, "bb" * 48), pin="bb" * 48)
     assert b1.pinned_digests == () and b1.pin is None
     assert b2.pinned_digests == ("aa" * 48,) and b2.pin == "aa" * 48
     assert b3.pinned_digests == ("aa" * 48, "bb" * 48) and b3.pin == "bb" * 48
     with pytest.raises(ValueError):
-        reg.register("bad", V2, schema_v2("aa" * 48), pin="cc" * 48)
+        ToolRegistry().register("bad", V2, schema_v2("aa" * 48), pin="cc" * 48)
 
 
 def test_an_interceptor_binding_with_several_digests_and_no_pin_refuses_to_start(lab, tmp_path, clock):

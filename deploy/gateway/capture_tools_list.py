@@ -21,12 +21,13 @@ import argparse
 import json
 import pathlib
 import sys
+import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent.parent))
 
 from requisition_aws import catalog  # noqa: E402
-from requisition_aws.client import loads_strict  # noqa: E402
+from requisition_aws.client import MAX_ANSWER_BYTES, loads_strict  # noqa: E402
 
 METHOD = "tools/list"
 MAX_PAGES = 50
@@ -47,6 +48,28 @@ def digests(pages: list) -> list[str]:
     return lines
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """One configured origin: a redirect is refused, never followed (urllib would follow a
+    301/302/303 to any origin as a GET carrying the signed request's headers, Authorization among them)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "refused: the Gateway answered with a redirect; only the "
+                                     "configured URL is called", headers, fp)
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def post_once(url: str, body: bytes, headers: dict) -> bytes:
+    """One POST to ``url`` and its answer's bytes: no redirect followed, at most MAX_ANSWER_BYTES read (more refuses)."""
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    with _OPENER.open(request, timeout=30) as response:
+        raw = response.read(MAX_ANSWER_BYTES + 1)
+    if len(raw) > MAX_ANSWER_BYTES:
+        raise ValueError(f"refused: the answer is over {MAX_ANSWER_BYTES} bytes")
+    return raw
+
+
 def live_pages(url: str, profile: str, region: str) -> list:  # pragma: no cover - the live read
     import boto3
     from botocore.auth import SigV4Auth
@@ -61,9 +84,7 @@ def live_pages(url: str, profile: str, region: str) -> list:  # pragma: no cover
             "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
             "Mcp-Method": METHOD})
         SigV4Auth(credentials, "bedrock-agentcore", region).add_auth(request)
-        prepared = urllib.request.Request(url, data=body, headers=dict(request.headers), method="POST")
-        with urllib.request.urlopen(prepared, timeout=30) as response:
-            page = loads_strict(response.read())
+        page = loads_strict(post_once(url, body, dict(request.headers)))
         pages.append(page)
         cursor = (page.get("result") or {}).get("nextCursor") if isinstance(page, dict) else None
         if not cursor:

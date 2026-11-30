@@ -51,7 +51,7 @@ def test_a_hundred_thousand_deep_document_is_a_refusal_not_a_recursion_error(rea
 def test_a_deep_signed_payload_is_a_reasoned_refusal_of_the_gates_key_check():
     vector = next(v for v in H.load_vectors() if v["name"] == "active_open_inside")
     registry, envelope = H.build(vector, "ed25519")
-    keys = KeyRegistry.from_bytes(json.dumps(registry).encode())
+    keys = KeyRegistry.from_bytes(json.dumps(registry).encode(), accept_signers=None)
     deep = "[" * 100_000 + "]" * 100_000
     envelope = {**envelope, "signed_payload": deep}
     assert keys.check(envelope) == "signed_instant_unreadable"

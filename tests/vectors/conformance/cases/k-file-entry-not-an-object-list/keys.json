@@ -1,0 +1,17 @@
+{
+ "entries": [
+  {
+   "algorithm": "ed25519",
+   "key_id": "requisition_lab_dev_ed25519_v0",
+   "profile": "lab",
+   "public_key": "XnOaJEKEqU8N8U8m9JmAcrNNRbe1uoeAE8dv3VxoPWo=",
+   "public_key_fingerprint": "9559c60add34c0027c5004f5f96f6626d746e653afff2a0cbc9c02525030e683",
+   "signer": "dev",
+   "status": "active",
+   "status_changed_at": "2026-11-01T00:00:00Z",
+   "valid_from": "2026-11-01T00:00:00Z",
+   "valid_to": null
+  },
+  []
+ ]
+}

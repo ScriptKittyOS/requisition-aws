@@ -1,0 +1,5 @@
+log log.conformance.invalid+0aebb576+AWLv9IRZJdJy8mTc7tzd4HqJDpMPEL39lS/sJslA4cy7
+witness a witness-1.conformance.invalid+6c157cfd+BJzw/b7RUw6TrupHKf53mOZAj2+bKScJ0EYM3PSzY8Dt
+witness b witness-1.conformance.invalid+6c157cfd+BJzw/b7RUw6TrupHKf53mOZAj2+bKScJ0EYM3PSzY8Dt
+group g 2 a b
+quorum g

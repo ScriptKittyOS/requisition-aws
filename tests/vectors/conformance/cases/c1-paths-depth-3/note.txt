@@ -1,0 +1,8 @@
+log.conformance.invalid
+3
+B9SmKR344GMitd+lvN1AIncsB0TRDtLnnGzr4PoSai0=
+
+— log.conformance.invalid Cuu1dt8iGGzVIMa94UFvLNXo2UVPXYiVD/OHxj/xtX7hrl02bsncF0GGThHpXfLbPVdUIMWFZRom+aaw1XMoVV6i4ws=
+— witness-1.conformance.invalid bBV8/QAAAABpHwLAzLH0mpr6IsBFZiZ29P3bIoZM2gto0XoTe0blduQaBKAI7T1DYSTDsTSLm90TT0GjnR2tibxlAKBdA9G1wL/dCQ==
+— witness-2.conformance.invalid 8aX/5AAAAABpHwLA1N4MI9qeQX1tYm9zUxS32I2QpU0Uc2hOhUyiitD7Tq9cclwzkm5av7xz3MVPn8QI/ideFeEwcB7ooyWEDmJHAA==
+— witness-3.conformance.invalid tr+TawAAAABpHwLAPk6PLgHWHlmy8+CibR/azLmKfD3wMOefrbSJYKzAm7hAXi5xwe+mc1PweTSVZ04jEBh+wQxOmLnBjO3dMwArBg==

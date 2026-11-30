@@ -1,0 +1,4 @@
+# uv, the build frontend and test runner of this repository, at the version that built the reviewed files.
+# The wheel for x86_64 Linux, by its SHA-256 as PyPI lists it (https://pypi.org/project/uv/0.10.8/#files).
+uv==0.10.8 \
+    --hash=sha256:11dc790f732dc5fee61f0f6bd998fc2e9c200df1082245604ac091c32c23a523

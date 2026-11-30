@@ -34,32 +34,60 @@ Behaviour:
 * registered: dedupe/propose; not yet sanctioned: ``isError: true`` "awaiting approval <request id>";
   refused: ``isError: true``; sanctioned: execute (the stored body replayed on a retry); a signed
   ``deny``: ``isError: true`` naming the code.
-* a signed ``allow`` passes the request through unchanged ONLY IF: its signature (and, by default,
+* what passes on an allow is BUILT from the approved record, never the request as sent:
+  ``{"jsonrpc": "2.0", "id", "method": "tools/call", "params": {"name": <the registered tool>, "arguments": <the
+  approved arguments>}}``, plus ``params._meta`` holding ``progressToken`` alone when the call sent one as a token
+  (a string of at most 256 UTF-8 bytes, or a safe integer, not a boolean; ``progress_token_ok``; otherwise dropped)
+  (``FORWARDED_META``), and ``params._meta["io.modelcontextprotocol/protocolVersion"]`` set HERE from the version the
+  request's ``MCP-Protocol-Version`` header declares, when that version's requests carry it in ``_meta``
+  (``META_VERSIONS``: 2026-07-28); never copied from the caller's ``_meta``. No declared version: nothing set. Every
+  other member (other ``_meta`` keys, every other ``io.modelcontextprotocol/*`` key, ``task``, any extra ``params``
+  or top-level member) is dropped: no signed hash covers it.
+* the target's caller header: what passes on an allow also carries
+  ``transformedGatewayRequest.headers[<REQUISITION_TARGET_CALLER_HEADER>]`` (default ``X-Requisition-Caller``) set to
+  THIS function's caller key (the one it verified, or the session text under the acknowledged ``legacy_session``),
+  overwriting whatever the client sent; a client value of that header is never passed on. The target behind the
+  Gateway reads its caller from that header (mcp_target.py). It can trust it only when it accepts traffic solely from
+  the gateway and the gateway's interceptor sets it; neither is measured live (nor whether the Gateway applies the
+  interceptor's headers over the client's for the target).
+* a ``tools/call`` whose ``_meta`` protocolVersion is not the version its ``MCP-Protocol-Version`` header declares
+  (or that has no such header), or whose header comes twice: 400 ``-32020`` HeaderMismatch, nothing proposed (fail
+  closed: never "pick one").
+* a signed ``allow`` passes ONLY IF: its signature (and, by default,
   its ML-DSA-87 co-signature) was checked here against the pinned key file, it is before its signed
-  ``exec_not_after`` (checked on EVERY allow, replayed or not), and this statement has not passed
-  through before. **At most one pass-through per statement, always**: a durable "passed" mark is
+  ``exec_not_after`` (checked on EVERY allow, replayed or not), this instance's store holds the allow's
+  first release, and this statement has not passed through before.
+  **The first release.** Requisition answers an exact execute retry with the stored allow and no spend
+  check; it says which answer is the first with the answer's ``replayed`` member (``false`` once, then
+  ``true``) and ``release_id``. Only an answer that says ``replayed: false`` (a boolean; with the
+  ``release_id`` the signed decision names) puts the release in the store, and an allow passes only when the
+  store holds it (gate.py). A second Lambda environment that receives the same call in the same second gets the
+  stored allow as ``replayed: true``; its store never held the release, so it answers ``isError``
+  ``allow_already_released`` and passes nothing. An allow that does not state its release is refused
+  ``release_unstated``.
+  **At most one pass-through per statement, always**: a durable "passed" mark is
   written to the store (a conditional write) BEFORE the pass-through is returned; any later
   invocation that resolves to the same statement (a client reusing its JSON-RPC id, a Gateway
   retry, anything) is ``isError`` "this approval was already used; a new call needs a new approval".
-  Requisition answers an exact execute retry with the stored allow and no spend check,
-  so this mark is the only thing that stops a replay.
 * malformed input, Requisition unreachable or any internal error: a JSON-RPC ``error`` with code
   ``FAIL_CLOSED`` (-31000, outside the JSON-RPC reserved range -32768..-32000, as MCP 2026-07-28
   basic/#error-codes asks of new codes). The JSON-RPC ``id`` is echoed.
 
 THE CALLER (G1; caller.py): the source is configuration,
-``REQUISITION_CALLER_SOURCE``:
+``REQUISITION_CALLER_SOURCE``, and an approval is spent only by the caller who asked for it:
 
-* ``legacy_session`` (the DEFAULT, the pre-G1 behaviour, until one live call measures which headers
-  the Gateway forwards under AWS_IAM): the raw ``Mcp-Session-Id`` is the arguments object's
-  ``session`` and part of the call key ``sha256(gateway id | Mcp-Session-Id | JSON-RPC id | act_hash)``.
-* ``sigv4`` / ``jwt``: the caller key is the SigV4 access-key id of the forwarded ``Authorization``
+* ``sigv4`` (the DEFAULT) / ``jwt``: the caller key is the SigV4 access-key id of the forwarded ``Authorization``
   (or a JWKS-verified JWT's ``iss|sub``); the signed ``session`` is ``caller_session(caller key,
   client id)`` (the client's own id: ``Mcp-Session-Id`` on a legacy request,
   ``params._meta["requisition/session"]`` on a 2026-07-28 one, whose ``Mcp-Session-Id`` is ignored);
   the call key is ``sha256(gateway id | caller key | JSON-RPC id | act_hash)``. A rotated credential
   between the pending call and the re-call is a new act: pending again (availability, never a
   second run).
+* ``legacy_session`` (the pre-G1 behaviour; unverified): the raw ``Mcp-Session-Id`` is the arguments object's
+  ``session`` and part of the call key ``sha256(gateway id | Mcp-Session-Id | JSON-RPC id | act_hash)``. Any caller
+  can send any session text, so a second caller sending the first caller's text spends the first caller's approval.
+  It starts only with ``REQUISITION_ALLOW_LEGACY_SESSION_CALLER`` exactly ``1`` and then warns (``UNVERIFIED
+  CALLER``) at every start; otherwise ``from_env`` refuses to start.
 * no caller key (no header, passRequestHeaders false, an unverifiable token): ``FAIL_CLOSED`` with
   ``data.code = "caller_identity_absent"``. Every ``tools/call`` logs the request's header NAMES
   (never a value), so one live call measures what arrives.
@@ -90,8 +118,16 @@ LIMITS (stated, not hidden):
 * A Gateway retry after a timed-out FIRST pass-through is refused (fail closed): the approval may be
   lost and the agent must file again. Only the target form binds spend to effect.
 * A statement spent here stays spent even if AgentCore Policy then denies or the target fails.
-* The local file store is per execution environment; a deployment needs a durable conditional-write store, or
-  the "passed" mark is per Lambda environment only. The same holds for F1's position memory and
+* An environment that receives the first release and stops before it passes the call through takes the approval
+  with it: every other environment is answered ``replayed: true`` and refuses (``allow_already_released``). The
+  environment that asked first refuses its own retry the same way when the first answer never arrived, arrived
+  altered or was refused before its release could be recorded, or when its store was lost since (a new
+  environment). A failure of a local step after that (the key file read, the position memory write) does not: the
+  release is recorded first and the retry passes. Otherwise the agent must file again (a new approval).
+* The local file store is per execution environment, and ``from_env`` refuses to start on it unless
+  ``REQUISITION_ALLOW_SINGLE_INSTANCE_STORE`` is exactly ``1`` (store.py ``from_env``; no shared conditional-write
+  store is built here). With the opt-in on a Lambda with several environments, one approval still passes at most
+  once (the release rule above), but the "passed" mark is per Lambda environment. The same holds for F1's position memory and
   approval-keyed spend (fence.py): the deployed Lambda makes NO rollback claim (its /tmp store does
   not survive a new environment) until its store is durable; the claim holds for a local run whose
   store survives.
@@ -100,6 +136,11 @@ LIMITS (stated, not hidden):
   covers the statement and the signed ``approval_request_id`` it names (a re-minted statement for an
   approval already passed through: ``approval_already_used``).
 * Anyone with ``UpdateGateway`` can remove the interceptor, and then calls leave no record.
+* What passes on an allow carries, in ``_meta``, ``progressToken`` and the protocol version the header declared;
+  the other ``io.modelcontextprotocol/*`` keys (``clientInfo``, ``clientCapabilities``) and ``requisition/session``
+  do not reach the target. Whether the Gateway forwards the transformed ``_meta`` unchanged to the target is not
+  measured; our own target needs only the protocol version.
+* ``notifications/*`` pass unchanged (they cannot call a tool; 2026-07-28 removes them).
 * The caller key under ``sigv4`` is what the Gateway authenticated, not anything this function can
   check: any principal in the account holding ``lambda:InvokeFunction`` on this function can invoke
   it directly with a forged header. The change set adds a Lambda permission scoped to the Gateway
@@ -108,8 +149,8 @@ LIMITS (stated, not hidden):
   invoke grant removed, or an SCP or permissions boundary that denies it.
 * An access-key id names a credential, not a principal: one principal holding two keys is two
   callers (fail closed), and temporary keys rotate.
-* Under ``legacy_session`` the session is the Gateway's (or a 2026-07-28 client's own) text, not an
-  identity: the pre-G1 limit, kept until the caller source is measured live.
+* Under ``legacy_session`` (acknowledged) the session is the Gateway's (or a 2026-07-28 client's own) text, not an
+  identity: the pre-G1 limit. Two callers sending the same text are one caller.
 """
 
 from __future__ import annotations
@@ -125,12 +166,14 @@ import time
 from typing import Any, Callable
 
 from . import canonical, catalog, fence, settings
-from .caller import JwtCaller, LegacySessionCaller, SigV4Caller, caller_session, header, header_values
+from .caller import (CALLER_HEADER_FORM, LEGACY_SESSION_ACK, UNVERIFIED_CALLER_NOTICE, JwtCaller, LegacySessionCaller,
+                     SigV4Caller, caller_session, header, header_values)
 from .client import Client, RequisitionError, RequisitionRefused, RequisitionUnavailable, loads_strict, loads_tool_call
-from .gate import Gate, StaleExecute, arguments_object
+from .gate import Gate, StaleExecute, ToolMismatch, arguments_object
 from .keys import KeyRegistry
 from .registry import ToolRegistry
-from .store import Store, idempotency_key
+from .store import from_env as store_from_env
+from .store import idempotency_key
 
 log = logging.getLogger(__name__)
 # The Lambda Python runtime leaves the root logger at WARNING unless an application log level is
@@ -147,7 +190,26 @@ META_VERSION = "io.modelcontextprotocol/protocolVersion"
 CLIENT_SESSION_META = "requisition/session"
 CLIENT_SESSION_FORM = re.compile(r"\A[A-Za-z0-9._:-]{1,64}\Z")
 MRTR_MEMBERS = ("inputResponses", "requestState")
+FORWARDED_META = ("progressToken",)  # the only caller _meta keys an allowed tools/call carries on
+MAX_PROGRESS_TOKEN_BYTES = 256  # a string token's bound in UTF-8 bytes (the TypeScript proxy's)
+
+
+def progress_token_ok(value: Any) -> bool:
+    """A progress token as MCP defines it, bounded: a string of at most 256 UTF-8 bytes, or an integer (not a boolean)
+    in the JSON safe-integer range. Anything else is dropped, never passed on."""
+    if isinstance(value, str):
+        try:
+            return len(value.encode("utf-8")) <= MAX_PROGRESS_TOKEN_BYTES
+        except UnicodeEncodeError:
+            return False
+    return isinstance(value, int) and not isinstance(value, bool) and -canonical.MAX_INTEGER <= value <= canonical.MAX_INTEGER
+# protocol versions whose requests carry ``_meta[META_VERSION]`` (2026-07-28 basic/versioning); the interceptor sets it
+# from the declared header for these, never from the caller's _meta
+META_VERSIONS = ("2026-07-28",)
+VERSION_HEADER = "mcp-protocol-version"
 CALLER_SOURCES = ("legacy_session", "sigv4", "jwt")
+DEFAULT_TARGET_CALLER_HEADER = "X-Requisition-Caller"  # the header the target reads its caller from (mcp_target.py)
+DEFAULT_CALLER_SOURCE = "sigv4"  # verified by the Gateway (AWS_IAM inbound); legacy_session only acknowledged
 
 # JSON-RPC 2.0 error codes (jsonrpc.org/specification 5.1), MCP's HeaderMismatch, and our refusal code
 INVALID_REQUEST = -32600
@@ -158,8 +220,27 @@ FAIL_CLOSED = -31000  # outside -32768..-32000 (MCP 2026-07-28 basic/#error-code
 UNAVAILABLE = FAIL_CLOSED  # the old name, kept for the code paths that used it
 
 
-def _out_request(body: Any) -> dict:
-    return {"interceptorOutputVersion": VERSION, "mcp": {"transformedGatewayRequest": {"body": body}}}
+def _out_request(body: Any, headers: dict | None = None) -> dict:
+    out: dict = {"body": body}
+    if headers:
+        out = {"headers": headers, "body": body}
+    return {"interceptorOutputVersion": VERSION, "mcp": {"transformedGatewayRequest": out}}
+
+
+def approved_call(rpc_id: Any, tool_name: str, approved_args: dict, params: dict,
+                  declared_version: str | None = None) -> dict:
+    """The ``tools/call`` an allow passes on, built from the approved record: the registered tool's name, a
+    copy of the approved arguments, and ``_meta`` holding only ``FORWARDED_META`` keys the call sent plus the protocol
+    version the request's header declared (``declared_version``, when it is one of ``META_VERSIONS``)."""
+    out_params: dict = {"name": tool_name, "arguments": copy.deepcopy(approved_args)}
+    meta = params.get("_meta")
+    kept = ({k: meta[k] for k in FORWARDED_META if k in meta and progress_token_ok(meta[k])}
+            if isinstance(meta, dict) else {})
+    if declared_version in META_VERSIONS:
+        kept[META_VERSION] = declared_version
+    if kept:
+        out_params["_meta"] = kept
+    return {"jsonrpc": "2.0", "id": rpc_id, "method": "tools/call", "params": out_params}
 
 
 def _out_response(body: dict, status: int = 200) -> dict:
@@ -202,12 +283,16 @@ class Interceptor:
     def __init__(self, gate: Gate, registry: ToolRegistry, *, gateway_id: str, agent_name: str,
                  caller: LegacySessionCaller | SigV4Caller | JwtCaller | None = None,
                  credential_source: Callable[[], str] | None = None, reread_interval: float = 60.0,
-                 monotonic: Callable[[], float] = time.monotonic):
+                 monotonic: Callable[[], float] = time.monotonic,
+                 target_caller_header: str = DEFAULT_TARGET_CALLER_HEADER):
         """``credential_source``: reads the caller credential FRESH from where it is kept (the deployed
         entry: Secrets Manager, its cache bypassed). On ``caller_credential_expired`` the invocation re-reads
         it once and retries once; at most one re-read per ``reread_interval`` seconds per environment."""
         if not gateway_id:
             raise ValueError("gateway_id is required (REQUISITION_GATEWAY_ID)")
+        if getattr(gate, "adopt_open_requests", False) is not False:
+            raise ValueError("this form refuses a gate with adopt_open_requests on: the server's act-hash lookup answers "
+                             "open requests filed by any form or caller on the principal")
         if gate.keys is None:
             raise ValueError("a pinned key file is required (REQUISITION_KEYS_FILE): an allow whose signature "
                              "was not checked here is never passed through")
@@ -216,11 +301,14 @@ class Interceptor:
             if binding.pinned_digests and binding.pin is None:
                 raise ValueError(f"tool {name!r}: its act type pins several tool digests; name the one this "
                                  "gateway sends (REQUISITION_TOOLS {\"act_type\", \"tool_digest\"})")
+        if not (isinstance(target_caller_header, str) and settings.TOKEN_FORM.match(target_caller_header)):
+            raise ValueError("target_caller_header must be an HTTP header name")
+        self.target_caller_header = target_caller_header
         self.gate = gate
         self.registry = registry
         self.gateway_id = gateway_id
         self.agent_name = agent_name
-        self.caller = caller if caller is not None else LegacySessionCaller()
+        self.caller = caller if caller is not None else SigV4Caller()  # a verified source by default
         if not (isinstance(reread_interval, (int, float)) and reread_interval > 0):
             raise ValueError("reread_interval must be a positive number of seconds")
         self.credential_source = credential_source
@@ -349,7 +437,7 @@ class Interceptor:
         transports/streamable-http#server-validation). This function routes on the body only; a
         contradicting header is refused so no component downstream can trust it either."""
         headers = request.get("headers") if isinstance(request, dict) else None
-        for name in ("mcp-method", "mcp-name"):
+        for name in ("mcp-method", "mcp-name", VERSION_HEADER):
             if len(header_values(headers, name)) > 1:
                 return f"more than one {name} header"
         method = header(headers, "mcp-method")
@@ -450,6 +538,9 @@ class Interceptor:
         return None
 
     def _tools_call_once(self, request: dict, body: dict, rpc_id: Any, *, may_retry: bool) -> dict:
+        if self.gate.adopt_open_requests is not False:  # re-checked at every call: the gate may have changed
+            return rpc_error(rpc_id, FAIL_CLOSED, "Requisition: this form's gate has adopt_open_requests on (the server's act-hash lookup answers open requests filed by any form or caller on the principal); refused (fail closed)",
+                             {"code": "adopt_open_requests"})
         if rpc_id is None:
             return rpc_error(None, INVALID_REQUEST, "tools/call without an id")
         if (isinstance(rpc_id, bool) or not isinstance(rpc_id, (str, int))
@@ -464,6 +555,13 @@ class Interceptor:
         headers = request.get("headers") if isinstance(request, dict) else None
         names = sorted(k.lower() for k in headers if isinstance(k, str)) if isinstance(headers, dict) else []
         log.info("requisition interceptor: request header names: %s", names)  # names only, never a value
+        # the protocol version is the header's (the one-header rule: _header_mismatch); the caller's _meta copy must
+        # be that very version, or the call is refused before anything is proposed
+        declared_version = header(headers, VERSION_HEADER)
+        caller_meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+        if META_VERSION in caller_meta and caller_meta[META_VERSION] != declared_version:
+            return rpc_error(rpc_id, HEADER_MISMATCH, "Header mismatch: _meta io.modelcontextprotocol/protocolVersion "
+                             "is not the MCP-Protocol-Version header's version", status=400)
         binding = self.registry.get(params["name"])
         if binding is None:
             return tool_error(rpc_id, f"Requisition: tool {params['name']!r} has no registered act type; denied by default")
@@ -480,6 +578,12 @@ class Interceptor:
         if isinstance(resolved, dict):
             return resolved
         session, key_part = resolved
+        if not (isinstance(key_part, str) and CALLER_HEADER_FORM.match(key_part)):
+            # it will be the target's caller header value: never a key the target's form refuses (CR/LF above all)
+            log.warning("requisition interceptor: the caller key is not in the target caller header's form; refused")
+            return rpc_error(rpc_id, FAIL_CLOSED, "Requisition: the caller key cannot be passed on in the target's caller "
+                             "header (printable ASCII, at most 512, no edge spaces); refused (fail closed)",
+                             {"code": "caller_key_unforwardable"})
         args = arguments_object(self.agent_name, session, binding.act_type, tool_args, tool_digest=binding.pin)
         meta: dict = {}
         try:
@@ -488,9 +592,12 @@ class Interceptor:
             key = idempotency_key("agentcore-gateway", self.gateway_id, key_part, rpc_id, act_hash)
             meta = {"act_hash": act_hash}
             # a Gateway retry of an invocation already executed: replay its stored body first
-            decision = self.gate.replay_stored(key, args)
+            decision = self.gate.replay_stored(key, args, tool_name=binding.tool_name)
             if decision is None:
-                sanction = self.gate.file_or_find(binding.act_type, args, schema=binding.schema)
+                # the proposal is this caller's own: keyed on the caller key, never shared; and it
+                # was filed for THIS tool
+                sanction = self.gate.file_or_find(binding.act_type, args, caller=["interceptor", key_part],
+                                                  schema=binding.schema, tool_name=binding.tool_name)
                 meta["request_id"] = sanction.request_id
                 if sanction.status == "pending":
                     return tool_error(rpc_id, f"Requisition: awaiting approval {sanction.request_id} ({sanction.approval_url})",
@@ -503,6 +610,10 @@ class Interceptor:
             return tool_error(rpc_id, f"Requisition: arguments refused before sending ({refusal.code}); nothing was proposed")
         except StaleExecute:
             return tool_error(rpc_id, "Requisition: the stored execute for this call has expired; issue the call again (fail closed)")
+        except ToolMismatch:
+            return tool_error(rpc_id, f"Requisition: tool {binding.tool_name!r} is not the tool this approval was asked "
+                                      "for (tool_mismatch); not passed through", {**meta, "status": "refused",
+                                                                                  "code": ToolMismatch.code})
         except fence.FenceRefused as refusal:  # this relying party's own record refuses: final, never retryable
             return tool_error(rpc_id, f"Requisition: refused by this relying party's own record ({refusal.code}); "
                                       "not passed through", {**meta, "status": "refused", "code": refusal.code})
@@ -521,11 +632,19 @@ class Interceptor:
                                   {**meta, "statement_id": decision.statement_id})
             # F1: one atomic claim of the statement AND its approval, persisted before the pass-through
             admission = self.gate.claim(decision, {"form": "interceptor", "key": key, "state": "passed"})
+            if admission.code == fence.ALLOW_ALREADY_RELEASED:  # replayed: true, a release this store never held
+                return tool_error(rpc_id, f"Requisition: not passed through: {fence.MESSAGES[admission.code]} "
+                                          f"({admission.code})",
+                                  {**meta, "statement_id": decision.statement_id, "status": "refused",
+                                   "code": admission.code})
             if not admission.admitted:
                 return tool_error(rpc_id, f"{USED} ({admission.code})",
                                   {**meta, "statement_id": decision.statement_id, "status": "already_used",
                                    "code": admission.code})
-            return _out_request(body)  # unchanged: exactly the arguments that were approved and allowed
+            # built from the approved record: the tool registered, the approved arguments, no unsigned member
+            # the target's caller header: this function's caller key, never the client's value of it
+            return _out_request(approved_call(rpc_id, binding.tool_name, args["args"], params, declared_version),
+                                {self.target_caller_header: key_part})
         return tool_error(rpc_id, f"Requisition: signed deny {decision.code}",
                           {**meta, "verdict": "deny", "code": decision.code, "decision": decision.decision})
 
@@ -541,9 +660,16 @@ def from_env(env: dict | None = None, credential_source: Callable[[], str] | Non
     REQUISITION_URL, REQUISITION_CRED, REQUISITION_PRINCIPAL      the /v1 caller
     REQUISITION_GATEWAY_ID                                         this gateway's id (set at deploy)
     REQUISITION_TOOLS     JSON {"<target>___<tool>": "<act type>" | {"act_type", "tool_digest"}}  the registry
-    REQUISITION_CALLER_SOURCE   legacy_session (default) | sigv4 | jwt (+ REQUISITION_JWT_*): see caller.py
+    REQUISITION_TARGET_CALLER_HEADER  default X-Requisition-Caller: the header an allowed call carries this function's
+                          caller key in, for the target behind the Gateway (an HTTP header name)
+    REQUISITION_CALLER_SOURCE   sigv4 (default) | jwt (+ REQUISITION_JWT_*) | legacy_session: see caller.py
+    REQUISITION_ALLOW_LEGACY_SESSION_CALLER  "1" is REQUIRED to start with legacy_session (an unverified caller; it
+                          warns at every start). Unset or "0" with legacy_session refuses to start
     REQUISITION_SEED      path to the lab seed file with each act type's display_schema
     REQUISITION_STORE     path of the idempotency store (default /tmp/requisition-aws/store.json)
+    REQUISITION_ALLOW_SINGLE_INSTANCE_STORE  "1" is REQUIRED to start on that file (it is per Lambda environment;
+                          no shared store is built here): store.py from_env. Unset or "0" refuses every call
+    REQUISITION_STORE_BACKEND   default (and today only) "file"
     REQUISITION_AGENT     the agent member of the arguments object (default "agentcore-gateway")
     REQUISITION_APPROVAL_BASE   the console base URL for links (default REQUISITION_URL)
     REQUISITION_KEYS_FILE REQUIRED: the pinned lab key file; every statement and decision is checked
@@ -560,32 +686,45 @@ def from_env(env: dict | None = None, credential_source: Callable[[], str] | Non
     (settings.py): any other value refuses to start, naming the variable, and never weakens a control.
     """
     env = dict(os.environ if env is None else env)
+    settings.check_names(env)  # an unknown REQUISITION_* variable refuses to start, naming it
     require_pq = settings.switch(env, "REQUISITION_REQUIRE_PQ", True)
     allow_classical_only = settings.switch(env, "REQUISITION_ALLOW_CLASSICAL_ONLY", False)
     allow_plaintext_private = settings.switch(env, "REQUISITION_ALLOW_PLAINTEXT_PRIVATE", False)
     timeout = settings.seconds(env, "REQUISITION_TIMEOUT", 5)
     reread_interval = settings.seconds(env, "REQUISITION_CRED_REREAD_SECONDS", 60)
+    target_caller_header = settings.header_name(env, "REQUISITION_TARGET_CALLER_HEADER") or DEFAULT_TARGET_CALLER_HEADER
     tools = settings.json_map(env, "REQUISITION_TOOLS")
+    gateway_id = settings.identifier(env, "REQUISITION_GATEWAY_ID")  # part of every call key and catalog mark
     caller = caller_from_env(env)
     client = Client(env["REQUISITION_URL"], env["REQUISITION_CRED"], env["REQUISITION_PRINCIPAL"],
                     timeout=timeout, allow_plaintext_private=allow_plaintext_private)
     keys = KeyRegistry.from_env(env)  # required: KeyError refuses to start; re-read on change; signer kms by default
-    store = Store(env.get("REQUISITION_STORE", "/tmp/requisition-aws/store.json"))
+    store = store_from_env(env, "/tmp/requisition-aws/store.json")  # refuses a per-instance store without the opt-in
     gate = Gate(client, store, approval_base_url=env.get("REQUISITION_APPROVAL_BASE", env["REQUISITION_URL"]), keys=keys,
                 require_pq=require_pq, allow_classical_only=allow_classical_only)
     registry = ToolRegistry.from_seed(env["REQUISITION_SEED"], tools)
-    return Interceptor(gate, registry, gateway_id=env["REQUISITION_GATEWAY_ID"],
+    return Interceptor(gate, registry, gateway_id=gateway_id,
                        agent_name=env.get("REQUISITION_AGENT", "agentcore-gateway"), caller=caller,
-                       credential_source=credential_source, reread_interval=reread_interval)
+                       credential_source=credential_source, reread_interval=reread_interval,
+                       target_caller_header=target_caller_header)
 
 
 def caller_from_env(env: dict) -> LegacySessionCaller | SigV4Caller | JwtCaller:
-    """``REQUISITION_CALLER_SOURCE``: ``legacy_session`` (default), ``sigv4``, or ``jwt`` with
-    ``REQUISITION_JWT_ISSUER``, ``REQUISITION_JWT_JWKS_FILE`` and ``REQUISITION_JWT_AUDIENCE`` and/or
-    ``REQUISITION_JWT_CLIENTS`` (comma-separated). Anything else refuses to start."""
-    source = settings.choice(env, "REQUISITION_CALLER_SOURCE", CALLER_SOURCES, "legacy_session")
+    """``REQUISITION_CALLER_SOURCE``: ``sigv4`` (default), ``jwt`` with ``REQUISITION_JWT_ISSUER``,
+    ``REQUISITION_JWT_JWKS_FILE`` and ``REQUISITION_JWT_AUDIENCE`` and/or ``REQUISITION_JWT_CLIENTS``
+    (comma-separated), or ``legacy_session`` (unverified) with ``REQUISITION_ALLOW_LEGACY_SESSION_CALLER`` exactly
+    ``1``. Anything else refuses to start."""
+    source = settings.choice(env, "REQUISITION_CALLER_SOURCE", CALLER_SOURCES, DEFAULT_CALLER_SOURCE)
+    acknowledged = settings.switch(env, LEGACY_SESSION_ACK, False)
     if source == "legacy_session":
-        return LegacySessionCaller()
+        if not acknowledged:
+            raise settings.SettingError(
+                f'{LEGACY_SESSION_ACK} must be "1" to start with REQUISITION_CALLER_SOURCE legacy_session: the '
+                "Mcp-Session-Id text is not a caller identity, and a second caller sending the same text spends the "
+                "first caller's approval. Use sigv4 or jwt; refusing to start")
+        log.warning("requisition-aws: UNVERIFIED CALLER (%s=1, REQUISITION_CALLER_SOURCE legacy_session). %s",
+                    LEGACY_SESSION_ACK, UNVERIFIED_CALLER_NOTICE)
+        return LegacySessionCaller(acknowledged=True)
     if source == "sigv4":
         return SigV4Caller()
     if source == "jwt":

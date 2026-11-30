@@ -4,7 +4,9 @@
 ``cosign`` claim; the entry points accept the KMS signer by default. The rule's text and
 its vectors are tests/test_key_rule.py's."""
 
+import base64
 import copy
+import hashlib
 import json
 import os
 
@@ -41,10 +43,10 @@ class Wall:
 def test_a_retirement_in_the_key_file_reaches_a_running_registry(tmp_path, fake, client, clock):
     path = tmp_path / "keys.json"
     write(path, fake.registry)
-    keys = KeyRegistry.from_file(str(path), max_age_seconds=300, clock=Wall())
+    keys = KeyRegistry.from_file(str(path), max_age_seconds=300, clock=Wall(), accept_signers=None)
     gate = Gate(client, Store(str(tmp_path / "s.json"), clock=clock), approval_base_url="http://x", keys=keys, clock=clock)
     args = arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args())
-    sanction = gate.file_or_find(ACT_TYPE, args)
+    sanction = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     fake.approve(sanction.request_id)
     sanction = gate.read(sanction, args)  # control: the active key verifies the statement
     assert sanction.statement is not None
@@ -63,7 +65,7 @@ def test_a_rewrite_that_keeps_the_stat_is_picked_up_at_the_bounded_age(tmp_path,
     path = tmp_path / "keys.json"
     write(path, retired, mtime=1_700_000_000_000_000_000)
     wall = Wall()
-    keys = KeyRegistry.from_file(str(path), max_age_seconds=300, clock=wall)
+    keys = KeyRegistry.from_file(str(path), max_age_seconds=300, clock=wall, accept_signers=None)
     assert keys.status_of(KEY_ID) == "retired"
     path.write_text(path.read_text().replace('"retired"', '"revoked"'))
     os.utime(path, ns=(1_700_000_000_000_000_000,) * 2)
@@ -77,7 +79,7 @@ def test_an_unreadable_key_file_fails_closed_and_recovers(tmp_path, fake):
     path = tmp_path / "keys.json"
     write(path, fake.registry)
     wall = Wall()
-    keys = KeyRegistry.from_file(str(path), max_age_seconds=300, clock=wall)
+    keys = KeyRegistry.from_file(str(path), max_age_seconds=300, clock=wall, accept_signers=None)
     path.write_text("{not json")
     assert keys.check({"key_id": KEY_ID, "signed_payload": "{}", "signature": ""}) == "key_file_unreadable"
     assert keys.algorithm(KEY_ID) is None  # nothing from the last good read is served while the file is unreadable
@@ -97,7 +99,7 @@ def server(clock, cosign):
 def test_a_record_that_omits_its_cosign_claim_is_refused_when_the_key_file_holds_a_pq_key(tmp_path, clock):
     s = server(clock, "signed")  # the registry holds the lab's ML-DSA-87 key
     try:
-        keys = KeyRegistry.from_bytes(json.dumps(s.registry).encode())
+        keys = KeyRegistry.from_bytes(json.dumps(s.registry).encode(), accept_signers=None)
         gate = Gate(Client(s.base_url, s.credential, s.principal, timeout=5), Store(str(tmp_path / "s.json"), clock=clock),
                     approval_base_url="http://x", keys=keys, clock=clock)  # no require_pq: the library default
         payload = json.dumps({"occurred_at": "2026-11-09T12:00:00Z", "metadata": {}})
@@ -111,11 +113,11 @@ def test_a_record_that_omits_its_cosign_claim_is_refused_when_the_key_file_holds
 def test_seat_absent_is_refused_by_default_when_the_key_file_holds_a_pq_key(tmp_path, clock):
     s = server(clock, "seat_absent")
     try:
-        keys = KeyRegistry.from_bytes(json.dumps(s.registry).encode())
+        keys = KeyRegistry.from_bytes(json.dumps(s.registry).encode(), accept_signers=None)
         gate = Gate(Client(s.base_url, s.credential, s.principal, timeout=5), Store(str(tmp_path / "s.json"), clock=clock),
                     approval_base_url="http://x", keys=keys, clock=clock)
         args = arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args())
-        sanction = gate.file_or_find(ACT_TYPE, args)
+        sanction = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
         s.approve(sanction.request_id)
         with pytest.raises(RecordInvalid, match="post-quantum"):
             gate.read(sanction, args)
@@ -126,11 +128,11 @@ def test_seat_absent_is_refused_by_default_when_the_key_file_holds_a_pq_key(tmp_
 def test_allow_classical_only_is_the_explicit_opt_out(tmp_path, clock):
     s = server(clock, "seat_absent")
     try:
-        keys = KeyRegistry.from_bytes(json.dumps(s.registry).encode())
+        keys = KeyRegistry.from_bytes(json.dumps(s.registry).encode(), accept_signers=None)
         gate = Gate(Client(s.base_url, s.credential, s.principal, timeout=5), Store(str(tmp_path / "s.json"), clock=clock),
                     approval_base_url="http://x", keys=keys, clock=clock, allow_classical_only=True)
         args = arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args())
-        sanction = gate.file_or_find(ACT_TYPE, args)
+        sanction = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
         s.approve(sanction.request_id)
         assert gate.read(sanction, args).statement is not None
     finally:
@@ -138,7 +140,7 @@ def test_allow_classical_only_is_the_explicit_opt_out(tmp_path, clock):
 
 
 def test_without_a_pq_key_in_the_file_nothing_is_expected(tmp_path, fake, client, clock):
-    keys = KeyRegistry.from_bytes(json.dumps(fake.registry).encode())
+    keys = KeyRegistry.from_bytes(json.dumps(fake.registry).encode(), accept_signers=None)
     gate = Gate(client, Store(str(tmp_path / "s.json"), clock=clock), approval_base_url="http://x", keys=keys, clock=clock)
     assert gate._cosigned({}, {"key_id": KEY_ID, "signed_payload": "{}"}, {}) is False
 
@@ -159,29 +161,35 @@ def test_the_entry_points_accept_the_kms_signer_by_default(tmp_path, fake):
         KeyRegistry.from_env({"REQUISITION_KEYS_FILE": str(path), "REQUISITION_ACCEPT_SIGNERS": ""})
 
 
-def test_pq_is_not_expected_from_an_ml_dsa_key_that_was_not_usable_at_the_signed_instant(tmp_path, clock):
+def test_pq_is_expected_from_an_ml_dsa_87_entry_whatever_its_standing_at_the_signed_instant(tmp_path, clock):
+    """PQ-EXPECT: the expectation is the pinned key file's (it holds an mldsa87 entry), never the entry's standing nor
+    the record's signed instant, which the record itself states."""
     s = server(clock, "signed")
     try:
         registry = copy.deepcopy(s.registry)
         ml = next(e for e in registry["entries"] if e["algorithm"] == "mldsa87")
         ml.update(status="retired", valid_to="2026-11-01T00:00:00Z")  # retired before the records below were signed
-        keys = KeyRegistry.from_bytes(json.dumps(registry).encode())
+        keys = KeyRegistry.from_bytes(json.dumps(registry).encode(), accept_signers=None)
         envelope = {"key_id": KEY_ID, "signed_payload": json.dumps({"occurred_at": "2026-11-09T12:00:00Z"})}
-        assert keys.pq_expected(envelope) is False
+        assert keys.pq_expected(envelope) is True
         early = {"key_id": KEY_ID, "signed_payload": json.dumps({"occurred_at": "2026-10-01T00:00:00Z"})}
-        assert keys.pq_expected(early) is True  # while that key was usable it was expected
+        assert keys.pq_expected(early) is True
+        none = copy.deepcopy(registry)
+        none["entries"] = [e for e in none["entries"] if e["algorithm"] != "mldsa87"]
+        assert KeyRegistry.from_bytes(json.dumps(none).encode(), accept_signers=None).pq_expected(envelope) is False
     finally:
         s.stop()
 
 
-def test_pq_is_expected_only_of_an_ml_dsa_87_key_of_the_same_signer(tmp_path, clock):
+def test_pq_is_expected_from_an_ml_dsa_87_entry_whatever_its_signer(tmp_path, clock):
+    """PQ-EXPECT: the entry's signer does not enter; a record cannot switch the expectation off by its signer."""
     s = server(clock, "signed")
     try:
         registry = copy.deepcopy(s.registry)
         next(e for e in registry["entries"] if e["algorithm"] == "mldsa87")["signer"] = "kms"  # the ed25519 key is "dev"
-        keys = KeyRegistry.from_bytes(json.dumps(registry).encode())
+        keys = KeyRegistry.from_bytes(json.dumps(registry).encode(), accept_signers=None)
         envelope = {"key_id": KEY_ID, "signed_payload": json.dumps({"occurred_at": "2026-11-09T12:00:00Z"})}
-        assert keys.pq_expected(envelope) is False
+        assert keys.pq_expected(envelope) is True
     finally:
         s.stop()
 
@@ -189,10 +197,10 @@ def test_pq_is_expected_only_of_an_ml_dsa_87_key_of_the_same_signer(tmp_path, cl
 def test_a_decision_signed_by_a_key_retired_after_the_statement_is_refused_with_the_reason(tmp_path, fake, client, clock):
     path = tmp_path / "keys.json"
     write(path, fake.registry)
-    keys = KeyRegistry.from_file(str(path), max_age_seconds=300, clock=Wall())
+    keys = KeyRegistry.from_file(str(path), max_age_seconds=300, clock=Wall(), accept_signers=None)
     gate = Gate(client, Store(str(tmp_path / "s.json"), clock=clock), approval_base_url="http://x", keys=keys, clock=clock)
     args = arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args())
-    sanction = gate.file_or_find(ACT_TYPE, args)
+    sanction = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     fake.approve(sanction.request_id)
     sanction = gate.read(sanction, args)
     retired = copy.deepcopy(fake.registry)
@@ -214,3 +222,74 @@ def test_an_empty_accepted_signers_set_is_refused_everywhere(tmp_path, fake):
         KeyRegistry.from_bytes(json.dumps(fake.registry).encode(), accept_signers=[])
     with pytest.raises(KeyError_):
         KeyRegistry({}, accept_signers=())
+
+
+# --- ONE DEFAULT ACCEPT SET: the constructors accept kms alone; a pass beyond it is a lab pass ---------------------
+
+
+def test_the_constructors_accept_the_kms_signer_alone_by_default_and_refuse_a_dev_record(tmp_path, fake):
+    """KeyRegistry(...), from_bytes and from_file given no accepted signers accept kms alone (since 0.3.0; before, every
+    signer): the fake's development key signs a record, and the default refuses it signer_not_accepted."""
+    record = fake._record("requisition.lab.statement.v0", None, None, {"act_hash": "ab"})
+    data = json.dumps(fake.registry).encode()
+    path = tmp_path / "keys.json"
+    path.write_bytes(data)
+    for keys in (KeyRegistry.from_bytes(data), KeyRegistry.from_file(str(path))):
+        assert keys.accept_signers == frozenset({"kms"})
+        assert keys.check(record) == "signer_not_accepted"
+        assert keys.judge(record) == ("signer_not_accepted", False)
+    assert KeyRegistry({}).accept_signers == frozenset({"kms"})
+    # accepted beyond the default, explicitly: a lab pass (the record's key is not a lab KMS key)
+    for accept in (["dev"], None):
+        verdict = KeyRegistry.from_bytes(data, accept_signers=accept).judge(record)
+        assert (verdict.reason, verdict.lab, verdict.ok) == (None, True, True), accept
+    assert KeyRegistry.from_bytes(data, accept_signers=["kms"]).check(record) == "signer_not_accepted"
+
+
+def test_a_kms_key_pass_is_not_a_lab_pass(fake):
+    registry = copy.deepcopy(fake.registry)
+    for entry in registry["entries"]:
+        entry["signer"] = "kms"
+    record = _resigned(fake, fake._record("requisition.lab.statement.v0", None, None, {"act_hash": "ab"}), "kms")
+    keys = KeyRegistry.from_bytes(json.dumps(registry).encode())
+    assert keys.judge(record) == (None, False)
+    assert keys.is_lab_key(record["key_id"]) is False and keys.is_lab_key("no-such-key") is True
+
+
+def _resigned(fake, record, signer):
+    """The record's signed bytes with metadata.signer set to ``signer`` (None: removed), signed again by the fake's key."""
+    fields = json.loads(record["signed_payload"])
+    fields["metadata"] = {k: v for k, v in fields["metadata"].items() if k != "signer"}
+    if signer is not None:
+        fields["metadata"]["signer"] = signer
+    payload = canonical.encode(fields).decode()
+    return {**record, "signed_payload": payload, "receipt_hash": hashlib.sha256(payload.encode()).hexdigest(),
+            "signature": base64.b64encode(fake.key.sign(payload.encode())).decode()}
+
+
+@pytest.mark.parametrize("signers,signer,lab", [
+    (["kms"], "kms", False),
+    (["kms"], "dev", True),
+    (["kms"], None, True),
+    (["kms", "dev"], "kms", True),
+    (["kms", "kms"], "kms", False),
+    (["dev"], "kms", True),
+])
+def test_a_pass_is_a_kms_pass_only_when_the_signed_signer_and_every_entry_of_the_key_say_kms(fake, signers, signer, lab):
+    """A KMS PASS: the record's signed metadata.signer is kms and every entry of the key file that holds its public key
+    says signer kms; any other pass is a lab pass, for judge, is_lab_record and the gate's lab flag alike."""
+    record = _resigned(fake, fake._record("requisition.lab.statement.v0", None, None, {"act_hash": "ab"}), signer)
+    registry = copy.deepcopy(fake.registry)
+    entry = next(e for e in registry["entries"] if e["key_id"] == record["key_id"])
+    registry["entries"] = [e for e in registry["entries"] if e is not entry]
+    for index, label in enumerate(signers):
+        registry["entries"].append({**entry, "signer": label,
+                                    "key_id": entry["key_id"] if index == 0 else "%s_second_%d" % (entry["key_id"], index)})
+    keys = KeyRegistry.from_bytes(json.dumps(registry).encode(), accept_signers=None)
+    assert keys.judge(record) == (None, lab)
+    assert keys.is_lab_record(record) is lab
+    checker = object.__new__(Gate)
+    checker.keys = keys
+    assert checker._lab({}, record, False) is lab
+    assert keys.is_lab_key(record["key_id"]) is any(label != "kms" for label in signers)
+    assert keys.is_lab_record("not a record") is True

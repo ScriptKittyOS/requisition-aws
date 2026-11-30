@@ -101,7 +101,9 @@ def test_awaiting_approval_then_allow_then_gateway_retry_then_new_call(ic, fake)
     fake.approve(request_id)
     ev2 = with_id(ev, 8)
     out = ic.handle(ev2)
-    assert out == {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayRequest": {"body": ev2["mcp"]["gatewayRequest"]["body"]}}}
+    # the built body, and the target's caller header set to the verified caller key (test_target_caller_header.py)
+    assert out == {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayRequest": {
+        "headers": {"X-Requisition-Caller": "sigv4:AKIAFIXTURENOTREAL01"}, "body": ev2["mcp"]["gatewayRequest"]["body"]}}}
     assert posts(fake, "/v1/execute") == 1 and len(fake.spent) == 1
     # 4. the same invocation again (a Gateway retry, or a client reusing its JSON-RPC id): the stored
     #    body is replayed byte for byte, but the statement already passed through once, so it is
@@ -227,6 +229,7 @@ def test_lambda_handler_from_env(fake, tmp_path, monkeypatch):
         "REQUISITION_GATEWAY_ID": "gw-1", "REQUISITION_TOOLS": json.dumps({GATEWAY_TOOL: ACT_TYPE}),
         "REQUISITION_SEED": str(seed), "REQUISITION_STORE": str(tmp_path / "store.json"),
         "REQUISITION_KEYS_FILE": str(keys), "REQUISITION_REQUIRE_PQ": "0",
+        "REQUISITION_ALLOW_SINGLE_INSTANCE_STORE": "1",  # a local file store, one instance (required to start: test_single_release.py)
     }
     for k, v in env.items():
         monkeypatch.setenv(k, v)

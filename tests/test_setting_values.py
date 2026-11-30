@@ -132,7 +132,8 @@ def interceptor_env(fake, tmp_path, **over):
 
 
 def target_env(fake, tmp_path, **over):
-    return env_for(fake, tmp_path, **{"REQUISITION_TOOLS": None, "REQUISITION_LEDGER": str(tmp_path / "ledger.jsonl"), **over})
+    return env_for(fake, tmp_path, **{"REQUISITION_TOOLS": None, "REQUISITION_LEDGER": str(tmp_path / "ledger.jsonl"),
+                                      "REQUISITION_CALLER_HEADER": "X-Requisition-Caller", **over})  # required to start
 
 
 BUILDERS = {"interceptor": (interceptor_env, lambda env: icp.from_env(env)),
@@ -161,7 +162,8 @@ def assert_every_value_refused(fake, tmp_path, entry, name, values, extra=None):
     assert wrong == [], f"{entry} refused for another reason than {name}: {wrong[:6]!r}"
 
 
-FLAGS = ("REQUISITION_REQUIRE_PQ", "REQUISITION_ALLOW_CLASSICAL_ONLY", "REQUISITION_ALLOW_PLAINTEXT_PRIVATE")
+FLAGS = ("REQUISITION_REQUIRE_PQ", "REQUISITION_ALLOW_CLASSICAL_ONLY", "REQUISITION_ALLOW_PLAINTEXT_PRIVATE",
+         "REQUISITION_ALLOW_SINGLE_INSTANCE_STORE", "REQUISITION_ALLOW_LEGACY_SESSION_CALLER")
 SECONDS = {"interceptor": ("REQUISITION_TIMEOUT", "REQUISITION_KEYS_MAX_AGE_SECONDS", "REQUISITION_CRED_REREAD_SECONDS"),
            "mcp_target": ("REQUISITION_TIMEOUT", "REQUISITION_KEYS_MAX_AGE_SECONDS")}
 HEADERS = ("REQUISITION_CALLER_HEADER", "REQUISITION_SESSION_HEADER")
@@ -224,7 +226,9 @@ def test_a_header_setting_that_is_set_must_be_a_header_name(fake, tmp_path, name
 
 
 def test_the_header_settings_accept_a_header_name_and_stay_off_when_unset(fake, tmp_path):
-    target, _ = mcp_target.from_env(target_env(fake, tmp_path))
+    # unset, the caller header starts only acknowledged (test_caller_binding.py)
+    target, _ = mcp_target.from_env(target_env(fake, tmp_path, REQUISITION_CALLER_HEADER=None,
+                                               REQUISITION_ALLOW_LEGACY_SESSION_CALLER="1"))
     assert (target.caller_header, target.session_header) == (None, None)
     target, _ = mcp_target.from_env(target_env(fake, tmp_path, REQUISITION_CALLER_HEADER="X-Requisition-Caller",
                                                REQUISITION_SESSION_HEADER="x-amzn-session_1"))

@@ -27,7 +27,7 @@ import sys
 import time
 from typing import Any, Callable
 
-from . import canonical
+from . import canonical, settings
 from .client import RequisitionError
 from .gate import Gate, Sanction
 from .strands_hook import INTERRUPT_NAME, RequisitionHook
@@ -164,6 +164,7 @@ def verify_all(records: list[dict], out_dir: str, *, lab_verify: str, registry_p
                require_pq: bool = False) -> bool:
     """Every record through bin/verify_offline.py. ``require_pq``: each must carry a valid ML-DSA-87
     signature over its bytes (its own, or its co-signature), else it FAILS, saying why."""
+    child_env = settings.child_environment(os.environ)  # never the caller credential
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "manifest.json"), "w") as handle:  # for a later run_airgap.py
         json.dump([{"stem": stem, "kind": rec["kind"], "act_type": rec["act_type"]} for stem, rec in _stems(records)],
@@ -180,8 +181,11 @@ def verify_all(records: list[dict], out_dir: str, *, lab_verify: str, registry_p
         proc = subprocess.run(
             [sys.executable, "-I", str(VERIFY_OFFLINE), "--arguments", stem + ".arguments.json",
              "--act-type", rec["act_type"], "--record", stem + ".record.json",
-             "--lab-verify", lab_verify, "--registry", registry_path] + (["--require-pq"] if require_pq else []),
-            capture_output=True, text=True, timeout=120,
+             "--lab-verify", lab_verify, "--registry", registry_path]
+            # ONE DEFAULT ACCEPT SET: the lab signs with its development key or a lab KMS key; the demo accepts both,
+            # by name (a development key's pass is a lab pass, exit 8: offline_passed)
+            + ["--accept-signer", "dev", "--accept-signer", "kms"] + (["--require-pq"] if require_pq else []),
+            capture_output=True, text=True, timeout=120, env=child_env,
         )
         label = rec["kind"]
         if rec["kind"] == "decision":
@@ -189,8 +193,17 @@ def verify_all(records: list[dict], out_dir: str, *, lab_verify: str, registry_p
         t.say(f"VERIFY {i:02d} {label}: exit {proc.returncode}")
         for line in (proc.stdout + proc.stderr).splitlines():
             t.say("    " + line)
-        all_ok = all_ok and proc.returncode == 0
+        all_ok = all_ok and offline_passed(proc.returncode, proc.stdout)
     return all_ok
+
+
+def offline_passed(returncode: int, stdout: str) -> bool:
+    """verify_offline.py's pass: exit 0 under lab KMS keys alone, or its lab pass under a development key, exit 8 with
+    "verdict_code: lab_dev_key" (a development key is exportable: its pass is never exit 0)."""
+    if returncode == 0:
+        return True
+    lines = stdout.rstrip().splitlines()
+    return returncode == 8 and bool(lines) and lines[-1] == "verdict_code: lab_dev_key"
 
 
 def _stems(records: list[dict]) -> list[tuple[str, dict]]:
@@ -257,7 +270,9 @@ def airgap_check(records: list[dict], out_dir: str, *, registry_path: str, req_t
     (workdir / "run.sh").write_text(airgap_script(records, require_pq))
     cmd = list(wrapper) + airgap_command(out_dir, registry_path, req_tree, image=image, docker=docker)
     t.say(f"AIRGAP: docker run --rm --network none --read-only {image} (inputs mounted read-only)")
-    proc = run(cmd, capture_output=True, text=True, timeout=600)
+    # docker (and the operator's load wrapper) gets the allow-listed environment: a wrapper that needs more names
+    # (systemd-run: XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS) has them listed in REQUISITION_CHILD_ENV
+    proc = run(cmd, capture_output=True, text=True, timeout=600, env=settings.child_environment(os.environ))
     output = (proc.stdout or "") + (proc.stderr or "")
     (workdir / "output.txt").write_text(output)
     results: dict[str, int] = {}
@@ -273,12 +288,13 @@ def airgap_check(records: list[dict], out_dir: str, *, registry_path: str, req_t
         elif line.startswith("AIRGAP-RESULT "):
             _, label, code = line.split()
             results[label] = int(code)
-            shown = "FAIL, as it must" if label.startswith("tampered-") and code != "0" else (
-                "PASS" if code == "0" else "FAIL")
+            # exit 8 is verify_offline.py's lab pass under a development key
+            shown = "FAIL, as it must" if label.startswith("tampered-") and code not in ("0", "8") else (
+                "PASS" if code in ("0", "8") else "FAIL")
             t.say(f"  {label}: exit {code} ({shown})")
     tampered = [k for k in results if k.startswith("tampered-")]
-    passed = [k for k in results if not k.startswith("tampered-") and results[k] == 0]
+    passed = [k for k in results if not k.startswith("tampered-") and results[k] in (0, 8)]
     ok = (proc.returncode == 0 and probe_ok and len(passed) == len(records)
-          and len(tampered) == 1 and results[tampered[0]] != 0)
+          and len(tampered) == 1 and results[tampered[0]] not in (0, 8))
     t.say(f"AIRGAP: {'every record passed with no network; the one-character change failed' if ok else 'NOT as expected (see ' + str(workdir / 'output.txt') + ')'}")
     return ok

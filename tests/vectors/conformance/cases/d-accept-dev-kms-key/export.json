@@ -1,0 +1,12 @@
+{
+ "records": [
+  {
+   "record": {
+    "key_id": "requisition_lab_kms_ed25519_00000000-0000-4000-8000-000000000001",
+    "receipt_hash": "2b24d4cb9aa7639d25a5a61e68c49735f19e4f6a10411dcd03685246d173483e",
+    "signature": "otS9ZYtZjOdC14e8BCEExuZQtxhn7dhhGYGJhIZJ7uMvktbVnTCj8S9wmcMQhBtwMFZ9at+8j5q5/9IxRXduBA==",
+    "signed_payload": "{\"chain_scope\":\"requisition-lab:account:conformance-account-1\",\"metadata\":{\"act_hash\":\"8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc\",\"act_hash_alg\":\"sha384+canonical_payload.v3\",\"act_type\":\"payments.refund_send\",\"decided_at\":\"2026-11-20T12:00:00Z\",\"display_projection_digest\":\"826791b411c65c6530a50f2dcf6aa128f17875a9be2952dec11af3f1c50ec7be\",\"exec_not_after\":\"2026-11-20T12:01:00Z\",\"hands\":\"one-person\",\"key_id\":\"requisition_lab_kms_ed25519_00000000-0000-4000-8000-000000000001\",\"kms_key_arn\":\"arn:aws:kms:us-east-1:000000000000:key/00000000-0000-4000-8000-000000000001\",\"n6_profile\":\"not_followed\",\"nonce\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"not_after\":\"2026-11-20T12:02:00Z\",\"principal\":\"conformance-principal\",\"profile\":\"lab\",\"signer\":\"kms\",\"statement_id\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"verdict\":\"allow\"},\"occurred_at\":\"2026-11-20T12:00:00Z\",\"payload_hash\":null,\"previous_hash\":null,\"receipt_type\":\"requisition.lab.decision.v0\",\"schema_version\":\"agent_receipt.v1\",\"sequence\":1,\"status\":\"recorded\",\"subject_id\":\"conformance-subject-1\",\"subject_type\":\"requisition.lab.nonce_claim\"}"
+   }
+  }
+ ]
+}

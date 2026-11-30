@@ -41,6 +41,7 @@ from requisition_aws.gate import arguments_object
 
 from .conftest import ACT_TYPE, refund_args
 from .test_canonical import REQ_TREE
+from .lab_pass import LAB_PASS_CODE, lab_pass
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OFFLINE = ROOT / "bin" / "verify_offline.py"
@@ -110,17 +111,22 @@ def at_flags(at):
     return [] if at is None else ["--at", at]
 
 
+# ONE DEFAULT ACCEPT SET: the session's key is a development key, which the tools accept only when told
+ACCEPT_DEV = ("--accept-signer", "dev")
+CHAIN_LAB_CODE = "verdict_code: lab_dev_key"  # verify_chain's last line after the sentence of a lab pass (exit 8)
+
+
 def offline(folder, flags=()):
     return subprocess.run(
         [sys.executable, "-I", str(OFFLINE), "--arguments", str(folder / "args.json"), "--act-type", ACT_TYPE,
          "--record", str(folder / "record.json"), "--lab-verify", str(LAB_VERIFY), "--registry", str(folder / "keys.json"),
-         *flags], capture_output=True, text=True, timeout=120)
+         *ACCEPT_DEV, *flags], capture_output=True, text=True, timeout=120)
 
 
 def chain(folder, flags=()):
     return subprocess.run(
         [sys.executable, "-I", str(CHAIN), "--registry", str(folder / "keys.json"), "--export", str(folder / "export.json"),
-         *flags], capture_output=True, text=True, timeout=120)
+         *ACCEPT_DEV, *flags], capture_output=True, text=True, timeout=120)
 
 
 def said(stdout):
@@ -147,9 +153,9 @@ def tampered(record):
 def test_verify_offline_every_row_passes_and_ends_with_the_sentence_then_the_rows_lines(files, vector):
     folder, _ = files(vector)
     proc = offline(folder, at_flags(vector["at"]))
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert lab_pass(proc), proc.stdout + proc.stderr  # a development key's pass: a lab pass, exit 8
     lines = proc.stdout.split("\n")
-    assert said(proc.stdout) == vector["lines"], proc.stdout
+    assert said(proc.stdout) == vector["lines"] + [LAB_PASS_CODE], proc.stdout
     assert lines[lines.index(PASS_LINE) - 1].startswith("verdict: PASS -- "), proc.stdout
     # the answer of bin/lab-verify printed in section 2 carries its own sentence and the same lines, behind "  | "
     echoed = [line[4:] for line in lines if line.startswith("  | ") and line != "  | "]
@@ -167,8 +173,8 @@ def test_verify_offline_a_record_with_either_spelling_of_the_hands_label_is_the_
     folder, record = files({**vector, "metadata": {**vector["metadata"], "hands": hands}})
     assert json.loads(record["signed_payload"])["metadata"]["hands"] == hands
     proc = offline(folder)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert said(proc.stdout) == vector["lines"], proc.stdout
+    assert lab_pass(proc), proc.stdout + proc.stderr
+    assert said(proc.stdout) == vector["lines"] + [LAB_PASS_CODE], proc.stdout
     assert "verdict_code: lab_dev_key" in proc.stdout, proc.stdout
 
 
@@ -205,7 +211,7 @@ def test_verify_offline_a_time_that_is_not_one_instant_or_is_given_twice_is_a_us
 @pytest.mark.parametrize("argv", UNKNOWN, ids=" ".join)
 def test_verify_offline_an_argument_it_does_not_take_is_a_usage_error_and_nothing_passes(files, argv):
     folder, _ = files(BY_NAME["allow_no_time"])
-    assert len(UNKNOWN) >= 5 and offline(folder).returncode == 0
+    assert len(UNKNOWN) >= 5 and lab_pass(offline(folder))
     proc = offline(folder, argv)
     assert proc.returncode == 2, proc.stdout + proc.stderr
     assert PASS_LINE not in proc.stdout and "verdict: PASS" not in proc.stdout and "allowed execution" not in proc.stdout
@@ -228,13 +234,15 @@ def test_verify_offline_fail_with_a_passing_lab_verify_half_shows_that_halfs_sen
     assert proc.returncode == 4 and "verdict: FAIL" in proc.stdout, proc.stdout + proc.stderr
     assert said(proc.stdout) is None
     assert proc.stdout.count(PASS_LINE) == 1 and "  | " + PASS_LINE + "\n" in proc.stdout
-    assert proc.stdout.rstrip("\n").split("\n")[-1].startswith("verdict: FAIL")
+    # a FAIL ends with its verdict line and then the one code line every refusal ends with
+    *_, verdict, code = proc.stdout.rstrip("\n").split("\n")
+    assert verdict.startswith("verdict: FAIL") and code.startswith("verdict_code: ")
 
 
 def test_verify_offline_replay_protection_is_not_the_verifiers_the_same_valid_decision_twice_is_the_same_pass(files):
     folder, _ = files(BY_NAME["allow_no_time"])
     first, second = offline(folder), offline(folder)
-    assert first.returncode == 0 and said(first.stdout) == BY_NAME["allow_no_time"]["lines"]
+    assert lab_pass(first) and said(first.stdout) == BY_NAME["allow_no_time"]["lines"] + [LAB_PASS_CODE]
     assert (second.returncode, second.stdout, second.stderr) == (first.returncode, first.stdout, first.stderr)
 
 
@@ -244,7 +252,7 @@ def test_verify_offline_the_exit_of_a_pass_does_not_depend_on_the_time_given(fil
                  "end_not_a_day_at"):
         folder, _ = files(BY_NAME[name])
         exits.add(offline(folder, at_flags(BY_NAME[name]["at"])).returncode)
-    assert exits == {0}
+    assert exits == {8}  # a development key's pass, whatever time is given: a lab pass
 
 
 # --- bin/verify_chain.py ---------------------------------------------------------------------------
@@ -254,16 +262,18 @@ def test_verify_offline_the_exit_of_a_pass_does_not_depend_on_the_time_given(fil
 def test_verify_chain_every_row_is_ok_names_the_rows_lines_by_sequence_and_ends_with_the_sentence(files, vector):
     folder, record = files(vector)
     proc = chain(folder, at_flags(vector["at"]))
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert proc.returncode == 8, proc.stdout + proc.stderr  # a development key's ok: a lab pass
     lines = proc.stdout.rstrip("\n").split("\n")
-    assert lines[-2:] == ["RESULT ok", PASS_LINE] and said(proc.stdout) == [], proc.stdout
+    assert lines[-3:] == ["RESULT ok", PASS_LINE, CHAIN_LAB_CODE] and said(proc.stdout) == [CHAIN_LAB_CODE], proc.stdout
+    assert lines[-4].startswith("LAB PASS: "), proc.stdout
     assert [line for line in lines if line.startswith("sequence ")] == ["sequence 1: " + line for line in vector["lines"]]
-    assert lines[:-2][len(lines) - 2 - len(vector["lines"]):] == ["sequence 1: " + line for line in vector["lines"]]
+    assert lines[:-4][len(lines) - 4 - len(vector["lines"]):] == ["sequence 1: " + line for line in vector["lines"]]
 
     proc = chain(folder, at_flags(vector["at"]) + ["--json"])
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert proc.returncode == 8, proc.stdout + proc.stderr
     answer = json.loads(proc.stdout)
     assert answer["result"] == "ok" and answer["notice"] == PASS_LINE and answer["at"] == vector["at"]
+    assert answer["lab"] is True and answer["verdict_code"] == "lab_dev_key"
     assert answer["windows"] == ([{"sequence": 1, "receipt_hash": record["receipt_hash"], "lines": vector["lines"]}]
                                  if vector["lines"] else [])
 
@@ -280,7 +290,7 @@ def test_verify_chain_a_time_that_is_not_one_instant_is_a_usage_error(files, fla
 @pytest.mark.parametrize("argv", UNKNOWN, ids=" ".join)
 def test_verify_chain_an_argument_it_does_not_take_is_a_usage_error_and_nothing_passes(files, argv):
     folder, _ = files(BY_NAME["allow_no_time"])
-    assert chain(folder).returncode == 0
+    assert chain(folder).returncode == 8
     proc = chain(folder, argv)
     assert proc.returncode == 2, proc.stdout + proc.stderr
     assert PASS_LINE not in proc.stdout and "RESULT" not in proc.stdout and "allowed execution" not in proc.stdout
@@ -290,7 +300,7 @@ def test_verify_chain_an_argument_it_does_not_take_is_a_usage_error_and_nothing_
                          ids=lambda short: short.split(" ")[0])
 def test_verify_chain_a_shortened_flag_is_a_usage_error_and_nothing_passes(files, short):
     folder, _ = files(BY_NAME["allow_no_time"])
-    assert chain(folder).returncode == 0
+    assert chain(folder).returncode == 8
     proc = chain(folder, short.split(" "))
     assert proc.returncode == 2, proc.stdout + proc.stderr
     assert PASS_LINE not in proc.stdout and "RESULT" not in proc.stdout and "allowed execution" not in proc.stdout
@@ -309,7 +319,8 @@ def test_verify_chain_a_shortened_name_of_a_required_flag_is_a_usage_error(files
 def test_verify_chain_a_fail_prints_no_sentence_and_no_window_line_and_its_json_carries_none(files, flags):
     folder, _ = files(BY_NAME["allow_no_time"], change=tampered)
     proc = chain(folder, flags)
-    assert proc.returncode == 1 and proc.stdout.rstrip("\n").split("\n")[-1] == "RESULT FAIL", proc.stdout + proc.stderr
+    assert proc.returncode == 1 and proc.stdout.rstrip("\n").split("\n")[-2:] == [
+        "RESULT FAIL", "verdict_code: signature_invalid"], proc.stdout + proc.stderr
     assert PASS_LINE not in proc.stdout and not any(line.startswith("sequence ") for line in proc.stdout.split("\n"))
     for text in ("allowed execution until", "was valid until", "No time was compared", "the window was"):
         assert text not in proc.stdout
@@ -320,7 +331,7 @@ def test_verify_chain_a_fail_prints_no_sentence_and_no_window_line_and_its_json_
 
 def test_verify_chain_json_members_are_fixed(files):
     members = {"result", "chain_scope", "failures", "notes", "export_rows", "held_records", "require_pq", "notice", "at",
-               "windows"}
+               "windows", "verdict_code", "lab"}
     folder, _ = files(BY_NAME["allow_no_time"])
     assert set(json.loads(chain(folder, ["--json"]).stdout)) == members
     folder, _ = files(BY_NAME["allow_no_time"], change=tampered)
@@ -330,7 +341,7 @@ def test_verify_chain_json_members_are_fixed(files):
 def test_verify_chain_replay_protection_is_not_the_verifiers_the_same_valid_decision_twice_is_the_same_pass(files):
     folder, _ = files(BY_NAME["allow_no_time"])
     first, second = chain(folder), chain(folder)
-    assert first.returncode == 0 and PASS_LINE in first.stdout.split("\n")
+    assert first.returncode == 8 and PASS_LINE in first.stdout.split("\n")
     assert (second.returncode, second.stdout, second.stderr) == (first.returncode, first.stdout, first.stderr)
 
 
@@ -348,16 +359,19 @@ def test_verify_chain_names_each_rows_window_by_its_own_sequence(signer, tmp_pat
     (tmp_path / "keys.json").write_text(json.dumps(signer.registry))
     (tmp_path / "export.json").write_text(json.dumps({"records": rows}))
     proc = chain(tmp_path, ["--at", "2026-11-13T15:57:48Z"])
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert proc.stdout.rstrip("\n").split("\n")[-8:] == [
+    assert proc.returncode == 8, proc.stdout + proc.stderr
+    assert proc.stdout.rstrip("\n").split("\n")[-10:] == [
         "sequence 1: This statement was valid until 2026-11-13T16:01:38Z.",
         "sequence 1: At 2026-11-13T15:57:48Z the window was open (from 2026-11-13T15:56:38Z, until 2026-11-13T16:01:38Z).",
         "sequence 2: This decision allowed execution until 2026-11-13T15:57:48Z.",
         "sequence 2: At 2026-11-13T15:57:48Z the window was closed (it ended at 2026-11-13T15:57:48Z).",
         "sequence 3: No time was compared: this record carries no execution window.",
         "sequence 4: No time was compared: this record carries no execution window.",
+        "LAB PASS: a signature verified under a key that is not a lab KMS key (an entry that holds it, or the record's "
+        "signed signer, is not kms): a lab key, never a trust root (exit 8)",
         "RESULT ok",
         PASS_LINE,
+        CHAIN_LAB_CODE,
     ]
 
 
@@ -373,8 +387,9 @@ def test_only_a_signed_verdict_of_allow_is_reported_as_a_decision_and_only_exp_w
         vector = BY_NAME[name]
         assert vector["kind"] == "grant" and set(vector["metadata"]) == {"not_after"}
         folder, _ = files(vector)
-        for proc in (offline(folder, at_flags(vector["at"])), chain(folder, at_flags(vector["at"]))):
-            assert proc.returncode == 0, proc.stdout + proc.stderr
+        for proc, passed in ((offline(folder, at_flags(vector["at"])), lab_pass), (chain(folder, at_flags(vector["at"])),
+                                                                                 lambda proc: proc.returncode == 8)):
+            assert passed(proc), proc.stdout + proc.stderr
             assert "This decision" not in proc.stdout and "allowed execution" not in proc.stdout
             assert "This statement" not in proc.stdout and "valid until" not in proc.stdout
 

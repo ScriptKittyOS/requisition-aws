@@ -24,6 +24,7 @@ from .test_canonical import SEED_SCHEMA
 from .test_key_rule import _sources
 from .test_pass_lines import PASS_LINE
 from .test_verify_offline import LAB_VERIFY, SCRIPT, vo
+from .lab_pass import lab_pass
 
 pytestmark = pytest.mark.skipif(
     not hasattr(__import__("cryptography.hazmat.primitives.asymmetric", fromlist=["mldsa"]), "mldsa"),
@@ -39,12 +40,12 @@ def server_for(clock, cosign, newer_routes=True):
 def gate_for(server, tmp_path, clock, **kw):
     client = Client(server.base_url, server.credential, server.principal, timeout=5)
     return Gate(client, Store(str(tmp_path / "store.json"), clock=clock), approval_base_url="http://x",
-                keys=KeyRegistry.from_bytes(client.keys()), clock=clock, **kw)
+                keys=KeyRegistry.from_bytes(client.keys(), accept_signers=None), clock=clock, **kw)
 
 
 def flow(server, gate):
     args = arguments_object("refund-agent", "s-co", ACT_TYPE, refund_args())
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     server.approve(s.request_id)
     s = gate.read(s, args)
     d = gate.execute(s, args, "nonce-co")
@@ -77,6 +78,9 @@ def pass_verdict(stdout):
     lines = stdout.splitlines()
     assert lines.count(PASS_LINE) == 1, stdout
     said = lines[lines.index(PASS_LINE) + 1:]
+    # a lab pass (a development key signed) ends with its code, after the lines about the deadline
+    if said and said[-1] == "verdict_code: lab_dev_key":
+        said = said[:-1]
     assert all(line.startswith(("This decision allowed execution until ", "No time was compared")) for line in said), stdout
     return lines[lines.index(PASS_LINE) - 1]
 
@@ -85,7 +89,8 @@ def run(paths, record, *extra, registry=None):
     return subprocess.run(
         [sys.executable, "-I", str(SCRIPT), "--arguments", str(paths["args"]), "--act-type", ACT_TYPE,
          "--record", str(paths[record] if record in paths else record), "--lab-verify", str(LAB_VERIFY),
-         "--registry", str(registry or paths["registry"]), *extra],
+         "--registry", str(registry or paths["registry"]), *(() if "--accept-signer" in extra else ("--accept-signer", "any")),
+         *extra],
         capture_output=True, text=True, timeout=120)
 
 
@@ -96,7 +101,7 @@ def run(paths, record, *extra, registry=None):
 def test_a_cosigned_record_passes_with_pq_required(signed, record):
     paths, _ = signed
     proc = run(paths, record, "--require-pq")
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert lab_pass(proc), proc.stdout + proc.stderr
     assert "verdict_code: lab_dev_key" in proc.stdout  # the primary stays Ed25519, lab-verify unchanged
     assert "co-signature covers the same bytes: signed_payload and receipt_hash byte-equal" in proc.stdout
     assert f"ML-DSA-87 signature: valid under {MLDSA_KEY_ID}" in proc.stdout
@@ -107,7 +112,7 @@ def test_a_cosigned_record_passes_with_pq_required(signed, record):
 def test_with_require_pq_the_met_line_names_the_flag(signed):
     paths, _ = signed
     proc = run(paths, "decision", "--require-pq")
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert lab_pass(proc), proc.stdout + proc.stderr
     assert "post-quantum REQUIRED (--require-pq): met" in proc.stdout
     assert "key file" not in "".join(line for line in proc.stdout.splitlines() if "post-quantum REQUIRED" in line)
 
@@ -115,10 +120,11 @@ def test_with_require_pq_the_met_line_names_the_flag(signed):
 def test_required_by_the_key_file_alone_the_met_line_names_the_key_file_not_a_flag_nobody_gave(signed):
     paths, _ = signed
     proc = run(paths, "decision")  # no flag: the key file holds an ML-DSA-87 key of the record's signer
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert lab_pass(proc), proc.stdout + proc.stderr
     assert "post-quantum REQUIRED by the key file" in proc.stdout
     assert "post-quantum REQUIRED (key file policy): met" in proc.stdout
-    assert "--require-pq" not in proc.stdout
+    # this file's own lines name no flag nobody gave (bin/lab-verify's answer, behind "  | ", names verify_offline's)
+    assert not any("--require-pq" in line for line in proc.stdout.splitlines() if not line.startswith("  | "))
 
 
 # --- a co-signature by a lab KMS key -------------------------------------------
@@ -202,11 +208,16 @@ def kms_record(signed, tmp_path, cosign, pq_signer="kms", cosigned=True):
                            "key_id": KMS_ED, "signed_payload": payload, "receipt_hash": digest}}
     registry = copy.deepcopy(server.registry)
     ed, pq = (next(e for e in server.registry["entries"] if e["algorithm"] == a) for a in ("ed25519", "mldsa87"))
+    # the KMS entry holds the fake's Ed25519 key, so the dev entry of that key leaves the file: a key's standing is its
+    # public key's (the strictest of its entries), and the dev entry of the same key would be the key's too
+    registry["entries"] = [e for e in registry["entries"] if e["key_id"] != ed["key_id"]]
     registry["entries"].append(dict(ed, key_id=KMS_ED, signer="kms"))
     if cosigned:
         record["cosignature"] = {"signature": base64.b64encode(server.mldsa_key.sign(payload.encode())).decode(),
                                  "key_id": cosign["key_id"], "signed_payload": payload, "receipt_hash": digest}
         if cosign["key_id"] != MLDSA_KEY_ID:
+            # likewise for the fake's ML-DSA-87 key under another id
+            registry["entries"] = [e for e in registry["entries"] if e["key_id"] != pq["key_id"]]
             registry["entries"].append(dict(pq, key_id=cosign["key_id"], signer=pq_signer))
     out = tmp_path / "kms-record.json", tmp_path / "kms-keys.json"
     out[0].write_text(json.dumps(record))
@@ -219,7 +230,7 @@ def test_a_kms_co_signature_whose_signed_arn_is_its_keys_passes_and_the_line_nam
     record, keys = kms_record(signed, tmp_path, KMS_COSIGN)
     proc = run(signed[0], record, *flags, registry=keys)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "lab-verify exit 5, verdict_code lab_kms_key" in proc.stdout
+    assert "lab-verify exit 8, verdict_code lab_kms_key" in proc.stdout
     assert pass_verdict(proc.stdout) == PASS_BOTH % (KMS_KEYS % (ARN_ED + ", " + ARN_PQ))
 
 
@@ -235,7 +246,8 @@ def test_a_record_co_signed_by_a_key_marked_kms_that_is_not_that_kms_key_fails_w
     assert "ML-DSA-87 signature: valid" not in proc.stdout  # the refusal is named before any signature is judged
     assert ("post-quantum REQUIRED (--require-pq): NOT MET -- the ML-DSA-87 signature, the co-signature or its key entry "
             "does not check out (above)") in proc.stdout  # no signature was judged, so the reason names none alone
-    assert proc.stdout.splitlines()[-1] == FAIL_KEY and "verdict: PASS" not in proc.stdout
+    assert proc.stdout.splitlines()[-2:] == [FAIL_KEY, "verdict_code: cosignature_invalid"]
+    assert "verdict: PASS" not in proc.stdout
 
 
 @pytest.mark.parametrize("cosign, signer", [(DEV_COSIGN, "dev"), (dict(DEV_COSIGN, key_id=KMS_PQ), "kms")],
@@ -244,14 +256,16 @@ def test_a_kms_record_co_signed_by_a_key_the_signed_bytes_name_no_kms_key_for_pa
         signed, tmp_path, cosign, signer):
     record, keys = kms_record(signed, tmp_path, cosign, signer)
     proc = run(signed[0], record, "--require-pq", registry=keys)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    # a co-signature under the dev seat makes the pass a lab pass (exit 8); a key the key file calls kms keeps 0
+    assert (lab_pass(proc) if signer == "dev" else proc.returncode == 0), proc.stdout + proc.stderr
     assert pass_verdict(proc.stdout) == PASS_NO_KMS_KEY_NAMED % (ARN_ED, cosign["key_id"], signer)
 
 
 def test_an_arn_in_the_signed_cosign_of_a_record_with_no_co_signature_is_not_named(signed, tmp_path):
     absent = {"algorithm": "mldsa87", "key_id": None, "status": "seat_absent", "kms_key_arn": ARN_PQ}
     record, keys = kms_record(signed, tmp_path, absent, cosigned=False)
-    proc = run(signed[0], record, registry=keys)
+    # the key file pins an ML-DSA-87 key, so post-quantum is expected unless lifted (PQ-EXPECT)
+    proc = run(signed[0], record, "--allow-classical-only", registry=keys)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "co-signature: none" in proc.stdout
     assert pass_verdict(proc.stdout) == PASS_ED % (KMS_KEYS % ARN_ED)
@@ -260,14 +274,15 @@ def test_an_arn_in_the_signed_cosign_of_a_record_with_no_co_signature_is_not_nam
 def test_a_kms_record_with_no_co_signature_names_no_co_signing_key(signed, tmp_path):
     absent = {"algorithm": "mldsa87", "key_id": None, "status": "seat_absent"}
     record, keys = kms_record(signed, tmp_path, absent, cosigned=False)
-    proc = run(signed[0], record, registry=keys)
+    # the key file pins an ML-DSA-87 key, so post-quantum is expected unless lifted (PQ-EXPECT)
+    proc = run(signed[0], record, "--allow-classical-only", registry=keys)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert pass_verdict(proc.stdout) == PASS_ED % (KMS_KEYS % ARN_ED)
 
 
 def test_a_dev_records_pass_line_names_no_key(signed):
     proc = run(signed[0], "decision", "--require-pq")
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert lab_pass(proc), proc.stdout + proc.stderr
     assert pass_verdict(proc.stdout) == PASS_BOTH % "(DEGRADED (lab): dev keys served by the lab, not a trust root)"
 
 
@@ -325,7 +340,8 @@ def test_a_record_whose_signed_code_is_not_text_fails_as_a_mismatch_with_no_trac
     proc = run(paths, str(tmp_path / "code.json"))
     assert proc.returncode == 1 and "Traceback" not in proc.stdout + proc.stderr, proc.stdout + proc.stderr
     assert "  code: NOT TEXT (signed 7)" in proc.stdout.splitlines()
-    assert proc.stdout.splitlines()[-1] == "verdict: FAIL (the signed record does not bind these arguments)"
+    assert proc.stdout.splitlines()[-2:] == ["verdict: FAIL (the signed record does not bind these arguments)",
+                                             "verdict_code: act_hash_mismatch"]
 
 
 NO_MEMBER = "no cosign member"
@@ -356,7 +372,7 @@ def test_a_signed_cosign_status_the_reasons_do_not_name_is_printed_as_signed_wit
         assert proc.returncode == 4 and "Traceback" not in proc.stdout + proc.stderr, proc.stdout + proc.stderr
         why = "the record's signed cosign.status is %r" % (status,)
         assert "  post-quantum REQUIRED (%s): NOT MET -- %s" % (by, why) in proc.stdout.splitlines(), proc.stdout
-        assert proc.stdout.splitlines()[-1] == "verdict: FAIL (post-quantum required: %s)" % why
+        assert proc.stdout.splitlines()[-2:] == ["verdict: FAIL (post-quantum required: %s)" % why, "verdict_code: pq_missing"]
 
 
 NO_STATUS = ("the record's signed cosign.status is absent or null, no co-signature is beside it, and the key file "
@@ -372,7 +388,8 @@ def test_a_record_with_no_signed_cosign_status_and_no_co_signature_is_told_what_
         proc = run(signed[0], record, *flags)
         assert proc.returncode == 4, proc.stdout + proc.stderr
         assert "  post-quantum REQUIRED (%s): NOT MET -- %s" % (by, NO_STATUS) in proc.stdout.splitlines(), proc.stdout
-        assert proc.stdout.splitlines()[-1] == "verdict: FAIL (post-quantum required: %s)" % NO_STATUS
+        assert proc.stdout.splitlines()[-2:] == ["verdict: FAIL (post-quantum required: %s)" % NO_STATUS,
+                                                 "verdict_code: pq_missing"]
 
 
 UNBOUND = ("the record does not bind these arguments (above); no co-signature is beside it, and the key file holds "
@@ -388,7 +405,8 @@ def test_a_record_that_does_not_bind_the_arguments_gets_no_reason_from_its_signe
     proc = run(dict(paths, args=tmp_path / "other.json"), record, "--require-pq")
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert "  post-quantum REQUIRED (--require-pq): NOT MET -- " + UNBOUND in proc.stdout.splitlines(), proc.stdout
-    assert proc.stdout.splitlines()[-1] == "verdict: FAIL (the signed record does not bind these arguments)"
+    assert proc.stdout.splitlines()[-2:] == ["verdict: FAIL (the signed record does not bind these arguments)",
+                                             "verdict_code: act_hash_mismatch"]
     bound = run(paths, record, "--require-pq")  # the control: the same record with the arguments it binds
     assert bound.returncode == 4 and "NOT MET -- the record's signed cosign.status is " in bound.stdout, bound.stdout
 
@@ -401,7 +419,7 @@ def test_a_co_signing_key_whose_entry_signer_is_a_list_is_refused_by_the_key_rul
     proc = run(paths, "decision", "--accept-signer", "dev", registry=tmp_path / "list.json")
     assert proc.returncode == 4 and "Traceback" not in proc.stdout + proc.stderr, proc.stdout + proc.stderr
     assert "refused by the key rule: signer_not_accepted" in proc.stdout
-    assert "lab-verify exit 5, verdict_code lab_dev_key" in proc.stdout  # the record's own key entry says signer dev
+    assert "lab-verify exit 8, verdict_code lab_dev_key" in proc.stdout  # the record's own key entry says signer dev
 
 
 def test_a_separate_cosignature_file(signed, tmp_path):
@@ -410,7 +428,7 @@ def test_a_separate_cosignature_file(signed, tmp_path):
     (tmp_path / "env.json").write_text(json.dumps(answer["decision"]))
     (tmp_path / "cos.json").write_text(json.dumps(answer["cosignature"]))
     proc = run(paths, str(tmp_path / "env.json"), "--require-pq", "--cosignature", str(tmp_path / "cos.json"))
-    assert proc.returncode == 0, proc.stdout
+    assert lab_pass(proc), proc.stdout
     stripped = run(paths, str(tmp_path / "env.json"), "--require-pq")  # cosign says signed, and none is beside it
     assert stripped.returncode == 4, stripped.stdout
     assert ("post-quantum REQUIRED (--require-pq): NOT MET -- the record's signed cosign.status is signed, and no "
@@ -451,12 +469,12 @@ def test_require_pq_fails_without_a_cosignature_and_says_why(tmp_path, clock, st
         assert "verdict: FAIL (post-quantum required:" in proc.stdout
         by_policy = run(paths, "decision")  # no flag, and the key file holds an ML-DSA-87 key: still required
         if status is None:
-            assert by_policy.returncode == 0 and "its Ed25519 signature is valid" in by_policy.stdout
+            assert lab_pass(by_policy) and "its Ed25519 signature is valid" in by_policy.stdout
         else:
             assert by_policy.returncode == 4 and "post-quantum REQUIRED by the key file" in by_policy.stdout, by_policy.stdout
             assert "post-quantum REQUIRED (key file policy): NOT MET -- " in by_policy.stdout and why in by_policy.stdout
         relaxed = run(paths, "decision", "--allow-classical-only")
-        assert relaxed.returncode == 0 and "its Ed25519 signature is valid" in relaxed.stdout
+        assert lab_pass(relaxed) and "its Ed25519 signature is valid" in relaxed.stdout
     finally:
         server.stop()
 

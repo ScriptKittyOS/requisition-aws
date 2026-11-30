@@ -1,0 +1,198 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
+#
+# Release of requisition-aws, started by pushing a signed tag v<version>. SECURITY.md ("Verify this release") says how
+# to check what it publishes.
+#
+# Job "build" holds no secret and may only read the repository. It checks the tag (annotated, signed by a key in
+# RELEASE-SIGNERS, on the commit checked out), runs the whole test suite, builds the source distribution and the wheel
+# from `git archive` of the tag and the offline bundles (the wheel, the dependency wheels named in
+# offline-bundle.list and pinned by uv.lock, a hash-pinned requirements.txt), and fails unless every file has the
+# reviewed SHA-256 committed in
+# RELEASE-SHA256SUMS and that list carries a valid ML-DSA-87 signature by a release key in RELEASE-KEYS.json.
+# Job "publish" runs only after a required reviewer approves it in the GitHub environment "release". Only this job can
+# obtain an OIDC token or write anything. It first checks the release keys against values held outside the repository:
+# the variables RELEASE_OPENPGP_FPRS (the accepted OpenPGP fingerprints) and RELEASE_MLDSA87_KEY_SHA256 (the SHA-256 of
+# the ML-DSA-87 release key) of the environment "release", set by the owner once and read only by a job that uses that
+# environment. The tag must be signed by one of those OpenPGP keys and RELEASE-SIGNERS must list exactly them; the
+# digest list must be signed by that ML-DSA-87 key and RELEASE-KEYS.json must list exactly it; any difference fails
+# the job before anything is written. Then it attests the files (SLSA build provenance, Sigstore), publishes them to
+# PyPI by trusted publishing (with PEP 740 attestations), and creates the GitHub release with every file, its notes
+# naming the two variables' values.
+#
+# The trust root is those two variables together with the reviewer. RELEASE-SIGNERS(.asc) and RELEASE-KEYS.json at the
+# tag are checked against the variables, never trusted alone. The workflow that runs is the one at the tag, so a tag
+# whose workflow leaves the check out would not be stopped by it: the reviewer approves only a run of the reviewed
+# workflow, on the tag and commit the build job's summary names, and refuses one whose release keys changed unless the
+# owner changed the variables for that release.
+#
+# Every action is pinned by the full commit of its release tag, read from the action's own repository:
+#   actions/checkout v7.0.1, actions/upload-artifact v7.0.2, actions/download-artifact v8.0.2, actions/attest v4.2.2,
+#   pypa/gh-action-pypi-publish v1.14.3.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the tag
+        env:
+          TAG: ${{ github.ref_name }}
+          EXPECT_COMMIT: ${{ github.sha }}
+        run: |
+          # the checkout may hold the tag as a plain reference; fetch the tag object itself
+          git fetch --no-tags --force origin "+refs/tags/$TAG:refs/tags/$TAG"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)
+          .github/release/verify-tag.sh "$TAG" "$version" "$EXPECT_COMMIT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Check the signature on the reviewed digests
+        run: |
+          python3 -I .github/release/verify_release_sums.py --sums RELEASE-SHA256SUMS \
+            --signature RELEASE-SHA256SUMS.mldsa87.json --keys RELEASE-KEYS.json --mldsa bin/vendor/mldsa.py
+
+      - name: A virtual environment for uv
+        run: |
+          python3 -m venv "$RUNNER_TEMP/uv-venv"
+          echo "$RUNNER_TEMP/uv-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Install uv 0.10.8 (pinned by SHA-256)
+        run: |
+          python -m pip install --quiet --no-deps --only-binary :all: --require-hashes -r .github/release/uv-requirements.txt
+          uv --version
+
+      - name: Run the test suite
+        env:
+          UV_PYTHON_DOWNLOADS: never
+        run: |
+          # the runner's own Python 3.12 (Ubuntu 24.04), never a downloaded one
+          uv sync --locked --python 3.12
+          uv run --locked --python 3.12 python -m pytest -q -rs -p no:cacheprovider
+
+      - name: Build
+        run: .github/release/build.sh "$GITHUB_SHA" "$RUNNER_TEMP/dist"
+
+      - name: Offline bundles (dependency wheels from uv.lock, each checked by SHA-256)
+        run: |
+          python3 -I .github/release/offline_bundle.py "$VERSION" \
+            "$RUNNER_TEMP/dist/requisition_aws-$VERSION-py3-none-any.whl" "$RUNNER_TEMP/dist"
+
+      - name: Compare with the reviewed digests
+        run: .github/release/check-sums.sh RELEASE-SHA256SUMS "$RUNNER_TEMP/dist"
+
+      - name: Software bill of materials
+        run: |
+          mkdir "$RUNNER_TEMP/sbom"
+          uv export --format cyclonedx1.5 --preview-features sbom-export --frozen --no-dev --no-config \
+            -o "$RUNNER_TEMP/sbom/requisition_aws-$VERSION.cdx.json"
+
+      - name: Summary
+        run: |
+          {
+            echo "### requisition-aws $GITHUB_REF_NAME: built files (equal to RELEASE-SHA256SUMS)"
+            echo '```'
+            cat RELEASE-SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            ${{ runner.temp }}/dist/
+            ${{ runner.temp }}/sbom/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: release
+      url: https://pypi.org/project/requisition-aws/
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the release keys against the environment's values (held outside the repository)
+        env:
+          TAG: ${{ github.ref_name }}
+          EXPECT_COMMIT: ${{ github.sha }}
+          RELEASE_OPENPGP_FPRS: ${{ vars.RELEASE_OPENPGP_FPRS }}
+          RELEASE_MLDSA87_KEY_SHA256: ${{ vars.RELEASE_MLDSA87_KEY_SHA256 }}
+        run: |
+          # an unset variable is empty: both checks refuse it (usage, exit 2)
+          git fetch --no-tags --force origin "+refs/tags/$TAG:refs/tags/$TAG"
+          .github/release/verify-tag.sh --release-signers "$RELEASE_OPENPGP_FPRS" "$TAG" "${TAG#v}" "$EXPECT_COMMIT"
+          python3 -I .github/release/verify_release_sums.py --sums RELEASE-SHA256SUMS \
+            --signature RELEASE-SHA256SUMS.mldsa87.json --keys RELEASE-KEYS.json --mldsa bin/vendor/mldsa.py \
+            --release-key "$RELEASE_MLDSA87_KEY_SHA256"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          # inside the workspace: the PyPI action runs in a container that sees the workspace only
+          path: _release
+
+      - name: Compare with the reviewed digests again
+        run: .github/release/check-sums.sh RELEASE-SHA256SUMS _release/dist
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: attest
+        with:
+          subject-path: |
+            _release/dist/*
+            _release/sbom/*
+
+      - name: The files for PyPI (the wheel and the source distribution; the offline bundles go to the GitHub release only)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          mkdir _release/pypi
+          cp "_release/dist/requisition_aws-$version-py3-none-any.whl" "_release/dist/requisition_aws-$version.tar.gz" _release/pypi/
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: _release/pypi/
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          RELEASE_OPENPGP_FPRS: ${{ vars.RELEASE_OPENPGP_FPRS }}
+          RELEASE_MLDSA87_KEY_SHA256: ${{ vars.RELEASE_MLDSA87_KEY_SHA256 }}
+        run: |
+          assets="$RUNNER_TEMP/assets"
+          mkdir "$assets"
+          cp _release/dist/* _release/sbom/* "$assets/"
+          cp RELEASE-SHA256SUMS RELEASE-SHA256SUMS.mldsa87.json RELEASE-KEYS.json "$assets/"
+          cp "$BUNDLE" "$assets/$TAG.provenance.sigstore.json"
+          (cd "$assets" && sha256sum -- * > "$RUNNER_TEMP/ALL-ASSETS.sha256") && mv "$RUNNER_TEMP/ALL-ASSETS.sha256" "$assets/"
+          gh release create "$TAG" --verify-tag --title "requisition-aws $TAG" \
+            --notes "Files, digests and how to verify them: SECURITY.md (Verify this release). Release keys (the values of the release environment's variables, held outside the repository): OpenPGP fingerprint(s) $RELEASE_OPENPGP_FPRS; ML-DSA-87 key SHA-256 $RELEASE_MLDSA87_KEY_SHA256." "$assets"/*

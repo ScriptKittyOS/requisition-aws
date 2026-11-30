@@ -26,17 +26,32 @@ LAB-KEYS    the key file GET /v1/keys serves (lab keys: NOT a trust root). THE K
             (key_not_valid_at_signing), and, under --accept-signer, the key's signer is accepted
             (signer_not_accepted). A refused KEY is a trust refusal under that name, never signature_invalid (which
             accuses the record); an honest rotated history verifies.
---accept-signer LABEL   (repeatable) refuse any record whose key entry's signer is not one of the labels
-            (--accept-signer kms bounds what verifies by KMS custody). Default: any signer.
+--accept-signer LABEL   (repeatable) refuse any record whose key entry's signer is not one of the labels.
+            ONE DEFAULT ACCEPT SET: without it the set is kms alone (KMS custody bounds what verifies), so a
+            development key's record is refused signer_not_accepted unless --accept-signer dev is given (since
+            0.3.0; before, any signer verified). --accept-signer any accepts every signer; any beside a label is
+            usage. A result "ok" is a KMS pass (exit 0) only when, for every signature that verified (a record's or a
+            co-signature's), the record's signed metadata.signer is kms and every entry of the key file that holds
+            that key's public key says signer kms; any other "ok" is a LAB PASS: exit 8, "verdict_code: lab_dev_key"
+            (--json: "lab" true), never exit 0.
 
 Signatures: Ed25519 by bin/vendor/ed25519_rfc8032.py (a pinned byte copy of the Ed25519 routine of the
 receipt verifier published in receipt-verification r4); ML-DSA-87 by bin/vendor/mldsa.py (pinned). Both are loaded by path and refused unless
 their SHA-256 is the pinned one (bin/vendor/VENDORED.md).
 
---require-pq: every AGENT-TOOL record -- one whose signed metadata carries "cosign" (Requisition signs it
-into only an agent-tool row's statement, decision and outcome; every other record has
-none) -- needs a valid ML-DSA-87 signature over its own bytes (its own, or the co-signature whose bytes,
-hash and key id match the signed cosign member). Other records are reported "Ed25519 only".
+POST-QUANTUM (PQ-EXPECT): every record that BINDS AN ACT -- its signed metadata carries act_hash or cosign, or its signed
+subject_type is effector -- needs a valid ML-DSA-87 signature over its own bytes (its own, or the co-signature whose
+bytes, hash and key id match the signed cosign member) when it is EXPECTED: under --require-pq, or when the key file
+holds an entry whose algorithm is mldsa87 and --allow-classical-only is not given (--require-pq wins). Nothing else
+enters (not the entry's signer, status or window, not the record's instant or its own cosign claim). Other records (a
+grant, an enrolment) are reported "Ed25519 only". Whatever is expected, a record whose signed cosign.status is signed
+needs its co-signature (cosignature_stripped, cosignature_invalid, cosignature_malformed). KEY FILE FORM: every object
+in the key file's entries names its algorithm exactly ed25519 or mldsa87, else usage (exit 2); KEY ENTRY FORM: an
+entry's public_key_fingerprint is present and is the SHA-256 of its key's canonical bytes, else
+key_fingerprint_mismatch. THE KEY FILE IS ONE TRUST ROOT (default deny): every entry of the key file other than the
+row's own must pass its own form (an object; a key_id that is text; a public_key that is canonical base64 of its
+algorithm's length; a public_key_fingerprint that is the SHA-256 of those bytes; a valid_from that is an instant and a
+valid_to that is null or an instant), else the row is refused key_file_malformed: no entry is dropped in silence.
 
 Account scopes only (requisition-lab:account:<id>): permit chains may legitimately skip sequences, so
 any other scope is refused (exit 2).
@@ -51,15 +66,30 @@ FAIL codes (each names its records; a pair names both):
   equivocation            two VALID signed records at one position (held + export, within the export,
                           or within held): the signer signed two histories
   signature_invalid       an export row whose hash, key or signature does not verify
+  displayed_field_mismatch an export row that displays, beside its envelope, a member of its signed bytes with another
+                          type or value (DISPLAY-EVERY-PATH; public_key is ignored; the signature verified)
   key_revoked, key_status_unusable, key_window_unreadable, signed_instant_unreadable, key_not_valid_at_signing,
-  signer_not_accepted     an export row whose KEY the rule above refuses (the signature was not judged)
+  signer_not_accepted     an export row whose KEY the rule above refuses (the signature was not judged); the rule is
+                          applied to every entry of the key file that holds the row's public key, and the strictest
+                          answer is the key's (one public key under two ids takes the strictest standing)
+  key_id_mismatch         an export row whose signed metadata names a key_id that is not the envelope's (the signature
+                          verified; the key_id is outside the signed bytes, the signed one is the record's)
+  signed_metadata_missing an export row whose signed bytes carry no metadata object
   key_not_prime_order     an export row whose Ed25519 key is not a canonical prime-order point ([L]P is the identity: no small-order
                           and no mixed-order key); a signature with a non-canonical R or S >= L is signature_invalid
   registry_duplicate_key  an export row whose key_id the key file names more than once (a registry fault, not a bad signature)
+  key_file_malformed      an export row whose key file holds another entry that fails its own form (a registry fault)
   held_record_invalid     a held record that does not verify (it accuses nothing)
   held_other_scope        a held record of another chain scope (never a silent pass)
   pq_missing              under --require-pq, an agent-tool record without a valid ML-DSA-87 signature
-Result "ok" when there is none.
+  cosignature_stripped, cosignature_invalid, cosignature_malformed
+                          under --require-pq, a record whose signed cosign.status is signed and whose co-signature is
+                          absent, does not cover its bytes or verify, or has no canonical base64 bytes of ML-DSA-87's size
+  signed_payload_unreadable  an export row whose signed bytes the reading rule does not read as a JSON object (a lone
+                          surrogate escape, -0e5, NaN, a repeated member, nesting over 64, ...); its position is
+                          not read either, so the other checks do not place it
+Result "ok" when there is none. A FAIL ends with one line "verdict_code: <the first FAIL line's code>" (--json: the
+member "verdict_code"; null on ok).
 
 WHAT IT JUDGES: the export it is given. A stranger needs the operator's export or a relying party's held
 records; an operator who hands over an old dump passes against nothing newer. A claim about the live
@@ -67,7 +97,8 @@ service waits for checkpoints. Lab profile, lab key: two records at one position
 holder of that key signed two histories.
 
 WHAT A PASS SAYS. Result "ok" ends, after the RESULT line, with one fixed sentence (PASS_LINE, the same text in every
-Requisition verifier): a pass shows the bytes were signed under the key supplied, and it is not permission to act.
+Requisition verifier), and a LAB PASS then with one line "verdict_code: lab_dev_key" (a line "LAB PASS: ..." before the
+RESULT line says why). The sentence says a pass shows the bytes were signed under the key supplied, and it is not permission to act.
 Before the RESULT line, each export row whose signed bytes carry a deadline is reported as what the record says, for
 two kinds of record and no other: a decision that allowed (the signed verdict is "allow"; its deadline is the signed
 metadata's exec_not_after, or not_after when that is absent), "sequence N: This decision allowed execution until
@@ -82,7 +113,10 @@ members: "notice" (the sentence when the result is ok, else null), "at" (the tim
 {"sequence", "receipt_hash", "lines"} per export row that has lines; empty on a FAIL).
 tests/vectors/pass_lines_vectors.v1.json holds the rows of the rule.
 
-EXIT: 0 ok; 1 FAIL; 2 usage, an unreadable input, or a scope that is not an account chain.
+EXIT: 0 ok, every key that verified a record or a co-signature a lab KMS key (signer kms); 8 ok under a key that is not
+(a LAB PASS, "verdict_code: lab_dev_key"); 1 FAIL; 2 usage, an unreadable input (one over 1,048,576 bytes included: every input file is read
+within that bound), or a scope that is not an account chain. A usage error that names the form of the key file ends with
+"verdict_code: key_algorithm_unknown"; other usage errors carry no code (the conformance corpus's one code table).
 Standard library and the two pinned vendored files only.
 """
 
@@ -99,6 +133,11 @@ import sys
 import types
 
 EXIT_OK, EXIT_FAIL, EXIT_USAGE = 0, 1, 2
+# a result "ok" under a key that is not a lab KMS key: a lab pass, a status of its own that no refusal shares
+EXIT_LAB_PASS = 8
+# ONE DEFAULT ACCEPT SET: the signers accepted when the relying party names none (--accept-signer)
+DEFAULT_ACCEPT_SIGNERS = frozenset({"kms"})
+KMS_SIGNER = "kms"
 ENVELOPE = ("signature", "key_id", "signed_payload", "receipt_hash")
 ACCOUNT_SCOPE = re.compile(r"\Arequisition-lab:account:[A-Za-z0-9-]{1,64}\Z")
 VENDOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor")
@@ -110,7 +149,29 @@ MLDSA87_PUBLIC_BYTES, MLDSA87_SIGNATURE_BYTES = 2592, 4627
 
 
 class Usage(Exception):
-    pass
+    """A usage error: nothing about any record was judged. ``code`` is set only where the error names the form of an
+    input that was read (the conformance corpus's one code table: key_algorithm_unknown); it then ends the answer."""
+
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code
+
+
+# THE READING BOUND of every input file (the key file, the export, a held file): the reading rule's 1,048,576 bytes,
+# as every other verifier of these records reads its inputs. A file over it is not read (usage).
+MAX_INPUT_BYTES = 1048576
+
+
+def read_input(path):
+    """The text of an input file, read only within the bound and only as UTF-8; otherwise usage."""
+    with open(path, "rb") as handle:
+        data = handle.read(MAX_INPUT_BYTES + 1)
+    if len(data) > MAX_INPUT_BYTES:
+        raise Usage("%s: over %d bytes, the reading bound of an input file; not read" % (path, MAX_INPUT_BYTES))
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise Usage("%s: not UTF-8 (%s)" % (path, error)) from None
 
 
 # --- THE KEY RULE: a byte copy of requisition_aws/keys.py's (this file runs under -I and cannot import the
@@ -120,9 +181,18 @@ _INSTANT_SHAPE = "dddd-dd-ddTdd:dd:ddZ"
 
 
 def _is_instant(value):
-    """Exactly ``YYYY-MM-DDTHH:MM:SSZ`` (ASCII digits only), the one spelling every verifier accepts."""
-    return (isinstance(value, str) and len(value) == 20
-            and all((c in "0123456789") if m == "d" else c == m for c, m in zip(value, _INSTANT_SHAPE)))
+    """Exactly ``YYYY-MM-DDTHH:MM:SSZ`` (ASCII digits only), the one spelling every verifier accepts, naming a real date
+    and time (the record format specification, section 1.3): month 01 to 12, a day that month has in that year of the
+    proleptic Gregorian calendar, hour 00 to 23, minute and second 00 to 59. A text of that form that names no real date
+    or time (30 February, 24:00:00, a leap second) is not an instant, and is never compared as text."""
+    if not (isinstance(value, str) and len(value) == 20
+            and all((c in "0123456789") if m == "d" else c == m for c, m in zip(value, _INSTANT_SHAPE))):
+        return False
+    year, month, day = int(value[0:4]), int(value[5:7]), int(value[8:10])
+    if not 1 <= month <= 12 or int(value[11:13]) > 23 or int(value[14:16]) > 59 or int(value[17:19]) > 59:
+        return False
+    leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+    return 1 <= day <= (31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[month - 1]
 
 
 def key_standing(entry, occurred_at, accept_signers=None):
@@ -147,6 +217,20 @@ def key_standing(entry, occurred_at, accept_signers=None):
     if accept_signers is not None and (isinstance(signer, (list, dict)) or signer not in accept_signers):
         return "signer_not_accepted"
     return None
+
+
+_KEY_RULE_ORDER = ("key_revoked", "key_status_unusable", "key_window_unreadable", "signed_instant_unreadable",
+                   "key_not_valid_at_signing", "signer_not_accepted")
+
+
+def key_standing_of_entries(entries, occurred_at, accept_signers=None):
+    """THE KEY RULE over every well-formed entry that holds one public key, the record's own entry among them: None when
+    each of them lets the key sign at ``occurred_at``, else the first reason in the rule's order. One public key under
+    two ids takes the strictest standing of its entries: a revoked, compromised or retired entry beats an active one,
+    and the narrower window holds."""
+    reasons = [key_standing(entry, occurred_at, accept_signers) for entry in entries]
+    refused = [reason for reason in reasons if reason is not None]
+    return min(refused, key=_KEY_RULE_ORDER.index) if refused else None
 
 
 # --- ED25519 KEY MATERIAL: one text in keys.py, verify_chain.py, bin/lab-verify and Requisition's log checker ---
@@ -236,6 +320,9 @@ class Verifiers:
     def __init__(self, registry, accept_signers=None):
         self.registry = registry
         self.accept_signers = accept_signers
+        # of every signature that verified: the record's signed signer and every key file entry that holds the key
+        # (a lab pass unless each says kms)
+        self.verified_by = []
         self._ed = None
         self._ml = None
 
@@ -259,6 +346,29 @@ class Verifiers:
         found = self.entries_named(key_id)
         return found[0] if len(found) == 1 else None
 
+    def other_entry_fault(self, entry):
+        """THE KEY FILE IS ONE TRUST ROOT: None when every entry of the key file but ``entry`` passes its own form, else
+        which one fails and how."""
+        entries = self.registry.get("entries") if isinstance(self.registry, dict) else None
+        for index, other in enumerate(entries if isinstance(entries, list) else []):
+            fault = None if other is entry else entry_form_fault(other)
+            if fault is not None:
+                return "entry %d %s" % (index, fault)
+        return None
+
+    def same_key(self, entry):
+        """The entry and every other entry of the key file that holds its public key and hashes to its own fingerprint
+        (each other entry passed its own form: other_entry_fault)."""
+        def raw_of(item):
+            raw = _b64(item.get("public_key"))
+            return raw if raw is not None and hashlib.sha256(raw).hexdigest() == item.get("public_key_fingerprint") else None
+
+        mine = raw_of(entry)
+        entries = self.registry.get("entries") if isinstance(self.registry, dict) else None
+        others = [e for e in entries if isinstance(e, dict) and e is not entry and mine is not None
+                  and raw_of(e) == mine] if isinstance(entries, list) else []
+        return [entry] + others
+
     def check(self, envelope):
         """(ok, algorithm, why): the envelope's own hash, key entry and signature."""
         ok, algorithm, why, _code = self.check_ex(envelope)
@@ -275,17 +385,29 @@ class Verifiers:
         if not named:
             return False, None, "key %r is not in the key file" % envelope["key_id"], None
         entry = named[0]
-        reason = key_standing(entry, self._occurred_at(envelope), self.accept_signers)
+        # THE KEY FILE IS ONE TRUST ROOT: every other entry passes its own form, or the key file is not used
+        fault = self.other_entry_fault(entry)
+        if fault is not None:
+            return False, None, "the key file's %s: the key file is one trust root, refused as a whole" % fault, \
+                "key_file_malformed"
+        # ONE PUBLIC KEY, ONE STANDING: every entry of the key file that holds this entry's public key (and hashes to
+        # its own fingerprint) is judged by the rule, and the strictest answer is the key's (key_standing_of_entries)
+        reason = key_standing_of_entries(self.same_key(entry), self._occurred_at(envelope), self.accept_signers)
         if reason is not None:
             return False, None, "key %r is refused by the key rule: %s (status %r, signer %r)" % (
                 envelope["key_id"], reason, entry.get("status"), entry.get("signer")), reason
         raw = _b64(entry.get("public_key"))
-        if raw is None or (entry.get("public_key_fingerprint") is not None
-                           and hashlib.sha256(raw).hexdigest() != entry.get("public_key_fingerprint")):
-            return False, None, "key %r: public_key does not hash to its fingerprint" % envelope["key_id"], None
+        if raw is None or hashlib.sha256(raw).hexdigest() != entry.get("public_key_fingerprint"):
+            return (False, None, "key %r: public_key does not hash to its fingerprint" % envelope["key_id"],
+                    "key_fingerprint_mismatch")
         signature = _b64(envelope["signature"])
         message = envelope["signed_payload"].encode("utf-8")
         algorithm = entry.get("algorithm")
+        if algorithm in ("ed25519", "mldsa87") and (
+                signature is None or len(signature) != (64 if algorithm == "ed25519" else MLDSA87_SIGNATURE_BYTES)):
+            # no canonical bytes, or not the algorithm's length (the canonical base64 rule): malformed, judged before any curve
+            return False, algorithm, "the %s signature has no canonical base64 bytes of its length" % algorithm, \
+                "signature_malformed"
         if algorithm == "ed25519":
             if not ed25519_key_acceptable(raw):
                 return False, algorithm, "key %r is not a canonical prime-order Ed25519 public key" % envelope["key_id"], "key_not_prime_order"
@@ -300,7 +422,20 @@ class Verifiers:
                     ok = False
         else:
             return False, algorithm, "key %r: algorithm %r is neither ed25519 nor mldsa87" % (envelope["key_id"], algorithm), None
+        if ok:
+            self.verified_by.append((self._signed_signer(envelope), self.same_key(entry)))
         return bool(ok), algorithm, None if ok else "the %s signature does not verify under %s" % (algorithm, envelope["key_id"]), None
+
+    @staticmethod
+    def _signed_signer(envelope):
+        """The signed metadata.signer of the bytes this envelope signs (a co-signature signs the record's own), or
+        None when they carry none."""
+        try:
+            signed = _json(envelope["signed_payload"])
+        except ValueError:
+            return None
+        metadata = signed.get("metadata") if isinstance(signed, dict) else None
+        return metadata.get("signer") if isinstance(metadata, dict) else None
 
     @staticmethod
     def _occurred_at(envelope):
@@ -311,13 +446,57 @@ class Verifiers:
         return signed.get("occurred_at") if isinstance(signed, dict) else None
 
 
+def key_file_form(registry):
+    """KEY FILE FORM (PQ-EXPECT step 1), judged before any record check: every object in the key file's entries names
+    its algorithm exactly ed25519 or mldsa87. The message naming the first entry that does not, else None. A key file
+    that is not read this way is a usage error: a misspelt algorithm would otherwise switch the post-quantum
+    expectation off in silence (key_algorithm_unknown)."""
+    entries = registry.get("entries") if isinstance(registry, dict) else None
+    for index, entry in enumerate(entries if isinstance(entries, list) else []):
+        if isinstance(entry, dict) and entry.get("algorithm") not in ("ed25519", "mldsa87"):
+            return ("the key file's entry %d (key_id %r) names algorithm %r; a key file names ed25519 or mldsa87 only "
+                    "(key_algorithm_unknown)" % (index, str(entry.get("key_id"))[:128], str(entry.get("algorithm"))[:64]))
+    return None
+
+
+KEY_BYTES = {"ed25519": 32, "mldsa87": MLDSA87_PUBLIC_BYTES}
+
+
+def entry_form_fault(item):
+    """None when a key file entry passes its own form, else what fails, in words (the receipt verifiers' and
+    bin/lab-verify's entry_form_fault, the same rule)."""
+    if not isinstance(item, dict):
+        return "is not an object"
+    if not isinstance(item.get("key_id"), str):
+        return "has no key_id that is text"
+    raw = _b64(item.get("public_key"))
+    if raw is None or len(raw) != KEY_BYTES.get(item.get("algorithm"), -1):
+        return "has no public_key that is canonical base64 of its algorithm's length"
+    if item.get("public_key_fingerprint") != hashlib.sha256(raw).hexdigest():
+        return "does not hash to its own public_key_fingerprint"
+    if not _is_instant(item.get("valid_from")):
+        return "has no usable valid_from"
+    if item.get("valid_to") is not None and not _is_instant(item.get("valid_to")):
+        return "has an unreadable valid_to"
+    return None
+
+
+def pq_pinned(registry):
+    """True when the pinned key file holds an object entry whose algorithm is mldsa87 (PQ-EXPECT step 2)."""
+    entries = registry.get("entries") if isinstance(registry, dict) else None
+    return isinstance(entries, list) and any(isinstance(e, dict) and e.get("algorithm") == "mldsa87" for e in entries)
+
+
 def _b64(text):
+    """Canonical base64 only: the padded standard alphabet, and the text must be what encoding its bytes
+    gives back, so the unused low bits of the last character are zero; any other text has no bytes."""
     if not isinstance(text, str):
         return None
     try:
-        return base64.b64decode(text, validate=True)
-    except (binascii.Error, ValueError):
+        raw = base64.b64decode(text, validate=True)
+    except (binascii.Error, TypeError, ValueError):
         return None
+    return raw if base64.b64encode(raw).decode("ascii") == text else None
 
 
 # --- reading inputs ------------------------------------------------------------------------------
@@ -337,9 +516,32 @@ def _no_constant(name):
 
 
 def _finite_float(lexeme):
+    # a negative zero written with an exponent and no fraction (-0e5): Python's reader keeps its sign and Erlang's drops
+    # it, so a text two runtimes read to two values is not read (the reading rule)
+    if lexeme[:2] == "-0" and lexeme[2:3] in ("e", "E"):
+        raise ValueError("a negative zero written with an exponent and no fraction (%s)" % lexeme)
     value = float(lexeme)
     if value in (float("inf"), float("-inf")):  # 1e400: a valid lexeme, never an infinite float here
         raise ValueError("a number outside the double range (RFC 8259 section 9 limit)")
+    return value
+
+
+def _no_lone_surrogate(value):
+    """The value, or ValueError when a string or a member name holds an unpaired surrogate: the text was UTF-8, so a
+    lone surrogate can only be written as a \\u escape, and no UTF-8 text can carry the code point it reads to."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if any(0xD800 <= ord(ch) <= 0xDFFF for ch in item):
+                raise ValueError("a string holds an unpaired surrogate")
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            for name, inner in item.items():
+                if any(0xD800 <= ord(ch) <= 0xDFFF for ch in name):
+                    raise ValueError("a member name holds an unpaired surrogate")
+                stack.append(inner)
     return value
 
 
@@ -379,11 +581,13 @@ def loads_strict(data):
     package; tests/test_cli_strict_json.py pins the two equal): duplicate members, NaN/Infinity/-Infinity
     and numbers that are not finite doubles refused; bytes decoded as strict UTF-8 (no UTF-16/32 detection,
     no surrogatepass); a BOM refused; nesting deeper than MAX_DEPTH (64) containers and an integer outside
-    +-(2^53-1) refused. Every refusal is a ValueError."""
+    +-(2^53-1) refused; an unpaired surrogate in a string or member name, and a negative zero written with an
+    exponent and no fraction (-0e5), refused (the reading rule). Every refusal is a ValueError."""
     if isinstance(data, (bytes, bytearray)):
         data = bytes(data).decode("utf-8")
     _check_depth(data)
-    return json.loads(data, object_pairs_hook=_no_dupes, parse_constant=_no_constant, parse_float=_finite_float, parse_int=_bounded_int)
+    return _no_lone_surrogate(json.loads(data, object_pairs_hook=_no_dupes, parse_constant=_no_constant,
+                                         parse_float=_finite_float, parse_int=_bounded_int))
 
 
 def _json(text):
@@ -395,15 +599,59 @@ def _is_envelope(obj):
 
 
 def _row(obj):
-    """A row/record form -> {"record", "cosignature"} or None."""
+    """A row/record form -> {"record", "cosignature", "displayed"} or None. "displayed" holds the record's members
+    beside its four envelope fields, as the export displays them (DISPLAY-EVERY-PATH: each is compared below)."""
     if _is_envelope(obj):
-        return {"record": {k: obj[k] for k in ENVELOPE}, "cosignature": None}
+        return {"record": {k: obj[k] for k in ENVELOPE}, "cosignature": None, "displayed": _displayed(obj)}
     if isinstance(obj, dict):
         for name in ("record", "statement", "decision"):
             if _is_envelope(obj.get(name)):
                 cos = obj.get("cosignature")
                 return {"record": {k: obj[name][k] for k in ENVELOPE},
-                        "cosignature": {k: cos[k] for k in ENVELOPE} if _is_envelope(cos) else None}
+                        "cosignature": {k: cos[k] for k in ENVELOPE} if _is_envelope(cos) else None,
+                        "displayed": _displayed(obj[name])}
+    return None
+
+
+# DISPLAY-EVERY-PATH (the rule of every record checker: verify_receipt.py's `tagged`, requisition_aws/gate.py's
+# `_tagged`): a member the record displays beside its envelope that the signed bytes also carry must equal the signed
+# member by type and value, else displayed_field_mismatch (the signature is not judged a pass for a record that shows
+# another value than it signs). public_key is ignored by name; a displayed member the signed bytes do not carry is no
+# claim about them. The export CSV form carries no displayed member: its other columns are lookup copies, not read.
+DISPLAY_IGNORED = ("public_key",)
+
+
+def _displayed(envelope):
+    return {k: v for k, v in envelope.items() if k not in ENVELOPE}
+
+
+def _tagged(value):
+    """Type-tagged form, so equality never merges an int with a float or a bool with 1, and -0.0 is not 0.0."""
+    if value is None:
+        return ("null",)
+    if isinstance(value, bool):
+        return ("bool", value)
+    if isinstance(value, int):
+        return ("int", value)
+    if isinstance(value, float):
+        return ("float", value.hex())
+    if isinstance(value, str):
+        return ("str", value)
+    if isinstance(value, list):
+        return ("list", [_tagged(v) for v in value])
+    if isinstance(value, dict):
+        return ("object", sorted((k, _tagged(v)) for k, v in value.items()))
+    return ("other", repr(value))
+
+
+def displayed_contradiction(displayed, signed):
+    """The first displayed member (in the record's order) whose value differs from the signed member of its name, or
+    None."""
+    for name, shown in displayed.items():
+        if name in DISPLAY_IGNORED or name not in signed:
+            continue
+        if _tagged(shown) != _tagged(signed[name]):
+            return name
     return None
 
 
@@ -426,8 +674,7 @@ def _rows_of(obj, where, allow_evidence):
 
 
 def read_export(path):
-    with open(path, "r", encoding="utf-8", newline="") as handle:
-        text = handle.read()
+    text = read_input(path)
     if text.lstrip().startswith(("{", "[")):
         try:
             return _rows_of(_json(text), path, allow_evidence=False)
@@ -450,8 +697,7 @@ def read_export(path):
 
 def read_held(path):
     try:
-        with open(path, "r", encoding="utf-8") as handle:
-            return _rows_of(_json(handle.read()), path, allow_evidence=True)
+        return _rows_of(_json(read_input(path)), path, allow_evidence=True)
     except ValueError as error:
         raise Usage("%s: not JSON (%s)" % (path, error)) from None
 
@@ -462,12 +708,13 @@ def read_held(path):
 class Item:
     """One record as read: its position from the signed bytes, its checks."""
 
-    def __init__(self, row, source, verifiers, require_pq):
+    def __init__(self, row, source, verifiers, expected):
         self.record, self.cosignature, self.source = row["record"], row["cosignature"], source
         self.hash = self.record["receipt_hash"]
         self.actual_hash = hashlib.sha256(self.record["signed_payload"].encode("utf-8")).hexdigest()
         self.scope = self.sequence = self.previous_hash = None
         self.signed = None
+        self.unread = "not a JSON object"
         try:
             signed = _json(self.record["signed_payload"])
             if isinstance(signed, dict):
@@ -476,36 +723,59 @@ class Item:
                 seq = signed.get("sequence")
                 self.sequence = seq if isinstance(seq, int) and not isinstance(seq, bool) else None
                 self.previous_hash = signed.get("previous_hash")
-        except ValueError:
-            pass
+        except ValueError as error:
+            self.unread = str(error)
         self.valid, self.algorithm, self.why, self.refusal = verifiers.check_ex(self.record)
+        if self.refusal == "signature_malformed":
+            self.refusal = None  # a record's own malformed signature is reported as signature_invalid, as before
+        shown = displayed_contradiction(row.get("displayed") or {}, self.signed) if self.signed is not None else None
+        if self.valid and shown is not None:
+            self.valid, self.refusal = False, "displayed_field_mismatch"
+            self.why = ("the record displays %r with another value than its signed bytes carry: a displayed member "
+                        "for part of the record, and no signature stands behind it" % shown[:128])
+        if self.valid and self.signed is not None and not isinstance(self.signed.get("metadata"), dict):
+            self.valid, self.refusal = False, "signed_metadata_missing"
+            self.why = "the signed bytes carry no metadata object"
         if self.valid and (self.scope is None or self.sequence is None):
             self.valid, self.why = False, "the signed payload carries no chain position"
         md = self.signed.get("metadata") if self.signed and isinstance(self.signed.get("metadata"), dict) else {}
-        if self.valid and md.get("key_id") is not None and md.get("key_id") != self.record["key_id"]:
-            self.valid, self.why = False, "the signed metadata key_id is not the envelope's key_id"
+        if self.valid and "key_id" in md and md["key_id"] != self.record["key_id"]:
+            # the key_id is outside the signed bytes; where the metadata signs one, it is the record's (key_id_mismatch)
+            self.valid, self.refusal = False, "key_id_mismatch"
+            self.why = "the signed metadata key_id is not the envelope's key_id"
         self.cosign = md.get("cosign") if isinstance(md.get("cosign"), dict) else None
         self.agent_tool = self.cosign is not None
-        self.pq, self.pq_why = self._pq(verifiers) if (require_pq and self.valid) else (None, None)
+        # PQ-EXPECT step 5: the records the expectation applies to are those that bind an act
+        self.binds_act = ("act_hash" in md or self.cosign is not None
+                          or (self.signed is not None and self.signed.get("subject_type") == "effector"))
+        self.pq_code = "pq_missing"
+        self.pq, self.pq_why = self._pq(verifiers, expected) if self.valid else (None, None)
 
-    def _pq(self, verifiers):
+    def _pq(self, verifiers, expected):
         if self.algorithm == "mldsa87":
             return True, None
-        if not self.agent_tool:
-            return None, "Ed25519 only (not an agent-tool record)"
-        status = self.cosign.get("status")
+        if not self.binds_act:
+            return None, "Ed25519 only (not a record that binds an act)" if expected else None
+        status = self.cosign.get("status") if self.cosign is not None else None
         if status != "signed":
+            if not expected:
+                return None, None
             return False, "the signed cosign.status is %r: Ed25519 only" % status
         cos = self.cosignature
         if cos is None:
+            self.pq_code = "cosignature_stripped"
             return False, "the signed cosign.status is 'signed' but no co-signature came with the record (stripped)"
+        self.pq_code = "cosignature_invalid"
         if cos["signed_payload"] != self.record["signed_payload"] or cos["receipt_hash"] != self.record["receipt_hash"]:
             return False, "the co-signature does not cover the record's own bytes"
         if cos["key_id"] != self.cosign.get("key_id"):
             return False, "the co-signature's key_id is not the signed cosign.key_id"
-        ok, algorithm, why = verifiers.check(cos)
+        ok, algorithm, why, code = verifiers.check_ex(cos)
         if not ok or algorithm != "mldsa87":
+            if code == "signature_malformed":
+                self.pq_code = "cosignature_malformed"
             return False, why or "the co-signature's key is not an mldsa87 key"
+        self.pq_code = "pq_missing"
         return True, None
 
     def brief(self):
@@ -532,12 +802,23 @@ class Report:
                   "histories" % (sequence, where), [a, b])
 
 
-def verify(export_rows, held_rows, verifiers, require_pq):
+def verify(export_rows, held_rows, verifiers, require_pq, allow_classical_only=False):
     report = Report()
+    # PQ-EXPECT: from the pinned key file and the flags alone; --require-pq wins over --allow-classical-only
+    require_pq = require_pq or (not allow_classical_only and pq_pinned(verifiers.registry))
     export = [Item(r, "export", verifiers, require_pq) for r in export_rows]
     if not export:
         raise Usage("the export holds no record")
+    # a row whose signed bytes the reading rule does not read (its hash holding) is a FAIL naming it, never a usage
+    # error: it accuses that row, and it carries no position to place it in the chain by
+    unread = [i for i in export if i.signed is None and i.actual_hash == i.hash]
+    for item in unread:
+        report.fail("signed_payload_unreadable", None, "the signed bytes are not read by the reading rule as a JSON "
+                    "object (%s)" % item.unread, [item])
+    export = [i for i in export if i not in unread]
     scopes = {i.scope for i in export if i.scope is not None}
+    if not scopes and unread:
+        return None, report
     if len(scopes) != 1:
         raise Usage("the export must hold exactly one chain scope (found %d)" % len(scopes))
     (scope,) = scopes
@@ -549,7 +830,7 @@ def verify(export_rows, held_rows, verifiers, require_pq):
         if not item.valid:
             report.fail(item.refusal or "signature_invalid", item.sequence, item.why, [item])
         elif item.pq is False:
-            report.fail("pq_missing", item.sequence, item.pq_why, [item])
+            report.fail(item.pq_code, item.sequence, item.pq_why, [item])
         elif item.pq is None and item.pq_why:
             report.notes.append("sequence %s: %s" % (item.sequence, item.pq_why))
 
@@ -563,7 +844,7 @@ def verify(export_rows, held_rows, verifiers, require_pq):
     if first.sequence != 1 or first.previous_hash is not None:
         report.fail("export_not_from_genesis", first.sequence,
                     "the export starts at sequence %s with previous_hash %s, not at 1 with null"
-                    % (first.sequence, "null" if first.previous_hash is None else first.previous_hash[:16] + "..."),
+                    % (first.sequence, "null" if first.previous_hash is None else str(first.previous_hash)[:16] + "..."),
                     [first])
     sequences = sorted(by_seq)
     for before, seq in zip(sequences, sequences[1:]):
@@ -605,7 +886,7 @@ def verify(export_rows, held_rows, verifiers, require_pq):
                         % (item.scope, scope), [item])
             continue
         if item.pq is False:
-            report.fail("pq_missing", item.sequence, item.pq_why, [item])
+            report.fail(item.pq_code, item.sequence, item.pq_why, [item])
         good.append(item)
     head = sequences[-1]
     for item in good:
@@ -738,6 +1019,7 @@ def main(argv):
     parser.add_argument("--export", required=True)
     parser.add_argument("--held", action="append", default=[])
     parser.add_argument("--require-pq", action="store_true")
+    parser.add_argument("--allow-classical-only", action="store_true")
     parser.add_argument("--accept-signer", action="append", default=None, metavar="LABEL", type=_signer_label)
     parser.add_argument("--at", default=None, metavar="TIME", type=_at)
     parser.add_argument("--json", action="store_true")
@@ -746,19 +1028,32 @@ def main(argv):
     except SystemExit as exit_:
         return EXIT_USAGE if exit_.code else EXIT_OK
     try:
-        with open(args.registry, "r", encoding="utf-8") as handle:
-            registry = _json(handle.read())
-        verifiers = Verifiers(registry, None if args.accept_signer is None else frozenset(args.accept_signer))
+        registry = _json(read_input(args.registry))
+        form = key_file_form(registry)
+        if form is not None:
+            raise Usage(form, "key_algorithm_unknown")
+        if args.accept_signer is not None and "any" in args.accept_signer and len(set(args.accept_signer)) > 1:
+            raise Usage("--accept-signer any is every signer: it is given alone, never beside a signer label")
+        # ONE DEFAULT ACCEPT SET: no --accept-signer is kms alone; --accept-signer any is every signer (None)
+        signers = (DEFAULT_ACCEPT_SIGNERS if args.accept_signer is None
+                   else None if set(args.accept_signer) == {"any"} else frozenset(args.accept_signer))
+        verifiers = Verifiers(registry, signers)
         export_rows = read_export(args.export)
         held_rows = [(path, read_held(path)) for path in args.held]
-        scope, report = verify(export_rows, held_rows, verifiers, args.require_pq)
+        scope, report = verify(export_rows, held_rows, verifiers, args.require_pq, args.allow_classical_only)
     except (Usage, OSError, ValueError) as error:
         sys.stderr.write("verify_chain: %s\n" % error)
+        if getattr(error, "code", None) is not None:
+            print("verdict_code: " + error.code)
         return EXIT_USAGE
     except Exception as error:  # noqa: BLE001 - an input this file did not foresee: never exit 1 (FAIL) on it
         sys.stderr.write("verify_chain: unreadable input (%s: %s)\n" % (type(error).__name__, error))
         return EXIT_USAGE
     result = "ok" if not report.failures else "FAIL"
+    # a LAB PASS unless, for every signature that verified, the record's signed signer and every key file entry that
+    # holds its key say kms (A KMS PASS)
+    lab = result == "ok" and any(signer != KMS_SIGNER or any(e.get("signer") != KMS_SIGNER for e in group)
+                                 for signer, group in verifiers.verified_by)
     # WHAT A PASS SAYS: on "ok" every export row verified, so its signed bytes are read for the window they carry.
     windows = []
     if result == "ok":
@@ -774,7 +1069,10 @@ def main(argv):
                                      "held_records": sum(len(r) for _, r in held_rows),
                                      "require_pq": args.require_pq,
                                      "notice": PASS_LINE if result == "ok" else None, "at": args.at,
-                                     "windows": windows}, indent=1) + "\n")
+                                     "windows": windows, "lab": lab,
+                                     "verdict_code": report.failures[0]["code"] if report.failures
+                                     else "lab_dev_key" if lab else None},
+                                    indent=1) + "\n")
     else:
         print("chain scope: %s (%d export rows, %d held records)" % (scope, len(export_rows),
                                                                       sum(len(r) for _, r in held_rows)))
@@ -787,10 +1085,18 @@ def main(argv):
         for window in windows:
             for line in window["lines"]:
                 print("sequence %s: %s" % (window["sequence"], line))
+        if lab:
+            print("LAB PASS: a signature verified under a key that is not a lab KMS key (an entry that holds it, or "
+                  "the record's signed signer, is not kms): a lab key, never a trust root (exit 8)")
         print("RESULT " + result)
         if result == "ok":
             print(PASS_LINE)
-    return EXIT_OK if result == "ok" else EXIT_FAIL
+            if lab:
+                print("verdict_code: lab_dev_key")
+        else:
+            # the one code line every refusal of every Requisition verifier ends with: the first FAIL's code
+            print("verdict_code: " + report.failures[0]["code"])
+    return EXIT_FAIL if result != "ok" else EXIT_LAB_PASS if lab else EXIT_OK
 
 
 if __name__ == "__main__":

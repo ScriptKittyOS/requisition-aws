@@ -49,6 +49,10 @@ THE TOOL CALL (the only path to the tool's effect):
                                                   refused: isError
   execute (idempotent per call key)            -> a signed deny: isError naming the code
   the allow's signature checked HERE (pinned key file; required), before exec_not_after
+  the allow's first release held HERE (store)  -> replayed: true and not held (another instance's; the
+                                                  first answer never arrived, arrived altered or could
+                                                  not be recorded; or the store was lost): isError
+                                                  allow_already_released, NOT run
   claim the statement's single run (store)     -> already claimed: isError, NOT run again
   run the tool -> record its result -> report the outcome (when the server has the route)
   anything else, Requisition unreachable, an internal error -> isError (fail closed)
@@ -61,17 +65,35 @@ transport session, which the gateway may vary per call (not measured: only a liv
 
 THE CALLER HEADER (G1): under stateless MCP the
 transport session is absent, so without more the call key is ``(target id, "", JSON-RPC id,
-act_hash)`` and two callers sending the same id and arguments would share a stored result. With
-``caller_header`` configured (``REQUISITION_CALLER_HEADER``) that header is required (missing or
-malformed: ``isError``, fail closed), the call key is ``(target id, caller header, JSON-RPC id,
-act_hash)`` and the signed ``session`` is ``caller_session(caller header, session)``. The caller
+act_hash)``, every caller signs the one configured ``session``, and one caller could spend another's approval.
+So ``caller_header`` (``REQUISITION_CALLER_HEADER``) is REQUIRED: ``from_env`` refuses to start without it, and
+``McpTarget`` refuses to be built without it, unless the operator acknowledges one unverified caller for everyone
+(``REQUISITION_ALLOW_LEGACY_SESSION_CALLER`` exactly ``1``; ``allow_legacy_session_caller=True``), which then warns
+(``UNVERIFIED CALLER``) at every start. With the header, a call without it (or malformed) is ``isError``, fail closed;
+the call key is ``(target id, caller header, JSON-RPC id, act_hash)`` and the signed ``session`` is
+``caller_session(caller header, session)``. The header is NOT verified here: the interceptor sets it on every call
+it passes on (its own caller key, overwriting the client's; interceptor.py), and the target can trust it only when it
+accepts traffic solely from the gateway and the gateway's interceptor sets it. Neither is measured live; the target
+says so at WARNING when it starts. The caller
 header is a collision namespace, never an identity: the target form claims one caller. It is
 trustworthy only when our interceptor ALWAYS sets it, overwriting any client value (an interceptor's
 header takes precedence over a client's, gateway-headers.html) and it is in the target's
 ``allowedRequestHeaders``; the Gateway cannot propagate ``Authorization``. A target deployed without the
 interceptor in front of it sees the header as client text.
 
-LIMITS: the store is one local file (per microVM on Runtime; no durable store is built here). F1 (fence.py): every signed record read enters the store's position
+ONE RUN PER APPROVAL, ACROSS INSTANCES: Requisition answers an exact execute retry with the stored
+allow; the answer's ``replayed`` (``false`` once, then ``true``) and ``release_id`` say which answer is the first.
+Only an answer that says ``replayed: false`` puts the release in this instance's store, and the tool runs only when
+the store holds it (gate.py). A second microVM that receives the same call in the same second is answered
+``replayed: true`` and does not run the tool. An instance that receives the first release and stops before the
+tool runs takes the approval with it: every other instance refuses, and so does this one when the first answer
+never arrived, arrived altered or was refused before its release could be recorded, or when its store was lost
+since. A new call then needs a new approval. A failure of a local step after the release is recorded (the key file
+read, the position memory write) does not use the approval up: the retry runs the tool.
+
+LIMITS: the store is one local file (per microVM on Runtime; no durable store is built here), and ``from_env``
+refuses to start on it unless ``REQUISITION_ALLOW_SINGLE_INSTANCE_STORE`` is exactly ``1`` (store.py ``from_env``).
+F1 (fence.py): every signed record read enters the store's position
 memory (a different record at a held position: ``authority_equivocated``, both kept as evidence) and
 the run is claimed on the statement AND the approval it names (``approval_already_used`` for a
 re-minted statement). On Runtime that memory is per microVM: the deployed target makes NO rollback
@@ -93,13 +115,14 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
-from . import canonical, settings
-from .caller import caller_session
+from . import canonical, fence, settings
+from .caller import CALLER_HEADER_FORM, LEGACY_SESSION_ACK, UNVERIFIED_CALLER_NOTICE, caller_session
 from .client import MAX_INTEGER, Client, RequisitionError, RequisitionUnavailable, loads_tool_call
 from .gate import Decision, Gate, StaleExecute, arguments_object
 from .keys import KeyRegistry
 from .registry import ToolRegistry
-from .store import Store, idempotency_key
+from .store import from_env as store_from_env
+from .store import idempotency_key
 
 log = logging.getLogger(__name__)
 
@@ -117,7 +140,7 @@ MCP_HEADERS = ("mcp-protocol-version", "mcp-method", "mcp-name")
 READ_HEADERS = frozenset(("origin", "content-type") + MCP_HEADERS + SESSION_HEADERS)
 TOOLS_LIST_CACHE = {"ttlMs": 0, "cacheScope": "private"}  # CacheableResult (2026-07-28)
 SESSION_FORM = re.compile(r"\A[A-Za-z0-9._:-]{1,64}\Z")
-CALLER_FORM = re.compile(r"\A[!-~](?:[ -~]{0,510}[!-~])?\Z")  # printable ASCII, no edge spaces, at most 512
+CALLER_FORM = CALLER_HEADER_FORM  # printable ASCII, no edge spaces, at most 512 (caller.py; the interceptor sends it)
 
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32700, -32600, -32601, -32602
 HEADER_MISMATCH, UNSUPPORTED_VERSION = -32020, -32022
@@ -242,7 +265,13 @@ def input_schema(schema: canonical.ArgsSchema, root: str = "args") -> dict:
 class McpTarget:
     def __init__(self, gate: Gate, registry: ToolRegistry, tools: dict[str, ToolImpl], *, target_id: str,
                  agent_name: str, session: str = "agentcore-gateway", session_header: str | None = None,
-                 caller_header: str | None = None, allowed_origins: tuple[str, ...] = (), on_event: Callable[[str, dict], None] | None = None):
+                 caller_header: str | None = None, allowed_origins: tuple[str, ...] = (), on_event: Callable[[str, dict], None] | None = None,
+                 allow_legacy_session_caller: bool = False):
+        """``caller_header`` is required: without it every caller is one caller. ``allow_legacy_session_caller``
+        (the operator's ``REQUISITION_ALLOW_LEGACY_SESSION_CALLER=1``) builds the target without it anyway."""
+        if getattr(gate, "adopt_open_requests", False) is not False:
+            raise ValueError("this form refuses a gate with adopt_open_requests on: the server's act-hash lookup answers "
+                             "open requests filed by any form or caller on the principal")
         if gate.keys is None:
             raise ValueError("the target runs a tool only on an allow whose signature it checked: a pinned key file is required")
         if not target_id:
@@ -253,10 +282,18 @@ class McpTarget:
                 raise ValueError(f"tool {name!r} has no registered act type with a display_schema")
         if not SESSION_FORM.match(session):
             raise ValueError("session must match [A-Za-z0-9._:-]{1,64}")
+        if not caller_header and allow_legacy_session_caller is not True:
+            raise ValueError("a caller header is required (REQUISITION_CALLER_HEADER): without it every caller signs the "
+                             f"one configured session and can spend another caller's approval ({LEGACY_SESSION_ACK}=1 "
+                             "acknowledges that)")
         self.gate, self.registry, self.tools = gate, registry, tools
         self.target_id, self.agent_name, self.session = target_id, agent_name, session
         self.session_header = session_header.lower() if session_header else None
         self.caller_header = caller_header.lower() if caller_header else None
+        if self.caller_header:
+            log.warning("requisition-aws: the target trusts its caller header %s as-is: it names the caller only when "
+                        "this target accepts traffic solely from the gateway and the gateway's interceptor sets it "
+                        "(both unmeasured live)", self.caller_header)
         self.allowed_origins = tuple(allowed_origins)
         self.read_headers = READ_HEADERS | {h for h in (self.session_header, self.caller_header) if h}
         self.on_event = on_event or (lambda kind, detail: None)
@@ -411,16 +448,20 @@ class McpTarget:
         return value if isinstance(value, str) and SESSION_FORM.match(value) else None
 
     def _call(self, name: str, tool_args: dict, rpc_id: Any, headers: dict[str, str]) -> dict:
+        if self.gate.adopt_open_requests is not False:  # re-checked at every call: the gate may have changed
+            return self._error("this form's gate has adopt_open_requests on (the server's act-hash lookup answers open requests filed by any form or caller on the principal); the tool did not run (fail closed)")
         binding = self.registry.get(name)
         session = self._session(headers)
         if session is None:
             return self._error(f"no valid {self.session_header} header; the tool did not run (fail closed)")
         transport = next((headers[h] for h in SESSION_HEADERS if headers.get(h)), "")
+        proposer = ["target-session", session]  # acknowledged (no caller header): the one configured caller
         if self.caller_header is not None:
             caller = headers.get(self.caller_header)
             if not isinstance(caller, str) or not CALLER_FORM.match(caller):
                 return self._error(f"no valid {self.caller_header} caller header; the tool did not run (fail closed)")
             session, transport = caller_session(caller, session), caller
+            proposer = ["target", caller]
         args = arguments_object(self.agent_name, session, binding.act_type, tool_args)
         store = self.gate.store
         try:
@@ -433,9 +474,10 @@ class McpTarget:
             if done is not None:  # a retry of a call that already ran: its result, never a second run
                 self.on_event("retry_replayed", {"key": key, "statement_id": done["statement_id"]})
                 return {**done["result"], "_meta": {"requisition": {**done["result"]["_meta"]["requisition"], "replayed": True}}}
-            decision = self.gate.replay_stored(key, args)
+            decision = self.gate.replay_stored(key, args, tool_name=name)
             if decision is None:
-                sanction = self.gate.file_or_find(binding.act_type, args, schema=binding.schema)
+                sanction = self.gate.file_or_find(binding.act_type, args, caller=proposer, schema=binding.schema,
+                                                  tool_name=name)
                 meta["request_id"] = sanction.request_id
                 self.on_event(sanction.status, {"request_id": sanction.request_id, "act_hash": act_hash})
                 if sanction.status == "pending":
@@ -472,6 +514,10 @@ class McpTarget:
         store = self.gate.store
         # F1: one atomic claim of the statement AND its approval, persisted BEFORE the tool runs
         admission = self.gate.claim(decision, {"state": "running", "key": key, "tool": name, "form": "target"})
+        if admission.code == fence.ALLOW_ALREADY_RELEASED:  # replayed: true, a release this store never held
+            return self._error(f"statement {decision.statement_id[:16]}... is not run: "
+                               f"{fence.MESSAGES[admission.code]} ({admission.code})",
+                               {**meta, "refused": admission.code})
         if not admission.admitted:
             current = store.get("ran", decision.statement_id) or {}
             return self._error(f"statement {decision.statement_id[:16]}... is not run: {admission.code} "
@@ -569,9 +615,14 @@ def from_env(env: dict | None = None) -> tuple[McpTarget, dict]:
     REQUISITION_SEED        the lab seed with each act type's display_schema
     REQUISITION_TOOLS       JSON {"<tool name>": "<act type>"} (default the refund tool)
     REQUISITION_STORE, REQUISITION_LEDGER   local files (default under /tmp/requisition-aws/)
+    REQUISITION_ALLOW_SINGLE_INSTANCE_STORE  "1" is REQUIRED to start on that store file (it is per microVM; no
+                            shared store is built here): store.py from_env. Unset or "0" refuses to start
+    REQUISITION_STORE_BACKEND   default (and today only) "file"
     REQUISITION_TARGET_ID   this target's id (part of every call key)
     REQUISITION_AGENT, REQUISITION_SESSION, REQUISITION_SESSION_HEADER   the arguments object
-    REQUISITION_CALLER_HEADER   optional: the caller-namespace header (G1; a namespace, never an identity)
+    REQUISITION_CALLER_HEADER   REQUIRED: the caller-namespace header (G1; a namespace, never an identity)
+    REQUISITION_ALLOW_LEGACY_SESSION_CALLER  "1": start WITHOUT a caller header (one unverified caller for everyone;
+                            it warns at every start). Unset or "0" without a caller header refuses to start
     REQUISITION_APPROVAL_BASE   the console base URL for approval links
     REQUISITION_SOCKET      optional: /v1 over Requisition's Unix socket
     REQUISITION_ACCEPT_SIGNERS  default "kms" (comma-separated signer labels, or "any"): KMS custody bounds what verifies
@@ -587,19 +638,31 @@ def from_env(env: dict | None = None) -> tuple[McpTarget, dict]:
     name when it is set, REQUISITION_TOOLS strict JSON (settings.py): any other value refuses to start, naming the
     variable, and never weakens a control."""
     env = dict(os.environ if env is None else env)
+    settings.check_names(env)  # an unknown REQUISITION_* variable refuses to start, naming it
     require_pq = settings.switch(env, "REQUISITION_REQUIRE_PQ", True)
     allow_classical_only = settings.switch(env, "REQUISITION_ALLOW_CLASSICAL_ONLY", False)
     allow_plaintext_private = settings.switch(env, "REQUISITION_ALLOW_PLAINTEXT_PRIVATE", False)
     timeout = settings.seconds(env, "REQUISITION_TIMEOUT", 5)
     session_header = settings.header_name(env, "REQUISITION_SESSION_HEADER")
     caller_header = settings.header_name(env, "REQUISITION_CALLER_HEADER")
+    acknowledged = settings.switch(env, LEGACY_SESSION_ACK, False)
+    if caller_header is None:
+        if not acknowledged:
+            raise settings.SettingError(
+                f'REQUISITION_CALLER_HEADER must be set (or {LEGACY_SESSION_ACK} "1"): without a caller header every '
+                "caller signs the one configured session and one caller can spend another caller's approval; "
+                "refusing to start")
+        log.warning("requisition-aws: UNVERIFIED CALLER (%s=1, no REQUISITION_CALLER_HEADER). %s",
+                    LEGACY_SESSION_ACK, UNVERIFIED_CALLER_NOTICE)
     bind_host = settings.host(env, "MCP_HOST", "127.0.0.1")
+    bind_port = settings.port(env, "MCP_PORT", 8000)
+    target_id = settings.identifier(env, "REQUISITION_TARGET_ID", "requisition-target-local")
     tools_map = settings.json_map(env, "REQUISITION_TOOLS", '{"payments_refund_send": "payments.refund_send"}')
     client = Client(env["REQUISITION_URL"], env["REQUISITION_CRED"], env["REQUISITION_PRINCIPAL"],
                     timeout=timeout, unix_socket=env.get("REQUISITION_SOCKET") or None,
                     allow_plaintext_private=allow_plaintext_private)
     keys = KeyRegistry.from_env(env)  # required: KeyError refuses to start; re-read on change; signer kms by default
-    store = Store(env.get("REQUISITION_STORE", "/tmp/requisition-aws/target-store.json"))
+    store = store_from_env(env, "/tmp/requisition-aws/target-store.json")  # refuses a per-instance store without the opt-in
     gate = Gate(client, store, approval_base_url=env.get("REQUISITION_APPROVAL_BASE", env["REQUISITION_URL"]), keys=keys,
                 require_pq=require_pq, allow_classical_only=allow_classical_only)
     registry = ToolRegistry.from_seed(env["REQUISITION_SEED"], tools_map)
@@ -607,12 +670,13 @@ def from_env(env: dict | None = None) -> tuple[McpTarget, dict]:
     if set(tools_map) != {"payments_refund_send"}:
         raise ValueError("this demo target implements one tool: payments_refund_send")
     target = McpTarget(gate, registry, {"payments_refund_send": refund_tool(ledger)},
-                       target_id=env.get("REQUISITION_TARGET_ID", "requisition-target-local"),
+                       target_id=target_id,
                        agent_name=env.get("REQUISITION_AGENT", "agentcore-gateway"),
                        session=env.get("REQUISITION_SESSION", "agentcore-gateway"),
                        session_header=session_header, caller_header=caller_header,
+                       allow_legacy_session_caller=acknowledged,
                        allowed_origins=tuple(o for o in env.get("MCP_ALLOWED_ORIGINS", "").split(",") if o))
-    opts = {"host": bind_host, "port": int(env.get("MCP_PORT", "8000")),
+    opts = {"host": bind_host, "port": bind_port,
             "mcp_path": env.get("MCP_PATH", "/mcp")}
     return target, opts
 

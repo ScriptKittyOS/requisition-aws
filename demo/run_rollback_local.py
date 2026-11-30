@@ -55,7 +55,9 @@ What it does, in order (every database write lands in $SCRATCH_DB, which the scr
     the chain head is checked to be S's sequence - 1 (nothing appended between the snapshot and S);
  8. the restored service's own answer, printed BEFORE the relying party sees it: GET says sanctioned,
     under a NEW statement id S', for the same approval_request_id (the old weakness, shown honestly);
- 9. call 3 (a new call, same arguments): the relying party's own memory REFUSES (authority_equivocated:
+ 9. call 3 (a new call, same arguments): no form adopts an open request through the server's act-hash lookup, so it
+    files a NEW request (the restored approval is never reused); then the relying party reads the restored request by
+    its id (what a lost store, or another instance holding it, would do): its own memory REFUSES (authority_equivocated:
     S' sits at S's position) and keeps both signed records as evidence; the ledger stays at 1;
 10. bin/export_chain.sh exports the restored chain (read only) and bin/verify_chain.py checks it against
     the relying party's held records and evidence: FAIL, held_record_differs + equivocation (+ export_short
@@ -91,9 +93,11 @@ import urllib.parse
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from requisition_aws.client import Client  # noqa: E402
+from requisition_aws import canonical  # noqa: E402
+from requisition_aws.client import Client, RequisitionError  # noqa: E402
 from requisition_aws.demo_flow import Transcript, demo_dir, demo_seed, load_wrapper  # noqa: E402
-from requisition_aws.gate import Gate  # noqa: E402
+from requisition_aws.settings import child_environment, refuse_credential_values  # noqa: E402
+from requisition_aws.gate import Gate, Sanction, arguments_object  # noqa: E402
 from requisition_aws.keys import KeyRegistry  # noqa: E402
 from requisition_aws.mcp_target import Ledger, McpTarget, refund_tool  # noqa: E402
 from requisition_aws.registry import ToolRegistry  # noqa: E402
@@ -117,6 +121,21 @@ COOKIE_NOTE = ("note: log in to the scratch console at http://localhost:{port} o
 
 class Refused(Exception):
     pass
+
+
+PG_NAME = re.compile(r"PG[A-Z]+\Z")
+
+
+def child_env(**extra: str) -> dict:
+    """A child's environment: settings.child_environment's allow-list (PATH, HOME, LANG, LC_ALL, TZ, TMPDIR and the
+    names REQUISITION_CHILD_ENV lists; never REQUISITION_CRED or a value holding it), the PG* names the database tools
+    read, and ``extra``. A scratch server that needs more names has them listed in REQUISITION_CHILD_ENV."""
+    env = child_environment(os.environ)
+    env.update({k: v for k, v in os.environ.items() if PG_NAME.match(k)})
+    env.update(extra)
+    env.pop("REQUISITION_CRED", None)
+    refuse_credential_values(env, os.environ)  # on what the child gets, PG* and extras included (best-effort)
+    return env
 
 
 def live_ports(given: list[int], url: str) -> frozenset:
@@ -163,7 +182,7 @@ class ScratchLab:
         self.stop_timeout = stop_timeout
 
     def _run(self, args: list[str], what: str) -> None:
-        proc = subprocess.run(args, capture_output=True, text=True)
+        proc = subprocess.run(args, capture_output=True, text=True, env=child_env())
         errors = [line for line in proc.stderr.splitlines() if "ERROR" in line or "FATAL" in line]
         if proc.returncode != 0 or errors:  # the ERROR lines are read, never assumed away
             raise RuntimeError(f"{what} failed (exit {proc.returncode}): " + "; ".join(errors[:5] or [proc.stderr[-300:]]))
@@ -190,7 +209,7 @@ class ScratchLab:
         offset = log.tell()  # only lines written by THIS start count (the log is appended across restarts)
         up = f"ROLLBACK SCRATCH SERVER UP on 127.0.0.1:{self.port}, database {self.scratch},"
         self.proc = subprocess.Popen(self.server_cmd, shell=True, stdout=log, stderr=subprocess.STDOUT,
-                                     env={**os.environ, "SCRATCH_DB": self.scratch}, start_new_session=True)
+                                     env=child_env(SCRATCH_DB=self.scratch), start_new_session=True)
         deadline = time.monotonic() + self.start_timeout
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:
@@ -269,7 +288,7 @@ class ScratchLab:
         out = []
         for db in (self.scratch, self.source_db):
             proc = subprocess.run(["psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-d", db, "-c", sql], capture_output=True,
-                                  text=True, env={**os.environ, "PGOPTIONS": "-c default_transaction_read_only=on"})
+                                  text=True, env=child_env(PGOPTIONS="-c default_transaction_read_only=on"))
             out.append(f"{db}: {proc.stdout.strip() or proc.stderr.strip()[-200:]}")
         return "; ".join(out)
 
@@ -277,7 +296,7 @@ class ScratchLab:
         path = path.with_suffix(".csv")
         with open(path, "wb") as handle:
             proc = subprocess.run(["bash", str(ROOT / "bin" / "export_chain.sh"), scope], stdout=handle,
-                                  stderr=subprocess.PIPE, env={**os.environ, "PGDATABASE": self.scratch})
+                                  stderr=subprocess.PIPE, env=child_env(PGDATABASE=self.scratch))
         if proc.returncode != 0:
             raise RuntimeError("export_chain.sh failed: " + proc.stderr.decode()[-300:])
         return path
@@ -360,7 +379,17 @@ def run_rollback(lab, gate: Gate, target: McpTarget, ledger: Ledger, registry_pa
 
     t.say("9. the agent calls again (a new call, the same arguments)")
     third = _call(target, 3)
+    third_request = third.get("_meta", {}).get("requisition", {}).get("request_id")
     t.say(f"   -> {'did not run' if third.get('isError') else 'RAN'}: {_text(third)}")
+    t.say("   (a NEW request: no form adopts the restored one through the server's act-hash lookup)")
+    t.say("   the relying party reads the restored request by its id (a lost store, or another instance holding it)")
+    args = arguments_object(target.agent_name, target.session, ACT_TYPE, TOOL_ARGS)
+    try:
+        gate.read(Sanction(request_id, ACT_TYPE, canonical.act_hash(ACT_TYPE, args), "pending", ""), args)
+        read_code = None
+    except RequisitionError as error:
+        read_code = getattr(error, "code", None) or type(error).__name__
+    t.say(f"   -> {'REFUSED ' + read_code if read_code else 'read without refusal'}")
     t.say(f"   ledger: {len(ledger.entries())} refund(s)")
     evidence = store.evidence()
     evidence_path = out_dir / "evidence.json"
@@ -368,16 +397,19 @@ def run_rollback(lab, gate: Gate, target: McpTarget, ledger: Ledger, registry_pa
     for e in evidence:
         t.say(f"   EVIDENCE {e['code']} at #{e['sequence']}: held {e['held']['receipt_hash'][:16]}... vs presented "
               f"{e['presented']['receipt_hash'][:16]}... (both signed by the lab key) -> {evidence_path.name}")
-    out["refused"] = bool(third.get("isError")) and "authority_equivocated" in _text(third)
+    out["refused"] = (bool(third.get("isError")) and bool(third_request) and third_request != request_id
+                      and read_code == "authority_equivocated")
     out["evidence"] = len(evidence)
     out["final_ledger"] = len(ledger.entries())
 
     t.say("10. a stranger's offline check: the restored chain's export against the relying party's held records")
     export = lab.export(scope, out_dir / "export-restored")
     proc = subprocess.run([sys.executable, "-I", str(ROOT / "bin" / "verify_chain.py"), "--registry", str(registry_path),
-                           "--export", str(export), "--held", str(held_path), "--held", str(evidence_path), "--json"],
-                          capture_output=True, text=True, timeout=300)
-    report = json.loads(proc.stdout) if proc.returncode in (0, 1) else {"result": "error", "failures": []}
+                           "--export", str(export), "--held", str(held_path), "--held", str(evidence_path), "--json",
+                           # the lab's development key or a lab KMS key signed the chain: both accepted, by name
+                           "--accept-signer", "dev", "--accept-signer", "kms"],
+                          capture_output=True, text=True, timeout=300, env=child_env())
+    report = json.loads(proc.stdout) if proc.returncode in (0, 1, 8) else {"result": "error", "failures": []}
     codes = sorted({f["code"] for f in report["failures"]})
     (out_dir / "verify-chain.json").write_text(proc.stdout or proc.stderr)
     t.say(f"   bin/verify_chain.py: exit {proc.returncode}, {report['result']}: {', '.join(codes) or 'no failures'}")
@@ -485,11 +517,12 @@ def main(argv=None) -> int:
         registry_path = out_dir / "lab-keys.json"
         registry_path.write_bytes(keys_bytes)
         gate = Gate(client, Store(str(out_dir / "store.json")), approval_base_url=lab.url,
-                    keys=KeyRegistry.from_bytes(keys_bytes), require_pq=a.require_pq)
+                    keys=KeyRegistry.from_bytes(keys_bytes, accept_signers=None), require_pq=a.require_pq)
         ledger = Ledger(str(out_dir / "refund-ledger.jsonl"))
         target = McpTarget(gate, ToolRegistry.from_seed(a.seed, {TOOL: ACT_TYPE}), {TOOL: refund_tool(ledger)},
                            target_id="requisition-target-rollback", agent_name="agentcore-gateway-demo",
-                           session=f"rollback-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}")
+                           session=f"rollback-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}",
+                           allow_legacy_session_caller=True)  # one local caller (this script), acknowledged
         out = run_rollback(lab, gate, target, ledger, registry_path, out_dir, t, approved_file=a.approved_file)
     except Exception as error:  # noqa: BLE001 - a demo step failed: say which, stop the server, exit 1
         t.say(f"NOT as expected: {type(error).__name__}: {error}")

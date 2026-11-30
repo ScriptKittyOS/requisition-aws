@@ -58,3 +58,30 @@ def test_the_checkout_loads_the_one_copy_in_bin_vendor():
     from requisition_aws import pq
     assert pq.MLDSA_PATH == REPO / "bin" / "vendor" / "mldsa.py"
     assert not (REPO / "requisition_aws" / "_vendor").exists()
+
+
+def _project():
+    return tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+
+
+def test_the_source_archive_carries_every_document_the_readme_and_the_verifiers_name():
+    """The sdist is the source a reader rebuilds from: CHECKPOINTS.md (the log checkpoint checks verify_offline.py's
+    --checkpoint flags run, and its own words point at) travels in it beside README.md and CHANGELOG.md."""
+    included = _project()["tool"]["hatch"]["build"]["targets"]["sdist"]["only-include"]
+    for name in ("CHECKPOINTS.md", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE", "THIRD-PARTY.md"):
+        assert name in included, name
+        assert (REPO / name).is_file(), name
+
+
+def test_the_one_runtime_dependency_has_an_upper_bound_below_the_next_major_and_the_lock_takes_it():
+    """cryptography is the one dependency of the core package: a release of a new major version is not taken in
+    silence. The bound is below the major after the locked version, and uv.lock records the same specifier."""
+    import re
+
+    (dependency,) = _project()["project"]["dependencies"]
+    match = re.fullmatch(r"cryptography>=(\d+),<(\d+)", dependency)
+    assert match, dependency
+    lock = (REPO / "uv.lock").read_text(encoding="utf-8")
+    locked = re.search(r'\[\[package\]\]\nname = "cryptography"\nversion = "(\d+)\.', lock)
+    assert locked and int(match.group(1)) <= int(locked.group(1)) < int(match.group(2)) == int(locked.group(1)) + 1
+    assert '{ name = "cryptography", specifier = ">=%s,<%s" }' % match.groups() in lock

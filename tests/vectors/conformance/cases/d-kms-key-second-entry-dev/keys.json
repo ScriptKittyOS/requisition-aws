@@ -1,0 +1,28 @@
+{
+ "entries": [
+  {
+   "algorithm": "ed25519",
+   "key_id": "requisition_lab_kms_ed25519_00000000-0000-4000-8000-000000000001",
+   "profile": "lab",
+   "public_key": "ssOobionsUD793LvcAKfVI6x1ZkipDrbSQ2McesaIA8=",
+   "public_key_fingerprint": "380930327011051dc852ad3f04b193c9df104fbdbf03dff97b0ce2dedca12c4d",
+   "signer": "kms",
+   "status": "active",
+   "status_changed_at": "2026-11-01T00:00:00Z",
+   "valid_from": "2026-11-01T00:00:00Z",
+   "valid_to": null
+  },
+  {
+   "algorithm": "ed25519",
+   "key_id": "requisition_lab_ed25519_conformance_second_id",
+   "profile": "lab",
+   "public_key": "ssOobionsUD793LvcAKfVI6x1ZkipDrbSQ2McesaIA8=",
+   "public_key_fingerprint": "380930327011051dc852ad3f04b193c9df104fbdbf03dff97b0ce2dedca12c4d",
+   "signer": "dev",
+   "status": "active",
+   "status_changed_at": "2026-11-01T00:00:00Z",
+   "valid_from": "2026-11-01T00:00:00Z",
+   "valid_to": null
+  }
+ ]
+}

@@ -19,6 +19,7 @@ from requisition_aws.gate import arguments_object
 from .conftest import ACT_TYPE, refund_args
 from .fake_requisition import FakeRequisition
 from .test_canonical import REQ_TREE
+from .lab_pass import lab_pass
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "bin" / "verify_offline.py"
@@ -84,7 +85,7 @@ def test_demo_args_hash_and_digest_match_the_package():
 @pytest.fixture
 def records(gate, fake, tmp_path):
     args = arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args())
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     fake.approve(s.request_id)
     s = gate.read(s, args)
     allow = gate.execute(s, args, "nonce-allow")
@@ -100,7 +101,8 @@ def records(gate, fake, tmp_path):
 def run(paths, record, args=None, registry=None):
     return subprocess.run(
         [sys.executable, "-I", str(SCRIPT), "--arguments", str(args or paths["args"]), "--act-type", ACT_TYPE,
-         "--record", str(paths[record]), "--lab-verify", str(LAB_VERIFY), "--registry", str(registry or paths["registry"])],
+         "--record", str(paths[record]), "--lab-verify", str(LAB_VERIFY), "--registry", str(registry or paths["registry"]),
+         "--accept-signer", "any"],
         capture_output=True, text=True, timeout=120,
     )
 
@@ -108,7 +110,7 @@ def run(paths, record, args=None, registry=None):
 @pytest.mark.parametrize("record", ["statement", "allow", "spent"])
 def test_pass_with_the_real_lab_verify(records, record):
     proc = run(records, record)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert lab_pass(proc), proc.stdout + proc.stderr
     assert "verdict_code: lab_dev_key" in proc.stdout
     assert "act_hash: equal" in proc.stdout and "verdict: PASS" in proc.stdout
     if record == "spent":
@@ -164,17 +166,20 @@ def pq_records(tmp_path, clock):
     try:
         client = Client(server.base_url, server.credential, server.principal, timeout=5)
         gate = Gate(client, Store(str(tmp_path / "store.json"), clock=clock), approval_base_url="http://x",
-                    keys=KeyRegistry.from_bytes(client.keys()), clock=clock,
+                    keys=KeyRegistry.from_bytes(client.keys(), accept_signers=None), clock=clock,
                     allow_classical_only=True)  # this fixture signs only the decision post-quantum: statements stay Ed25519
         args = arguments_object("refund-agent", "s-pq", ACT_TYPE, refund_args())
-        s = gate.file_or_find(ACT_TYPE, args)
+        s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
         server.approve(s.request_id)
         s = gate.read(s, args)
         allow = gate.execute(s, args, "nonce-pq")
         assert allow.allowed and allow.signature_checked  # KeyRegistry checked ML-DSA-87 in process
         paths = {}
-        objs = {"args": args, "allow": allow.response, "envelope": allow.decision,
-                "form": allow.response["receipt"], "registry": server.registry}
+        # "allow" is the answer with the one record a relying party gives (the decision and what is beside it);
+        # "answer" is the whole /v1/execute answer, whose AgentReceipt form beside the decision is a second record
+        answer = allow.response
+        objs = {"args": args, "allow": {k: v for k, v in answer.items() if k != "receipt"}, "answer": answer,
+                "envelope": allow.decision, "form": answer["receipt"], "registry": server.registry}
         for name, obj in objs.items():
             paths[name] = tmp_path / f"{name}.json"
             paths[name].write_text(json.dumps(obj))
@@ -187,7 +192,7 @@ def pq_records(tmp_path, clock):
 @pytest.mark.parametrize("record", ["allow", "envelope", "form"])
 def test_an_mldsa87_record_passes_all_three_halves(pq_records, record):
     proc = run(pq_records, record)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert lab_pass(proc), proc.stdout + proc.stderr
     assert "verdict_code: lab_signature_unchecked_mldsa87" in proc.stdout  # lab-verify cannot check it
     assert "== 3. the post-quantum signature" in proc.stdout
     assert "ML-DSA-87 signature: valid under requisition_lab_dev_mldsa87_v0" in proc.stdout
@@ -221,12 +226,16 @@ def test_an_mldsa87_form_with_one_changed_value_fails(pq_records):
 
 
 @needs_mldsa_fake
-def test_a_form_beside_a_different_envelope_is_refused(pq_records):
-    answer = json.loads(pq_records["allow"].read_text())
+def test_a_form_beside_an_envelope_is_two_records_and_not_read(pq_records):
+    # the whole /v1/execute answer holds the AgentReceipt form beside the decision: two records, even when they name the
+    # same bytes, so it is not read (usage, record_form_ambiguous); a relying party gives the one to be judged
+    proc = run(pq_records, "answer")
+    assert proc.returncode == 2 and proc.stdout.splitlines()[-1] == "verdict_code: record_form_ambiguous", proc.stdout
+    answer = json.loads(pq_records["answer"].read_text())
     answer["receipt"]["sequence"] += 1
-    pq_records["allow"].write_text(json.dumps(answer))
-    proc = run(pq_records, "allow")
-    assert proc.returncode == 1 and "name different bytes" in proc.stdout
+    pq_records["answer"].write_text(json.dumps(answer))
+    proc = run(pq_records, "answer")
+    assert proc.returncode == 2 and proc.stdout.splitlines()[-1] == "verdict_code: record_form_ambiguous", proc.stdout
 
 
 @needs_mldsa_fake
@@ -243,12 +252,13 @@ def test_the_form_re_encodes_to_the_envelopes_signed_payload(pq_records):
 def run_with(paths, record, *extra):
     return subprocess.run(
         [sys.executable, "-I", str(SCRIPT), "--arguments", str(paths["args"]), "--act-type", ACT_TYPE,
-         "--record", str(paths[record]), "--lab-verify", str(LAB_VERIFY), "--registry", str(paths["registry"]), *extra],
+         "--record", str(paths[record]), "--lab-verify", str(LAB_VERIFY), "--registry", str(paths["registry"]),
+         *(() if "--accept-signer" in extra else ("--accept-signer", "any")), *extra],
         capture_output=True, text=True, timeout=120)
 
 
 def test_accept_signer_kms_refuses_a_dev_signed_record_through_lab_verify(records):
-    assert run_with(records, "allow").returncode == 0  # control: no policy, a dev key verifies (and says DEGRADED)
+    assert lab_pass(run_with(records, "allow"))  # control: no policy, a dev key verifies (and says DEGRADED)
     proc = run_with(records, "allow", "--accept-signer", "kms")
     assert proc.returncode == 3, proc.stdout  # lab-verify did not answer lab_dev_key: its own refusal, reported as it came
     assert "verdict_code: lab_signer_not_accepted" in proc.stdout, proc.stdout
@@ -257,18 +267,18 @@ def test_accept_signer_kms_refuses_a_dev_signed_record_through_lab_verify(record
 
 def test_accept_signer_dev_lets_the_dev_record_through(records):
     proc = run_with(records, "allow", "--accept-signer", "dev", "--accept-signer", "kms")
-    assert proc.returncode == 0 and "verdict: PASS" in proc.stdout, proc.stdout
+    assert lab_pass(proc) and "verdict: PASS" in proc.stdout, proc.stdout
 
 
 @needs_mldsa_fake
 def test_accept_signer_governs_the_mldsa87_half_too(pq_records):
-    assert run_with(pq_records, "allow").returncode == 0
+    assert lab_pass(run_with(pq_records, "allow"))
     proc = run_with(pq_records, "allow", "--accept-signer", "kms")
     assert proc.returncode in (3, 4), proc.stdout
     assert "signer_not_accepted" in proc.stdout, proc.stdout
 
 
-def test_verify_offline_expects_pq_only_of_a_pq_key_usable_at_the_signed_instant_and_checks_the_cosignature_signer():
+def test_verify_offline_expects_pq_from_any_mldsa87_entry_and_checks_the_cosignature_signer():
     import copy
     from .key_rule_harness import build, load_vectors
     vector = next(v for v in load_vectors() if v["name"] == "active_open_inside")
@@ -278,7 +288,9 @@ def test_verify_offline_expects_pq_only_of_a_pq_key_usable_at_the_signed_instant
     assert vo.pq_expected(both, envelope) is True
     outside = copy.deepcopy(both)
     outside["entries"][1].update(status="retired", valid_to="2026-11-02T00:00:00Z")
-    assert vo.pq_expected(outside, envelope) is False  # the ML-DSA-87 key was retired before the record was signed
+    # PQ-EXPECT: the key file's statement, whatever the entry's standing at the record's (self-stated) signed instant
+    assert vo.pq_expected(outside, envelope) is True
+    assert vo.pq_expected(ed_registry, envelope) is False
     # the co-signature's own key is held to the accepted signers (the reason is named before any signature is judged)
     import hashlib as _h
     ml_id = ml_envelope["key_id"]
@@ -307,10 +319,14 @@ def test_a_passing_cosigned_record_says_both_signatures_were_verified_and_never_
     finally:
         server.stop()
     out = proc.stdout
-    assert proc.returncode == 0 and "verdict: PASS" in out, out
-    assert "NOT checked by this tool" not in out, out
+    assert lab_pass(proc) and "verdict: PASS" in out, out
+    # this file's own lines never say the co-signature was not checked; bin/lab-verify's answer, shown behind "  | ",
+    # says that IT did not check it (it is run as any caller runs it: no flag silences that line)
+    own = [line for line in out.splitlines() if not line.startswith("  | ")]
+    assert not any("NOT checked" in line for line in own), out
+    assert any(line.startswith("  | co-signature present, NOT checked by this tool") for line in out.splitlines()), out
     assert "both signatures verified: the Ed25519 signature (by bin/lab-verify) and the ML-DSA-87 co-signature (by this tool)" in out, out
-    for kept in ("lab-verify exit 5, verdict_code lab_dev_key", "post-quantum REQUIRED (--require-pq): met"):
+    for kept in ("lab-verify exit 8, verdict_code lab_dev_key", "post-quantum REQUIRED (--require-pq): met"):
         assert kept in out, kept  # the strings the rehearsal scripts match
 
 
@@ -333,7 +349,7 @@ def test_both_signatures_verified_is_not_said_when_lab_verify_did_not_pass(tmp_p
             paths[name].write_text(json.dumps(obj))
         proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "--arguments", str(paths["args"]), "--act-type", ACT_TYPE,
                                "--record", str(paths["decision"]), "--lab-verify", str(stub), "--registry", str(paths["registry"]),
-                               "--require-pq"], capture_output=True, text=True, timeout=120)
+                               "--require-pq", "--accept-signer", "any"], capture_output=True, text=True, timeout=120)
     finally:
         server.stop()
     assert proc.returncode == 3, proc.stdout
@@ -350,7 +366,8 @@ def test_an_unchecked_answer_with_another_status_fails_the_lab_half(pq_records, 
     stand_in.write_text("import sys\nprint('verdict_code: lab_signature_unchecked_mldsa87')\nsys.exit(%d)\n" % status)
     proc = subprocess.run(
         [sys.executable, "-I", str(SCRIPT), "--arguments", str(pq_records["args"]), "--act-type", ACT_TYPE,
-         "--record", str(pq_records["allow"]), "--lab-verify", str(stand_in), "--registry", str(pq_records["registry"])],
+         "--record", str(pq_records["allow"]), "--lab-verify", str(stand_in), "--registry", str(pq_records["registry"]),
+         "--accept-signer", "any"],
         capture_output=True, text=True, timeout=120)
     assert proc.returncode == 3, proc.stdout
     assert ("verdict: FAIL (lab-verify answered lab_signature_unchecked_mldsa87 with exit %d, not 7, for this record's "

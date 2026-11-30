@@ -2,8 +2,10 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """The gate's single-use, signature, post-quantum and transport rules, one section each."""
 
+import asyncio
 import base64
 import copy
+import dataclasses
 import hashlib
 import http.client
 import json
@@ -15,6 +17,7 @@ import pytest
 
 from requisition_aws import canonical
 from requisition_aws import interceptor as icp
+from requisition_aws.caller import caller_session
 from requisition_aws.client import Client, RequisitionRefused
 from requisition_aws.gate import Gate, RecordInvalid, arguments_object
 from requisition_aws.interceptor import Interceptor
@@ -67,11 +70,14 @@ def test_1_a_replayed_allow_after_exec_not_after_is_refused(ic, fake, clock):
     crash between the answer and the claim). A resend after exec_not_after must not pass."""
     ev = approved_allow_event(ic, fake)
     body = ev["mcp"]["gatewayRequest"]["body"]
-    session = next(v for k, v in ev["mcp"]["gatewayRequest"]["headers"].items() if k.lower() == "mcp-session-id")
+    client_id = next(v for k, v in ev["mcp"]["gatewayRequest"]["headers"].items() if k.lower() == "mcp-session-id")
+    caller_key = "sigv4:AKIAFIXTURENOTREAL01"  # the default caller source: the fixture's SigV4 key
+    session = caller_session(caller_key, client_id)
     args = arguments_object("agentcore-gateway", session, ACT_TYPE, body["params"]["arguments"])
     act_hash = canonical.act_hash(ACT_TYPE, args)
-    key = idempotency_key("agentcore-gateway", "gw-fixture-0001", session, body["id"], act_hash)
-    s = ic.gate.file_or_find(ACT_TYPE, args)
+    key = idempotency_key("agentcore-gateway", "gw-fixture-0001", caller_key, body["id"], act_hash)
+    s = ic.gate.file_or_find(ACT_TYPE, args, caller=["interceptor", caller_key],  # the interceptor's own proposal
+                             tool_name=GATEWAY_TOOL)
     assert ic.gate.execute(s, args, key).allowed  # stored under the interceptor's own key
     clock.advance(61)  # past the allow's exec_not_after (decision + 60 s), inside the body's not_after
     out = ic.handle(ev)
@@ -80,16 +86,46 @@ def test_1_a_replayed_allow_after_exec_not_after_is_refused(ic, fake, clock):
 
 def test_1_the_strands_hook_admits_one_tool_use_per_statement(gate, registry, fake):
     args = arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args())
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     fake.approve(s.request_id)
     s = gate.read(s, args)
     d = gate.execute(s, args, "k-1")
     hook = RequisitionHook(gate, registry, agent_name="refund-agent", session_id="s-1")
-    first = types.SimpleNamespace(tool_use={"toolUseId": "tu-1", "name": TOOL, "input": refund_args()}, cancel_tool=False)
-    second = types.SimpleNamespace(tool_use={"toolUseId": "tu-2", "name": TOOL, "input": refund_args()}, cancel_tool=False)
-    hook._admit(first, s.statement_id, d)
+    tool = object()
+    first = types.SimpleNamespace(tool_use={"toolUseId": "tu-1", "name": TOOL, "input": refund_args()}, cancel_tool=False,
+                                  selected_tool=tool)
+    second = types.SimpleNamespace(tool_use={"toolUseId": "tu-2", "name": TOOL, "input": refund_args()}, cancel_tool=False,
+                                   selected_tool=tool)
+    hook._admit(first, s.statement_id, d)  # staged; the claim is made in the hook's ExecuteToolStage handler
     hook._admit(second, s.statement_id, d)  # before the first tool's AfterToolCallEvent
-    assert first.cancel_tool is False and "already used" in second.cancel_tool
+    assert first.cancel_tool is False and second.cancel_tool is False
+
+    from strands.middleware import ExecuteToolStage
+
+    # the agent's chain as Strands 1.64 holds it, with this hook's handler the innermost Wrap (test_strands_chain.py)
+    chain_agent = types.SimpleNamespace(_middleware_registry=types.SimpleNamespace(_handlers={ExecuteToolStage: [
+        types.SimpleNamespace(phase="wrap", handler=hook.execute_stage)]}))
+
+    @dataclasses.dataclass
+    class Context:
+        tool: object
+        tool_use: dict
+        agent: object = dataclasses.field(default_factory=lambda: chain_agent)
+
+    async def run(event):
+        ran = []
+
+        async def tool_terminal(context):
+            ran.append(context.tool_use["input"])
+            yield "the tool ran"
+
+        out = [e async for e in hook.execute_stage(Context(tool, dict(event.tool_use)), tool_terminal)]
+        return ran, out
+
+    ran1, _ = asyncio.run(run(first))
+    ran2, out2 = asyncio.run(run(second))
+    assert ran1 == [refund_args()] and ran2 == []
+    assert "already used" in str(out2[0].tool_result)
 
 
 def test_1_the_target_runs_once_for_a_reused_id(fake, tmp_path, clock):
@@ -114,7 +150,9 @@ def env_for(fake, tmp_path, **over):
     env = {"REQUISITION_URL": fake.base_url, "REQUISITION_CRED": fake.credential, "REQUISITION_PRINCIPAL": fake.principal,
            "REQUISITION_GATEWAY_ID": "gw-1", "REQUISITION_TOOLS": json.dumps({GATEWAY_TOOL: ACT_TYPE}),
            "REQUISITION_SEED": str(seed), "REQUISITION_STORE": str(tmp_path / "store.json"),
-           "REQUISITION_KEYS_FILE": str(keys)}
+           "REQUISITION_KEYS_FILE": str(keys),
+           # the store is a local file, this test process its one instance (required to start: test_single_release.py)
+           "REQUISITION_ALLOW_SINGLE_INSTANCE_STORE": "1"}
     env.update(over)
     return {k: v for k, v in env.items() if v is not None}
 
@@ -143,7 +181,8 @@ def test_2_require_pq_is_on_by_default(fake, tmp_path):
     from requisition_aws import mcp_target
 
     target, _ = mcp_target.from_env(env_for(fake, tmp_path, REQUISITION_TOOLS=None,
-                                            REQUISITION_LEDGER=str(tmp_path / "l.jsonl")))
+                                            REQUISITION_LEDGER=str(tmp_path / "l.jsonl"),
+                                            REQUISITION_CALLER_HEADER="X-Requisition-Caller"))
     assert target.gate.require_pq is True
 
 
@@ -219,7 +258,7 @@ def test_4_demos_and_image_require_pq_at_run_time():
 def test_4_the_gate_runs_nothing_on_an_ed25519_only_record_when_pq_is_required(gate, fake, client, store, clock):
     g = Gate(client, store, approval_base_url="x", keys=gate.keys, clock=clock, require_pq=True)
     args = arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args())
-    s = g.file_or_find(ACT_TYPE, args)
+    s = g.file_or_find(ACT_TYPE, args, caller="test-caller")
     fake.approve(s.request_id)
     with pytest.raises(RecordInvalid, match="post-quantum"):
         g.read(s, args)
@@ -236,13 +275,13 @@ def cosigned(clock, tmp_path, **fake_kw):
 
 def gate_with(server, tmp_path, clock, registry=None, **kw):
     client = Client(server.base_url, server.credential, server.principal, timeout=5)
-    keys = KeyRegistry.from_bytes(json.dumps(registry or server.registry).encode())
+    keys = KeyRegistry.from_bytes(json.dumps(registry or server.registry).encode(), accept_signers=None)
     return Gate(client, Store(str(tmp_path / "s.json"), clock=clock), approval_base_url="x", keys=keys, clock=clock, **kw)
 
 
 def statement_of(server, gate):
     args = arguments_object("refund-agent", "s-m", ACT_TYPE, refund_args())
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     server.approve(s.request_id)
     return gate.read(s, args)
 
@@ -278,7 +317,7 @@ def test_5_m2_an_ed25519_cosignature_does_not_count_as_post_quantum(tmp_path, cl
 def test_5_m3_an_allow_whose_signed_exec_not_after_is_not_the_answers_is_refused(gate, fake, tamper):
     """(gate.py signed exec_not_after check)."""
     args = arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args())
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     fake.approve(s.request_id)
     s = gate.read(s, args)
     fake.response_tamper = (lambda r: {**r, "exec_not_after": None}) if tamper == "drop" else \
@@ -292,7 +331,7 @@ def test_5_m3_an_allow_whose_signed_exec_not_after_is_not_the_answers_is_refused
 
 def test_6_an_exact_retry_after_revocation_is_superseded(gate, fake):
     args = arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args())
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     fake.approve(s.request_id)
     s = gate.read(s, args)
     assert gate.execute(s, args, "k-6").allowed

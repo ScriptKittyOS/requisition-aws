@@ -1,0 +1,999 @@
+{
+ "codes": [
+  {
+   "code": "act_hash_alg_unknown",
+   "meaning": "the record's act_hash_alg is not a label the verifier derives under",
+   "printed_by": [
+    "offline"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "act_hash_mismatch",
+   "meaning": "the record does not bind the expected act",
+   "printed_by": [
+    "aws_lib",
+    "offline",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "chain_position_absent",
+   "meaning": "the signed record carries no chain position",
+   "printed_by": [
+    "aws_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_algorithm_unsupported",
+   "meaning": "a witness of a key type this verifier does not check",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_before_transition",
+   "meaning": "the checkpoint is older than a key transition the policy names",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_consistency_invalid",
+   "meaning": "the consistency proof does not hold",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_consistency_unproven",
+   "meaning": "no consistency proof from the held checkpoint",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_inclusion_invalid",
+   "meaning": "the inclusion proof does not hold",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_leaf_malformed",
+   "meaning": "the leaf is not of its form",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_no_trusted_signature",
+   "meaning": "no signature of the log's key",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_not_established",
+   "meaning": "lab-verify passed without saying every log checkpoint check held",
+   "printed_by": [
+    "offline"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_note_malformed",
+   "meaning": "the checkpoint note is not of its form",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_older_than_held",
+   "meaning": "the checkpoint is smaller than the held one",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_origin_mismatch",
+   "meaning": "the checkpoint names another log",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_proof_malformed",
+   "meaning": "the proof is not of its form",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_quorum_not_met",
+   "meaning": "the witness quorum is not met",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_signature_invalid",
+   "meaning": "a checkpoint signature does not verify",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_split_view_at_held_size",
+   "meaning": "another root at the held size",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_transition_root_mismatch",
+   "meaning": "the transition's root is not the checkpoint's",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_transition_unendorsed",
+   "meaning": "a key transition no old key endorsed",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_witness_reached_twice",
+   "meaning": "the witness policy reaches one witness from its quorum by more than one path",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "cosignature_invalid",
+   "meaning": "the co-signature does not cover the record's bytes or does not verify",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "offline",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "cosignature_malformed",
+   "meaning": "the co-signature has no canonical bytes of an ML-DSA-87 signature",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "offline",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "cosignature_stripped",
+   "meaning": "the signed cosign.status is signed and no co-signature came",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "offline",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "displayed_field_mismatch",
+   "meaning": "a displayed member differs from the signed member of its name",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "ed25519_unavailable_in_runtime",
+   "meaning": "usage: the runtime refuses Ed25519 (an Erlang/OTP whose OpenSSL runs in FIPS mode): nothing was judged (the Elixir receipt verifier; the Python one never answers it)",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "equivocation",
+   "meaning": "two valid signed records at one position",
+   "printed_by": [
+    "chain"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "exec_not_after_absent",
+   "meaning": "an allow carries no signed exec_not_after",
+   "printed_by": [
+    "aws_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "export_not_from_genesis",
+   "meaning": "the first row is not sequence 1 with previous_hash null",
+   "printed_by": [
+    "chain"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "export_short",
+   "meaning": "the export ends before a held record's sequence",
+   "printed_by": [
+    "chain"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "held_other_scope",
+   "meaning": "a held record of another chain scope",
+   "printed_by": [
+    "chain"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "held_record_differs",
+   "meaning": "the export's record at a held record's position is another one, or none",
+   "printed_by": [
+    "chain"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "held_record_invalid",
+   "meaning": "a held record that does not verify",
+   "printed_by": [
+    "chain"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "helper_hash_mismatch",
+   "meaning": "a helper file of the release does not hash to its pinned SHA-256",
+   "printed_by": [],
+   "same_as": null
+  },
+  {
+   "code": "inner_answer_unexpected",
+   "meaning": "lab-verify answered a pass code with another exit status, or with no code",
+   "printed_by": [
+    "offline"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_algorithm_unknown",
+   "meaning": "a key file entry's algorithm is neither ed25519 nor mldsa87",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "offline",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_config_invalid",
+   "meaning": "the key configuration (accepted signers, maximum age) is not usable",
+   "printed_by": [
+    "aws_lib",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_file_absent",
+   "meaning": "no pinned key file: an unverified record is never remembered",
+   "printed_by": [
+    "aws_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_file_malformed",
+   "meaning": "an entry of the key file other than the record's fails its own form (an object, a text key_id, a canonical key of the algorithm's length, its fingerprint, a readable window): the key file is refused as a whole",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_file_unreadable",
+   "meaning": "the key file is not read (library)",
+   "printed_by": [
+    "aws_lib",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_fingerprint_mismatch",
+   "meaning": "the entry's public_key_fingerprint is absent or not the SHA-256 of its canonical public_key bytes",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "offline",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_id_mismatch",
+   "meaning": "the envelope's key_id is not the key_id the signed metadata names",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_is_example",
+   "meaning": "the registry entry is an example key",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_not_prime_order",
+   "meaning": "the Ed25519 public key is not a canonical prime-order point",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_not_valid_at_signing",
+   "meaning": "the key rule: the signed occurred_at is outside the key's window",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "offline",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_public_key_malformed",
+   "meaning": "the entry's public key is not canonical base64 of the right length",
+   "printed_by": [
+    "aws_lib",
+    "offline",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_revoked",
+   "meaning": "the key rule: the entry is revoked",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "offline",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_status_not_active",
+   "meaning": "the registry entry's status is not active or retired, or is retired with no valid_to (chapter 10)",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_status_unusable",
+   "meaning": "the key rule: the status is neither active nor retired, or retired with no valid_to",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "offline",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_valid_from_unusable",
+   "meaning": "the registry entry's valid_from is absent or not an instant",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_valid_to_unreadable",
+   "meaning": "the registry entry's valid_to is not an instant",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_window_unreadable",
+   "meaning": "the key rule: the entry's window is not read",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "offline",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "lab_act_hash_absent",
+   "meaning": "the record carries no act_hash",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "lab_act_hash_alg_absent",
+   "meaning": "the record carries no act_hash_alg",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "lab_act_hash_alg_unknown",
+   "meaning": "lab-verify's spelling of act_hash_alg_unknown",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "act_hash_alg_unknown"
+  },
+  {
+   "code": "lab_act_hash_mismatch",
+   "meaning": "lab-verify's spelling of act_hash_mismatch",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "act_hash_mismatch"
+  },
+  {
+   "code": "lab_checkpoint_unchecked_mldsa87",
+   "meaning": "log checkpoint flags given for an ML-DSA-87 record (no verify_receipt runs)",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "lab_cosignature_stripped",
+   "meaning": "lab-verify's spelling of cosignature_stripped",
+   "printed_by": [
+    "lab",
+    "offline"
+   ],
+   "same_as": "cosignature_stripped"
+  },
+  {
+   "code": "lab_dev_key",
+   "meaning": "a lab pass that is not a KMS pass (the record's signed signer, or an entry of the key file that holds a key that signed, is not kms), its signer accepted (degraded, never trust; exit 8, from lab-verify, verify_offline and verify_chain; a library's lab flag)",
+   "pass": true,
+   "printed_by": [
+    "chain",
+    "lab",
+    "offline"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "lab_displayed_field_mismatch",
+   "meaning": "lab-verify's spelling of displayed_field_mismatch",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "displayed_field_mismatch"
+  },
+  {
+   "code": "lab_hands_unsupported",
+   "meaning": "the record's hands label is not one lab-verify reads",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "lab_helper_hash_mismatch",
+   "meaning": "lab-verify's spelling of helper_hash_mismatch",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "helper_hash_mismatch"
+  },
+  {
+   "code": "lab_key_algorithm_unknown",
+   "meaning": "lab-verify's spelling of key_algorithm_unknown",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "key_algorithm_unknown"
+  },
+  {
+   "code": "lab_key_file_malformed",
+   "meaning": "lab-verify's spelling of key_file_malformed",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "key_file_malformed"
+  },
+  {
+   "code": "lab_key_fingerprint_mismatch",
+   "meaning": "lab-verify's spelling of key_fingerprint_mismatch",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "key_fingerprint_mismatch"
+  },
+  {
+   "code": "lab_key_id_mismatch",
+   "meaning": "lab-verify's spelling of key_id_mismatch",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "key_id_mismatch"
+  },
+  {
+   "code": "lab_key_not_dev",
+   "meaning": "a signer-dev record under a key that is not a development key",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "lab_key_not_prime_order",
+   "meaning": "lab-verify's spelling of key_not_prime_order",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "key_not_prime_order"
+  },
+  {
+   "code": "lab_key_not_valid_at_signing",
+   "meaning": "lab-verify's spelling of key_not_valid_at_signing",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "key_not_valid_at_signing"
+  },
+  {
+   "code": "lab_key_public_key_malformed",
+   "meaning": "lab-verify's spelling of key_public_key_malformed",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "key_public_key_malformed"
+  },
+  {
+   "code": "lab_key_revoked",
+   "meaning": "lab-verify's spelling of key_revoked",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "key_revoked"
+  },
+  {
+   "code": "lab_key_status_not_active",
+   "meaning": "the key rule's key_status_unusable; chapter 4 (N-4.16) fixed this spelling",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "key_status_unusable"
+  },
+  {
+   "code": "lab_key_window_unreadable",
+   "meaning": "lab-verify's spelling of key_window_unreadable",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "key_window_unreadable"
+  },
+  {
+   "code": "lab_kms_key",
+   "meaning": "a lab pass under a lab KMS key: the record's signed signer is kms and every entry of the key file that holds its key says signer kms (degraded, never trust; exit 8)",
+   "pass": true,
+   "printed_by": [
+    "lab",
+    "offline"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "lab_kms_key_arn_mismatch",
+   "meaning": "the signed KMS key ARN is not the key file's",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "lab_kms_key_not_kms",
+   "meaning": "a signer-kms record under a key that is not a lab KMS key",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "lab_label_missing",
+   "meaning": "a lab label of the signed metadata is absent or another value",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "lab_pq_missing",
+   "meaning": "lab-verify's spelling of pq_missing",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "pq_missing"
+  },
+  {
+   "code": "lab_receipt_hash_mismatch",
+   "meaning": "lab-verify's spelling of receipt_hash_mismatch",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "receipt_hash_mismatch"
+  },
+  {
+   "code": "lab_receipt_hash_missing",
+   "meaning": "lab-verify's spelling of receipt_hash_missing",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "receipt_hash_missing"
+  },
+  {
+   "code": "lab_record_family_unsupported",
+   "meaning": "lab-verify's spelling of record_family_unsupported",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "record_family_unsupported"
+  },
+  {
+   "code": "lab_record_kind_not_lab",
+   "meaning": "the signed receipt_type is not a lab record kind",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "lab_recorded_no_authority",
+   "meaning": "a CEASE record, which authorises nothing (exit 0)",
+   "pass": true,
+   "printed_by": [
+    "lab",
+    "offline"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "lab_signature_malformed",
+   "meaning": "lab-verify's spelling of signature_malformed",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "signature_malformed"
+  },
+  {
+   "code": "lab_signature_non_canonical",
+   "meaning": "an Ed25519 signature N-7.10 does not accept (non-canonical R, or S not below L); the others answer signature_invalid",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "lab_signature_unchecked_mldsa87",
+   "meaning": "not checked: an ML-DSA-87 signature lab-verify does not compute (exit 7)",
+   "pass": true,
+   "printed_by": [
+    "lab",
+    "offline"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "lab_signed_instant_unreadable",
+   "meaning": "lab-verify's spelling of signed_instant_unreadable",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "signed_instant_unreadable"
+  },
+  {
+   "code": "lab_signed_payload_unreadable",
+   "meaning": "lab-verify's spelling of signed_payload_unreadable",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "signed_payload_unreadable"
+  },
+  {
+   "code": "lab_signer_not_accepted",
+   "meaning": "lab-verify's spelling of signer_not_accepted",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "signer_not_accepted"
+  },
+  {
+   "code": "lab_verifier_unavailable",
+   "meaning": "lab-verify's spelling of verifier_unavailable",
+   "printed_by": [
+    "lab"
+   ],
+   "same_as": "verifier_unavailable"
+  },
+  {
+   "code": "link_broken",
+   "meaning": "a row's signed previous_hash is not the SHA-256 of the row before it",
+   "printed_by": [
+    "chain"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "pq_missing",
+   "meaning": "post-quantum is expected and no valid ML-DSA-87 signature covers the record",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "offline",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "receipt_hash_mismatch",
+   "meaning": "receipt_hash is not the SHA-256 of signed_payload",
+   "printed_by": [
+    "aws_lib",
+    "offline",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "receipt_hash_missing",
+   "meaning": "the record has no receipt_hash, or one that is not text",
+   "printed_by": [
+    "offline",
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "receipt_type_unexpected",
+   "meaning": "the signed receipt_type is not the expected one",
+   "printed_by": [
+    "aws_lib",
+    "offline"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "record_family_unsupported",
+   "meaning": "a record of a family this release does not read (profile not lab, or a non-lab requisition.<kind>.v<n>): not judged",
+   "printed_by": [],
+   "same_as": null
+  },
+  {
+   "code": "record_form_ambiguous",
+   "meaning": "the record file holds more than one record form (usage)",
+   "printed_by": [
+    "offline"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "record_malformed",
+   "meaning": "the record is not a four-field envelope",
+   "printed_by": [
+    "aws_lib",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "registry_duplicate_key",
+   "meaning": "the key file names the key_id more than once",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "registry_missing_key",
+   "meaning": "the key file does not name the record's key_id",
+   "printed_by": [
+    "aws_lib",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "registry_not_supplied",
+   "meaning": "no key registry was supplied",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "sequence_duplicate",
+   "meaning": "two rows at one sequence",
+   "printed_by": [
+    "chain"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "sequence_gap",
+   "meaning": "a sequence is missing between two rows",
+   "printed_by": [
+    "chain"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "signature_invalid",
+   "meaning": "the signature does not verify under the key",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "offline",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "signature_malformed",
+   "meaning": "the signature is not canonical base64 of the algorithm's length",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "offline",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "signed_instant_unreadable",
+   "meaning": "the key rule: the signed occurred_at is absent or not of instant form",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "offline",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "signed_metadata_missing",
+   "meaning": "the signed bytes carry no metadata object",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "signed_occurred_at_unreadable",
+   "meaning": "the signed occurred_at has the form of an instant and is not one",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "signed_outside_key_validity",
+   "meaning": "the signed occurred_at is outside the registry entry's window",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "signed_payload_unreadable",
+   "meaning": "the signed bytes are not read by the reading rule as a JSON object",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "offline",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "signer_not_accepted",
+   "meaning": "the key rule: the signed signer is not one the relying party accepts",
+   "printed_by": [
+    "aws_lib",
+    "chain",
+    "offline",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "statement_id_mismatch",
+   "meaning": "the signed statement_id is not the expected statement's receipt_hash",
+   "printed_by": [
+    "aws_lib",
+    "offline"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "verifier_unavailable",
+   "meaning": "the code that checks the signature is not available",
+   "printed_by": [
+    "aws_lib"
+   ],
+   "same_as": null
+  }
+ ],
+ "format": "requisition-conformance-codes/v1"
+}

@@ -144,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
     registry_path.write_bytes(keys_bytes)
     # require_pq at RUN time: the tool runs only on records whose ML-DSA-87 signature was checked here
     gate = Gate(client, Store(opts.store or str(out_dir / "store.json")),
-                approval_base_url=opts.approval_base or url, keys=KeyRegistry.from_bytes(keys_bytes),
+                approval_base_url=opts.approval_base or url, keys=KeyRegistry.from_bytes(keys_bytes, accept_signers=None),
                 require_pq=opts.require_pq)
     tools = ToolRegistry.from_seed(opts.seed, {TOOL_NAME: ACT_TYPE})
 

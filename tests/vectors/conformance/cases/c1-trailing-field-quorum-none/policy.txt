@@ -1,0 +1,2 @@
+log log.conformance.invalid+0aebb576+AWLv9IRZJdJy8mTc7tzd4HqJDpMPEL39lS/sJslA4cy7
+quorum none g

@@ -1,0 +1,11 @@
+{
+ "agent": "conformance-agent",
+ "args": {
+  "account": "acct-0001",
+  "amount_minor": 1251,
+  "currency": "USD",
+  "reason": "duplicate charge"
+ },
+ "session": "conformance-session-1",
+ "tool": "payments.refund_send"
+}

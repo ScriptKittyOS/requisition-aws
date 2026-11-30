@@ -88,6 +88,11 @@ PUBLIC_COMMITS = {
     "975de31e": "usnistgov/ACVP-Server, release v1.1.0.43 (tests/vectors/mldsa87/PROVENANCE.md)",
     "d17cc89f": "C2SP/wycheproof (tests/vectors/mldsa87/PROVENANCE.md)",
     "13247ea5": "Probity agent-evidence-vectors (tests/vectors/canonical_v4/PROVENANCE.md)",
+    "3d3c42e5": "actions/checkout v7.0.1, the release commit of that tag, pinned by .github/workflows/release.yml",
+    "cf430e03": "actions/upload-artifact v7.0.2, the release commit of that tag, pinned by .github/workflows/release.yml",
+    "9000827c": "actions/download-artifact v8.0.2, the release commit of that tag, pinned by .github/workflows/release.yml",
+    "1e69f48a": "actions/attest v4.2.2, the release commit of that tag, pinned by .github/workflows/release.yml",
+    "7245906f": "pypa/gh-action-pypi-publish v1.14.3, the release commit of that tag, pinned by .github/workflows/release.yml",
 }
 # the token right after one of these is named as what it is (a tree id of requisition_aws/, or a digest)
 NAMED_NOT_A_COMMIT = re.compile(r"(?:requisition_aws tree: `|\"requisition_aws_tree\": \"|(?i:sha-?256:? ))$")

@@ -14,8 +14,10 @@ import sys
 from .test_verify_offline import SCRIPT, records  # noqa: F401 (the fixture)
 
 from .conftest import ACT_TYPE
+from .lab_pass import lab_pass
 
 HELD = "log checkpoint: all checks held: inclusion, witness quorum, not older than the held size"
+
 FLAGS = ["--checkpoint", "n", "--inclusion-proof", "p.json", "--witness-policy", "w", "--held-size", "3",
          "--held-root", "r", "--consistency-proof", "c.json", "--key-transition", "t.json",
          "--held-to-transition-proof", "h.json"]
@@ -27,7 +29,7 @@ with open(sys.argv[0] + ".seen", "w") as handle:
     json.dump({"args": args, "record": json.load(open(args[args.index("--receipt") + 1]))}, handle)
 answer = open(sys.argv[0] + ".answer").read()
 print(answer)
-sys.exit(5)
+sys.exit(8)
 '''
 
 
@@ -41,7 +43,8 @@ def _stand_in(tmp_path, answer):
 def _run(paths, record, lab_verify, extra):
     proc = subprocess.run(
         [sys.executable, "-I", str(SCRIPT), "--arguments", str(paths["args"]), "--act-type", ACT_TYPE,
-         "--record", str(paths[record]), "--lab-verify", str(lab_verify), "--registry", str(paths["registry"])] + extra,
+         "--record", str(paths[record]), "--lab-verify", str(lab_verify), "--registry", str(paths["registry"])] + extra
+        + ([] if "--accept-signer" in extra else ["--accept-signer", "any"]),
         capture_output=True, text=True, timeout=120,
     )
     return proc, json.loads((lab_verify.parent / "lab-verify.seen").read_text())
@@ -55,15 +58,20 @@ def _with_cosignature(paths, tmp_path):
     return path, cosignature
 
 
-def test_the_flags_and_the_co_signature_are_handed_on_only_with_the_checkpoint(records, tmp_path):  # noqa: F811
+def test_the_flags_are_handed_on_only_with_the_checkpoint_and_the_co_signature_always(records, tmp_path):  # noqa: F811
     lab_verify = _stand_in(tmp_path, "lab checks.\n" + HELD + "\n\nverdict_code: lab_dev_key")
     records["cosigned"], cosignature = _with_cosignature(records, tmp_path)
-    _proc, seen = _run(records, "cosigned", lab_verify, FLAGS + ["--write-held-state"])
-    assert seen["args"][-len(FLAGS) - 1:] == FLAGS + ["--write-held-state"]
+    held = str(tmp_path / "held.json")
+    _proc, seen = _run(records, "cosigned", lab_verify, FLAGS + ["--held-state", held, "--write-held-state"])
+    # every checkpoint flag is handed on, and --write-held-state never is: verify_offline.py writes the held-state
+    # file itself, after its own PASS (HELD-STATE)
+    assert seen["args"][-len(FLAGS) - 2:] == FLAGS + ["--held-state", held]
+    assert "--write-held-state" not in seen["args"]
     assert seen["record"]["cosignature"] == cosignature
     _proc, seen = _run(records, "cosigned", lab_verify, [])
     assert not any(flag in seen["args"] for flag in FLAGS[::2])
-    assert "cosignature" not in seen["record"]
+    # the co-signature rides beside the record always: bin/lab-verify judges a stripped one by the same bytes
+    assert seen["record"]["cosignature"] == cosignature
 
 
 def test_a_checkpoint_refusal_fails_with_exit_6_naming_it(records, tmp_path):  # noqa: F811
@@ -83,19 +91,19 @@ def test_a_pass_that_does_not_say_every_check_held_fails_with_exit_6(records, tm
 def test_a_pass_with_every_check_held_says_what_the_checkpoint_shows(records, tmp_path):  # noqa: F811
     lab_verify = _stand_in(tmp_path, "lab checks.\n" + HELD + "\n\nverdict_code: lab_dev_key")
     proc, _seen = _run(records, "allow", lab_verify, FLAGS)
-    assert proc.returncode == 0, proc.stdout
+    assert lab_pass(proc), proc.stdout
     assert "== 4. the log checkpoint" in proc.stdout and "  " + HELD in proc.stdout
     assert "not older than the tree size given (section 4)." in proc.stdout
     proc, _seen = _run(records, "allow", lab_verify, [])
-    assert proc.returncode == 0 and "== 4." not in proc.stdout and "section 4" not in proc.stdout
+    assert lab_pass(proc) and "== 4." not in proc.stdout and "section 4" not in proc.stdout
 
 
 def test_a_usage_error_in_the_checkpoint_inputs_is_exit_2(records, tmp_path):  # noqa: F811
     lab_verify = _stand_in(tmp_path, "usage: --held-size and --held-root go together")
-    (tmp_path / "lab-verify").write_text(STAND_IN.replace("sys.exit(5)", "sys.exit(2)"))
+    (tmp_path / "lab-verify").write_text(STAND_IN.replace("sys.exit(8)", "sys.exit(2)"))
     proc, _seen = _run(records, "allow", lab_verify, FLAGS)
     assert proc.returncode == 2, proc.stdout
-    assert "verdict: FAIL (usage: the log checkpoint's inputs, as bin/lab-verify reports them above)" in proc.stdout
+    assert "verdict: USAGE (the log checkpoint's inputs, as bin/lab-verify reports them above)" in proc.stdout
 
 
 # --- a co-signature is given by its flag or its member, whatever JSON value it holds ------------------------------
@@ -138,3 +146,19 @@ def test_a_cosignature_given_as_null_is_refused_as_false_is_without_the_checkpoi
             assert "verdict: PASS" not in proc.stdout, (text, proc.stdout)
         answers[text] = (flag.returncode, member.returncode)
     assert len(set(answers.values())) == 1, answers
+
+
+def test_a_stripped_answer_of_lab_verify_must_agree_with_this_files_own_co_signature_check(records, tmp_path):  # noqa: F811
+    """bin/lab-verify's lab_cosignature_stripped (exit 5, its last check) is read as every check before it held; this
+    file then judges the co-signature itself. A record that carries a co-signature (this file's check does not find it
+    stripped), answered stripped by bin/lab-verify, is two answers that disagree: FAIL, exit 3, naming lab-verify's code; and no flag of this file's
+    call to bin/lab-verify asks it to leave the co-signature out (only --allow-classical-only is given)."""
+    script = tmp_path / "lab-verify"
+    script.write_text(STAND_IN.replace("sys.exit(8)", "sys.exit(5)"))
+    (tmp_path / "lab-verify.answer").write_text("TRUST NOT ESTABLISHED -- stripped.\n\nverdict_code: lab_cosignature_stripped")
+    records["cosigned"], _cosignature = _with_cosignature(records, tmp_path)
+    proc, seen = _run(records, "cosigned", script, [])
+    assert proc.returncode == 3, proc.stdout
+    assert proc.stdout.rstrip("\n").split("\n")[-1] == "verdict_code: lab_cosignature_stripped", proc.stdout
+    assert "the two answers disagree" in proc.stdout, proc.stdout
+    assert "--allow-classical-only" in seen["args"] and not any("caller" in a for a in seen["args"]), seen["args"]

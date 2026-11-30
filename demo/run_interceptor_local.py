@@ -56,6 +56,11 @@ def event(rpc_id, method, params=None, session="mcp-session-local"):
                            "body": body}}}
 
 
+def caller_source_shown(env) -> str:
+    """The caller source the interceptor will use: the configured one, else its default (sigv4)."""
+    return env.get("REQUISITION_CALLER_SOURCE", icp.DEFAULT_CALLER_SOURCE)
+
+
 def summarize(out: dict) -> str:
     mcp = out.get("mcp", {})
     passed = mcp.get("transformedGatewayRequest", {}).get("body", {})
@@ -71,7 +76,8 @@ def summarize(out: dict) -> str:
             return f"GATEWAY ANSWERS THE AGENT (tool not called): JSON-RPC error -- {body['error'].get('message')}"
         return f"GATEWAY ANSWERS THE AGENT: {json.dumps(body)[:200]}"
     if "transformedGatewayRequest" in mcp:
-        return "PASSED THROUGH UNCHANGED to the target (the tool runs with exactly these arguments)"
+        return ("PASSED ON to the target, built from the approved record (the approved arguments, the caller header "
+                "set by the interceptor)")
     return json.dumps(out)[:200]
 
 
@@ -90,6 +96,7 @@ def main() -> int:
            "REQUISITION_TOOLS": json.dumps({TOOL: "payments.refund_send"}),
            "REQUISITION_SEED": demo_seed(),
            "REQUISITION_STORE": str(store),
+           "REQUISITION_ALLOW_SINGLE_INSTANCE_STORE": "1",  # a local demo: this one process is the only instance
            "REQUISITION_AGENT": "agentcore-gateway-demo",
            "REQUISITION_KEYS_FILE": os.environ["REQUISITION_LAB_KEY_FILE"]}
     it = icp.from_env(env)
@@ -119,7 +126,7 @@ def main() -> int:
                                           "reason": "order 5530 cancelled before shipping"}}
     t.say(f"AgentCore Gateway REQUEST interceptor, run locally against the live lab (not deployed), run {run}")
     t.say("  events: AWS's documented interceptor input shape; handler: requisition_aws.interceptor.Interceptor.handle")
-    t.say(f"  {PLACEHOLDER_NOTE} (caller source: {os.environ.get('REQUISITION_CALLER_SOURCE', 'legacy_session')})")
+    t.say(f"  {PLACEHOLDER_NOTE} (caller source: {caller_source_shown(os.environ)})")
     steps = [
         ("1. the agent lists tools", event(1, "tools/list", session=session)),
         ("2. the agent calls a tool with no registered act type", event(2, "tools/call",

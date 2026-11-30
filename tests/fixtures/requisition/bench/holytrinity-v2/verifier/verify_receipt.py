@@ -3,7 +3,7 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """verify_receipt.py — check a Trinity authority receipt's Ed25519 signature.
 
-    python3 verify_receipt.py --receipt RECEIPT.json --registry REGISTRY.json [--at TIME]
+    python3 verify_receipt.py --receipt RECEIPT.json --registry REGISTRY.json [--allow-classical-only] [--at TIME]
         [--checkpoint NOTE --inclusion-proof PROOF.json --witness-policy POLICY
          [--held-size N --held-root ROOT | --held-state FILE [--write-held-state]]
          [--consistency-proof PROOF.json] [--key-transition RECORD.json [--held-to-transition-proof PROOF.json]]]
@@ -55,7 +55,40 @@ reach, and the cross-check test pins it exactly.
 VERDICT CODES. Every exit-1 and exit-5 message this file writes ends with a line
 `verdict_code: <code>`, the same code verify_receipt.exs and the issuing system name for that
 input, written to STDERR with the message. The cross-check test compares the codes, not only the
-exits, on every corpus row. Exit 0, 2 and 6 carry no code.
+exits, on every corpus row. Exit 0 and 6 carry no code, and exit 2 none but the key file form's
+(`key_algorithm_unknown`: a usage error that names the form of an input it read).
+
+ONE PUBLIC KEY, ONE STANDING. The key_id is outside the signed bytes, so a presenter chooses the entry
+that judges a receipt. Two defences, both stated in VERDICTS.md: where the signed metadata names a
+key_id, the receipt's key_id must be that text (key_id_mismatch, exit 1); and a key's standing is its
+public key's: every entry of the registry that holds the same public key is judged with the named one,
+and the strictest of them decides (a compromised, retired, example or unknown status of any of them; the
+latest valid_from and the earliest valid_to).
+
+THE REGISTRY IS ONE TRUST ROOT (default deny). Once the named entry has passed its own checks (its
+status, its fingerprint, its key, its window), every other entry of the registry must pass its own form:
+an object, a key_id that is text, a public_key that is canonical base64 of its algorithm's length (32
+bytes for ed25519, 2,592 for mldsa87), a public_key_fingerprint that is the SHA-256 of those bytes, a
+valid_from that is an instant and a valid_to that is null or an instant. A registry with an entry that
+fails it is refused as a whole (key_file_malformed, exit 5): no entry is ever dropped in silence, so a
+compromised entry written in a form this file does not read never leaves its key's standing.
+
+POST-QUANTUM BY POLICY AND A STRIPPED CO-SIGNATURE. This file checks no ML-DSA-87 signature. When the
+registry holds an entry whose algorithm is mldsa87, a post-quantum signature over the receipt is expected,
+and this file cannot establish one: it answers pq_missing (exit 5) unless --allow-classical-only is given.
+A receipt whose signed metadata.cosign.status is "signed" and that carries no co-signature was stripped
+(cosignature_stripped, exit 5), whatever flag is given: a member "cosignature" that is not an object whose
+signature, key_id, signed_payload and receipt_hash are text (null, empty, of another type) is none. No flag
+lifts the stripped refusal, and only --allow-classical-only, the relying party's own choice, lifts the
+expectation; no caller has another way past either. bin/lab-verify runs this file with --allow-classical-only,
+judges the post-quantum expectation itself, and reads a cosignature_stripped answer as this file's last
+refusal (every check before it held). THE KEY FILE FORM:
+every object in the registry's entries names its algorithm exactly ed25519 or mldsa87, else the registry
+is not read (exit 2, key_algorithm_unknown), so a misspelt algorithm never switches the expectation off.
+
+THE RUNTIME. This file checks Ed25519 in its own standard-library arithmetic, so no runtime can refuse the
+algorithm to it, and it never answers "ed25519_unavailable_in_runtime": verify_receipt.exs's answer (exit 2,
+nothing judged) on an Erlang/OTP whose OpenSSL runs in FIPS mode, which refuses EdDSA (VERDICTS.md).
 
 LOG CHECKPOINTS. With --checkpoint, a receipt that VERIFIED is also checked against a checkpoint of
 the evaluation environment's transparency log: its inclusion under a checkpoint signed by the log key
@@ -83,6 +116,7 @@ exception nobody foresaw into exit 2 with a one-line message, never into 0 or 1.
 import base64
 import hashlib
 import json
+import os
 import re
 import sys
 
@@ -94,9 +128,10 @@ import sys
 # parsed, and no more than this many bytes plus one are ever taken into memory.
 MAX_INPUT_BYTES = 1048576
 # A number is read as a JSON number, which has no NaN, no Infinity and no value beyond a double. An
-# integer written with more characters than this, its sign included, is not read: the issuing
-# system's JSON reader refuses it, and so do both verifiers.
-MAX_INTEGER_CHARACTERS = 1024
+# integer outside +-(2^53-1) is not read (the canonical form's integer range, and the one rule of every
+# reader of these records: the issuing system's, lab-verify's, the libraries'; before this release the
+# bound was 1024 characters).
+MAX_INTEGER = 9_007_199_254_740_991
 # The deepest nesting of arrays and objects that is read. Python's own recursion limit would
 # otherwise decide, and decide differently from the other runtimes.
 MAX_DEPTH = 64
@@ -328,8 +363,9 @@ def _constant(name):
 
 
 def _integer(text):
-    if len(text) > MAX_INTEGER_CHARACTERS:
-        raise ValueError("an integer of more than %d characters" % MAX_INTEGER_CHARACTERS)
+    # 2^53-1 has 16 digits: a longer text is outside the range, and is never converted
+    if len(text.lstrip("-")) > 16 or not -MAX_INTEGER <= int(text) <= MAX_INTEGER:
+        raise ValueError("an integer outside +-(2^53-1)")
     return int(text)
 
 
@@ -353,8 +389,7 @@ def parse_json(text):
     runtimes read it to two values); an object that repeats a member name is refused, at every
     depth, the names compared
     after their escapes are decoded (one JSON reader keeps the first occurrence and another the
-    last, so a repeated name is two documents in one); an integer of more than
-    MAX_INTEGER_CHARACTERS characters is refused; a string holding an unpaired surrogate is
+    last, so a repeated name is two documents in one); an integer outside +-(2^53-1) is refused; a string holding an unpaired surrogate is
     refused; and nesting deeper than MAX_DEPTH is refused. The input files AND the signed bytes are
     read through here: there is one rule and no exception to it."""
     if _too_deep(text):
@@ -405,17 +440,21 @@ def die(code, message, stream=sys.stderr, verdict_code=None):
 # Base64 as verify_receipt.exs and the issuing system read it: groups of four characters of the
 # standard alphabet, the last group padded with `=` to four, and nothing else. Python's decoder
 # alone also takes a full group followed by stray `=`; the form is checked here, so that decoder
-# does not decide.
+# does not decide. And CANONICAL: the text must be what encoding its bytes gives back, so the
+# unused low bits of the last character are zero. A decoder drops those bits, so without this one
+# signature or key has up to 16 spellings that read to the same bytes; a text that is not the
+# encoding of its bytes has no bytes (VERDICTS.md, the reading rule).
 _BASE64 = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?\Z")
 
 
 def b64(value):
-    if not _BASE64.match(value):
+    if not isinstance(value, str) or not _BASE64.match(value):
         return None
     try:
-        return base64.b64decode(value, validate=True)
+        raw = base64.b64decode(value, validate=True)
     except Exception:
         return None
+    return raw if base64.b64encode(raw).decode("ascii") == value else None
 
 
 def timestamp(value):
@@ -442,6 +481,45 @@ def timestamp(value):
     if day < 1 or day > days:
         return None
     return (value[0:4], value[5:7], value[8:10], value[11:13], value[14:16], value[17:19])
+
+
+# THE REGISTRY IS ONE TRUST ROOT (the header): the length of a public key by its algorithm (THE KEY FILE FORM has
+# already refused any other algorithm)
+KEY_BYTES = {"ed25519": 32, "mldsa87": 2592}
+
+
+def entry_form_fault(item):
+    """None when a registry entry passes its own form, else what fails, in words: an object; a key_id that is text; a
+    public_key that is canonical base64 of its algorithm's length; a public_key_fingerprint that is the lowercase hex
+    SHA-256 of those bytes; a valid_from that is an instant, and a valid_to that is null (or absent) or an instant."""
+    if not isinstance(item, dict):
+        return "is not an object"
+    if not isinstance(member(item, "key_id"), str):
+        return "has no key_id that is text"
+    raw = b64(member(item, "public_key"))
+    if raw is None or len(raw) != KEY_BYTES.get(member(item, "algorithm"), -1):
+        return "has no public_key that is canonical base64 of its algorithm's length"
+    if member(item, "public_key_fingerprint") != hashlib.sha256(raw).hexdigest():
+        return "does not hash to its own public_key_fingerprint"
+    if timestamp(member(item, "valid_from")) is None:
+        return "has no usable valid_from"
+    if member(item, "valid_to") is not None and timestamp(member(item, "valid_to")) is None:
+        return "has an unreadable valid_to"
+    return None
+
+
+def shown_id(item):
+    """An entry's key_id for a message: escaped, at most 128 characters, or a fixed phrase."""
+    key_id = member(item, "key_id")
+    return repr(key_id)[:128] if isinstance(key_id, str) else "none that is text"
+
+
+def carries_cosignature(receipt):
+    """True when the receipt carries a co-signature beside its envelope: a member cosignature that is an object whose
+    signature, key_id, signed_payload and receipt_hash are text. Any other value (null, empty, a list, a number, an
+    object without those four texts) is no co-signature."""
+    cosignature = member(receipt, "cosignature")
+    return isinstance(cosignature, dict) and all(isinstance(member(cosignature, name), str) for name in ENVELOPE)
 
 
 def tagged(value):
@@ -616,11 +694,8 @@ class CheckpointUsage(Exception):
 
 
 def _cp_b64(value):
-    """Canonical base64 only: the text must be what encoding its bytes gives back."""
-    raw = b64(value) if isinstance(value, str) else None
-    if raw is None or base64.b64encode(raw).decode("ascii") != value:
-        return None
-    return raw
+    """Canonical base64 only: the text must be what encoding its bytes gives back (b64, the one reader)."""
+    return b64(value)
 
 
 def _cp_hash(data):
@@ -661,34 +736,59 @@ def checkpoint_vkey(text):
 def checkpoint_policy(raw):
     """The relying party's witness policy, read as the lab reads one (its WitnessPolicy, verify
     mode), and requiring at least one log line. CheckpointUsage on a policy that does not read;
-    CheckpointRefused (checkpoint_algorithm_unsupported) on a witness this file cannot check."""
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        raise CheckpointUsage("the witness policy is not UTF-8")
-    logs, witnesses, components, quorum = [], [], {}, None
+    CheckpointRefused (checkpoint_algorithm_unsupported) on a witness this file cannot check.
+
+    THE POLICY READING RULE (CHECKPOINTS.md, "The witness policy"; the same text in verify_receipt.exs): every byte
+    is printable ASCII (0x20 to 0x7E) or LF (0x0A), else the policy is not read, whatever the byte (a tab, a CR, any
+    other space, a letter outside ASCII, in a name or in a comment). Lines are split on LF; a comment starts at a
+    line's first `#`; fields are split on the space U+0020 alone, empty fields dropped.
+
+    ONE KEY, ONE COMPONENT. A line has exactly its kind's fields (log 2, witness 3, quorum 2, group 4 or more); a
+    group names a member once; no two log or witness lines carry the same raw public key (the bytes after the key
+    type), whatever their names or key types; no component is named `none` (the word `quorum none` uses); and the
+    quorum reaches each witness by one path (checkpoint_one_path: a refusal, checkpoint_witness_reached_twice). So a
+    quorum is counted over distinct keys under distinct names, and one cosignature never meets two of its places."""
+    if any(byte != 0x0A and not 0x20 <= byte <= 0x7E for byte in raw):
+        raise CheckpointUsage("the witness policy holds a byte that is neither printable ASCII nor LF")
+    text = raw.decode("ascii")
+    logs, witnesses, components, quorum, publics = [], [], {}, None, set()
+
+    def distinct(key, number):
+        if key["public"] in publics:
+            raise CheckpointUsage("the witness policy, line %d: a public key another log or witness line "
+                                  "carries" % number)
+        publics.add(key["public"])
+
+    def named(name, number):
+        if name in components:
+            raise CheckpointUsage("the witness policy, line %d: the name %r is taken" % (number, name))
+        if name == "none":
+            raise CheckpointUsage("the witness policy, line %d: no component may be named none" % number)
+
     for number, line in enumerate(text.split("\n"), 1):
-        fields = line.split("#", 1)[0].split()
+        fields = [field for field in line.split("#", 1)[0].split(" ") if field]
         if not fields:
             continue
         word = fields[0]
-        if word == "log" and len(fields) >= 2:
+        if word == "log" and len(fields) == 2:
             key = checkpoint_vkey(fields[1])
             if key is None or key["kind"] != "ed25519":
                 raise CheckpointUsage("the witness policy, line %d: not an Ed25519 log vkey" % number)
+            distinct(key, number)
             logs.append(key)
-        elif word == "witness" and len(fields) >= 3:
-            if fields[1] in components:
-                raise CheckpointUsage("the witness policy, line %d: the name %r is taken" % (number, fields[1]))
+        elif word == "witness" and len(fields) == 3:
+            named(fields[1], number)
             key = checkpoint_vkey(fields[2])
             if key is None or key["kind"] not in ("cosig_ed25519", "cosig_mldsa44"):
                 raise CheckpointUsage("the witness policy, line %d: not a witness cosigner vkey" % number)
+            distinct(key, number)
             components[fields[1]] = ("witness", key)
             witnesses.append(key)
         elif word == "group" and len(fields) >= 4:
             name, threshold, members = fields[1], fields[2], fields[3:]
-            if name in components:
-                raise CheckpointUsage("the witness policy, line %d: the name %r is taken" % (number, name))
+            named(name, number)
+            if len(set(members)) != len(members):
+                raise CheckpointUsage("the witness policy, line %d: a group names a member twice" % number)
             if threshold == "any":
                 count = 1
             elif threshold == "all":
@@ -700,7 +800,7 @@ def checkpoint_policy(raw):
             if any(member not in components for member in members):
                 raise CheckpointUsage("the witness policy, line %d: a member is not defined above it" % number)
             components[name] = ("group", count, members)
-        elif word == "quorum" and len(fields) >= 2:
+        elif word == "quorum" and len(fields) == 2:
             if quorum is not None:
                 raise CheckpointUsage("the witness policy, line %d: a second quorum line" % number)
             quorum = fields[1]
@@ -712,6 +812,7 @@ def checkpoint_policy(raw):
         raise CheckpointUsage("the witness policy's quorum %r is not defined" % quorum)
     if not logs:
         raise CheckpointUsage("the witness policy has no log line: the log key is the relying party's to name")
+    checkpoint_one_path(components, quorum)
     unsupported = [key["name"] for key in witnesses if key["kind"] == "cosig_mldsa44"]
     if unsupported:
         raise CheckpointRefused(
@@ -719,6 +820,29 @@ def checkpoint_policy(raw):
             "the witness policy names ML-DSA-44 (type 0x06) witness key(s) %s; this verifier computes Ed25519 only"
             % ", ".join(sorted(unsupported)))
     return {"logs": logs, "witnesses": witnesses, "components": components, "quorum": quorum}
+
+
+def checkpoint_one_path(components, quorum):
+    """ONE PATH PER WITNESS (C1): CheckpointRefused (checkpoint_witness_reached_twice) when the quorum reaches one
+    witness by more than one path: a group and the witness under one parent, two groups naming one witness, a group
+    named by two groups, at any depth. Each witness of a quorum then stands for one place in it, and one cosignature
+    never meets two. A component the quorum does not reach is not walked. The walk stops at the first witness reached
+    again, so no component is expanded more than twice."""
+    if quorum == "none":
+        return
+    seen, stack = set(), [quorum]
+    while stack:
+        name = stack.pop()
+        component = components[name]
+        if component[0] == "group":
+            stack.extend(reversed(component[2]))
+        elif name in seen:
+            raise CheckpointRefused(
+                "checkpoint_witness_reached_twice",
+                "the witness policy reaches the witness %r from its quorum %r by more than one path; each witness "
+                "is one place in a quorum" % (name, quorum))
+        else:
+            seen.add(name)
 
 
 def checkpoint_note(raw):
@@ -1040,6 +1164,61 @@ def checkpoint_held(opts):
     return int(size), root, origin
 
 
+# --- HELD-STATE: one text in verify_receipt.py, bin/lab-verify and verify_offline.py (CHECKPOINTS.md, "The held-state
+# file"). Only the outermost tool of a run writes the file, and only once its final verdict is a pass; an inner tool is
+# never handed --write-held-state. The write never lowers the file and never happens in place: under an exclusive lock
+# file <file>.lock (created, never waited on), the file is read again; it is replaced, by a temporary file in its own
+# directory flushed, synced and renamed over it, only when it is still what this run read at its start and it is
+# absent, or names the same origin with a smaller size. A test passes HELD_STATE_HOOK through runpy's init_globals to
+# act between this run's read and its write; in every other run it is None.
+HELD_STATE_HOOK = globals().get("HELD_STATE_HOOK")
+
+
+def write_held_state(path, text, origin, size, before, read):
+    """Write `text`, the state of the checkpoint judged (`origin`, `size`), to the held-state file at `path`. `before`
+    is the file's JSON value as this run read it at its start (None: absent); `read` reads it again. Returns the line
+    that says what happened, or None when there is nothing to write; ValueError (a usage error) when the lock file
+    exists or the write fails, in which case the file is as it was."""
+    if HELD_STATE_HOOK is not None:
+        HELD_STATE_HOOK(path)
+    lock = path + ".lock"
+    try:
+        os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        raise ValueError("cannot write the held-state file: %s exists (another run, or a stale lock to remove)" % lock)
+    except OSError as error:
+        raise ValueError("cannot write the held-state file %s: %s" % (path, error))
+    temporary = os.path.join(os.path.dirname(os.path.abspath(path)), ".%s.%d.tmp" % (os.path.basename(path), os.getpid()))
+    try:
+        try:
+            now = read(path)
+        except FileNotFoundError:
+            now = None
+        except (OSError, ValueError):
+            now = ()  # no longer readable: not what this run read, and not this run's to replace
+        if now != before:
+            return "log checkpoint: the held-state file changed during this run; not written"
+        held_size = before.get("size") if isinstance(before, dict) else None
+        if before is not None and not (before.get("origin") == origin and isinstance(held_size, int)
+                                       and not isinstance(held_size, bool) and held_size < size):
+            return None
+        with open(temporary, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        return "log checkpoint: the held-state file now holds size %d" % size
+    except OSError as error:
+        raise ValueError("cannot write the held-state file %s: %s" % (path, error))
+    finally:
+        for leftover in (temporary, lock):  # the temporary is left only when the rename did not happen
+            try:
+                os.remove(leftover)
+            except OSError:
+                pass
+# --- end of HELD-STATE ---
+
+
 def checkpoint_inputs(opts):
     """None without --checkpoint and its companions; else the inputs, read (CheckpointUsage when incomplete).
     JSON inputs are read by THE READING RULE (read_json)."""
@@ -1071,6 +1250,14 @@ def checkpoint_inputs(opts):
     for name in ("held-state", "write-held-state"):
         if name in opts:
             inputs[name] = opts[name]
+    if "write-held-state" in opts:
+        # the file as this run read it, for the write's second read under the lock (HELD-STATE)
+        try:
+            inputs["held-before"] = read_json(opts["held-state"])
+        except FileNotFoundError:
+            inputs["held-before"] = None
+        except (OSError, ValueError) as error:
+            raise CheckpointUsage("the held-state file is not readable: %s" % error)
     return inputs
 
 
@@ -1091,8 +1278,8 @@ def main(argv):
                 die(EXIT_USAGE, "usage: %s requires a value" % flag)
             opts[flag[2:]] = argv[index + 1]
             index += 2
-        elif flag == "--write-held-state":
-            opts["write-held-state"] = True
+        elif flag in ("--write-held-state", "--allow-classical-only"):
+            opts[flag[2:]] = True
             index += 1
         else:
             # An argument this verifier does not take is refused, never skipped: a skipped "--att TIME" would be a
@@ -1156,6 +1343,14 @@ def main(argv):
         print("note: the receipt carries a public_key; it is ignored. Trust comes from --registry.")
 
     entries = member(registry, "entries")
+    # THE KEY FILE FORM: every object in the registry's entries names its algorithm exactly ed25519 or mldsa87, else the
+    # registry is not read (a usage error naming the form of the input read); a misspelt algorithm would otherwise
+    # switch the post-quantum expectation off in silence
+    for index, item in enumerate(entries if isinstance(entries, list) else []):
+        if isinstance(item, dict) and member(item, "algorithm") not in ("ed25519", "mldsa87"):
+            die(EXIT_USAGE, "usage: the registry is not read: its entry %d names algorithm %r; a registry names ed25519 "
+                "or mldsa87 only, and an entry without one is not read" % (index, repr(member(item, "algorithm"))[:64]),
+                verdict_code="key_algorithm_unknown")
     if not isinstance(entries, list):
         die(
             EXIT_NO_TRUST,
@@ -1195,13 +1390,16 @@ def main(argv):
 
     # DEFAULT DENY. The registry defines exactly four statuses. Unknown standing is not good
     # standing, and a status this verifier cannot interpret is a reason to refuse, never to pass.
-    if not isinstance(status, str) or status not in STATUSES:
+    if (not isinstance(status, str) or status not in STATUSES
+            or (status == "retired" and member(entry, "valid_to") is None)):
         die(
             EXIT_NO_TRUST,
-            "TRUST NOT ESTABLISHED — key_id %r carries status %r.\n\n"
+            "TRUST NOT ESTABLISHED — key_id %r carries status %r%s.\n\n"
             "The registry defines exactly four: example, active, retired, compromised. A status\n"
             "outside that set, or absent, is standing this verifier cannot interpret. It refuses\n"
-            "rather than treating the unrecognised as the benign." % (key_id, status),
+            "rather than treating the unrecognised as the benign. A retired key with no valid_to\n"
+            "has no end to its window, and is no standing either."
+            % (key_id, status, " with no valid_to" if status == "retired" else ""),
             verdict_code="key_status_not_active",
         )
 
@@ -1270,6 +1468,48 @@ def main(argv):
             verdict_code="key_valid_to_unreadable",
         )
 
+    # THE REGISTRY IS ONE TRUST ROOT (above): every other entry passes its own form, or the registry is not used
+    for index, other in enumerate(entries):
+        if other is entry:
+            continue
+        fault = entry_form_fault(other)
+        if fault is not None:
+            die(
+                EXIT_NO_TRUST,
+                "TRUST NOT ESTABLISHED — entry %d of the registry (key_id %s) %s.\n\n"
+                "The registry is one trust root: an entry this verifier cannot read is never dropped, because a\n"
+                "compromised entry written in such a form would leave its key's standing in silence. The registry\n"
+                "is refused as a whole, whichever entry the receipt names." % (index, shown_id(other), fault),
+                verdict_code="key_file_malformed",
+            )
+
+    # ONE PUBLIC KEY, ONE STANDING (above): the other entries that hold this public key (each passed its own form)
+    # are judged with it, by the same steps; the strictest decides
+    group = [entry] + [
+        other for other in entries
+        if isinstance(other, dict) and other is not entry and b64(member(other, "public_key")) == raw_key
+    ]
+    for other in group[1:]:
+        other_status = member(other, "status")
+        if (not isinstance(other_status, str) or other_status not in STATUSES or other_status == "example"
+                or (other_status == "retired" and member(other, "valid_to") is None)):
+            die(
+                EXIT_NO_TRUST,
+                "TRUST NOT ESTABLISHED — key_id %r holds the public key that key_id %s also holds, under status %r.\n\n"
+                "A key's standing is its public key's: one key under two ids takes the strictest standing of its\n"
+                "entries, and a status this verifier cannot take for good standing is a reason to refuse."
+                % (key_id, repr(member(other, "key_id"))[:128], other_status),
+                verdict_code="key_is_example" if other_status == "example" else "key_status_not_active",
+            )
+
+    # the window of the public key: the latest valid_from and the earliest valid_to of its entries
+    for other in group[1:]:
+        # each other entry passed its own form (THE REGISTRY IS ONE TRUST ROOT), so its window reads
+        other_from, other_to = timestamp(member(other, "valid_from")), member(other, "valid_to")
+        valid_from = max(valid_from, other_from)
+        if other_to is not None:
+            valid_to = timestamp(other_to) if valid_to is None else min(valid_to, timestamp(other_to))
+
     # The signed bytes are read by the same rule as the input files. Bytes that are not read
     # (not JSON, an object repeating a member name, too deep, a number that is not read) carry no
     # readable occurred_at: a trust question, asked before anything accuses the receipt.
@@ -1293,6 +1533,15 @@ def main(argv):
             "and a real calendar instant; it is refused rather than coerced, so the\n"
             "implementations cannot drift." % (": " + unread if unread else ""),
             verdict_code="signed_occurred_at_unreadable",
+        )
+    metadata = member(signed, "metadata")
+    if not isinstance(metadata, dict):
+        die(
+            EXIT_NO_TRUST,
+            "TRUST NOT ESTABLISHED — the signed bytes carry no metadata object.\n\n"
+            "Every record of these verifiers signs its metadata as an object; bytes that do not are not a record\n"
+            "this verifier can judge.",
+            verdict_code="signed_metadata_missing",
         )
 
     # --- the receipt itself. From here to the signature check everything accuses the receipt, so
@@ -1327,6 +1576,17 @@ def main(argv):
             verdict_code="displayed_field_mismatch",
         )
 
+    # ONE PUBLIC KEY, ONE STANDING (above): where the signed metadata names a key_id, the receipt's is that text
+    if "key_id" in metadata and metadata["key_id"] != key_id:
+        die(
+            EXIT_INVALID,
+            "SIGNATURE INVALID — the receipt is presented under key_id %r, but the SIGNED bytes name key_id %s.\n\n"
+            "The key_id beside the signed bytes chooses the entry that judges the receipt; the signed one is the\n"
+            "receipt's own, and a receipt presented under another is a claim no signature stands behind."
+            % (key_id, repr(metadata["key_id"])[:128]),
+            verdict_code="key_id_mismatch",
+        )
+
     # A signature that does not decode or is not 64 raw bytes is MALFORMED --
     # the taxonomy's word, the Elixir verifier's and the issuing system's; one that decodes and
     # fails the curve check is INVALID.
@@ -1346,7 +1606,9 @@ def main(argv):
 
     # 6 asserts the signature IS cryptographically valid, so it cannot be reached over a failed
     # verification. It sits after the checks above for that reason and not by accident.
-    if status == "compromised":
+    compromised = [other for other in group if member(other, "status") == "compromised"]
+    if compromised:
+        entry = compromised[0]
         die(
             EXIT_COMPROMISED,
             "KEY COMPROMISED — the signature is cryptographically valid under key_id %r, but the\n"
@@ -1386,6 +1648,28 @@ def main(argv):
             verdict_code="signed_outside_key_validity",
         )
 
+    # POST-QUANTUM BY POLICY AND A STRIPPED CO-SIGNATURE (above): after every other check, never hiding one; no flag
+    # lifts the stripped refusal
+    cosign = member(metadata, "cosign")
+    if isinstance(cosign, dict) and member(cosign, "status") == "signed" and not carries_cosignature(receipt):
+        die(
+            EXIT_NO_TRUST,
+            "TRUST NOT ESTABLISHED — the signed metadata.cosign.status is \"signed\", and the receipt carries no\n"
+            "co-signature (a member cosignature that is an object whose signature, key_id, signed_payload and\n"
+            "receipt_hash are text): it was stripped. The receipt says it carries a post-quantum signature it does\n"
+            "not carry.",
+            verdict_code="cosignature_stripped",
+        )
+    if "allow-classical-only" not in opts and any(isinstance(e, dict) and member(e, "algorithm") == "mldsa87"
+                                                   for e in entries):
+        die(
+            EXIT_NO_TRUST,
+            "TRUST NOT ESTABLISHED — the registry pins an ML-DSA-87 key, so a post-quantum signature over the receipt\n"
+            "is expected, and this verifier checks no ML-DSA-87 signature (verify_offline.py does).\n\n"
+            "--allow-classical-only accepts the Ed25519 signature alone under this registry.",
+            verdict_code="pq_missing",
+        )
+
     # A signature binds the receipt's position in its chain only when the signed bytes carry both
     # members. Nothing above requires either, so the note says which is absent.
     absent = [name for name in ("sequence", "previous_hash") if name not in signed]
@@ -1417,11 +1701,12 @@ def main(argv):
         held = checkpoint["held"]
         if "write-held-state" in checkpoint and (held is None or judged["size"] > held[0]):
             try:
-                with open(checkpoint["held-state"], "w", encoding="utf-8") as handle:
-                    handle.write(checkpoint_state_text(judged))
-            except OSError as error:
-                die(EXIT_USAGE, "cannot write the held-state file %s: %s" % (checkpoint["held-state"], error))
-            checkpoint_lines.append("log checkpoint: the held-state file now holds size %d" % judged["size"])
+                written = write_held_state(checkpoint["held-state"], checkpoint_state_text(judged), judged["origin"],
+                                           judged["size"], checkpoint["held-before"], read_json)
+            except ValueError as error:
+                die(EXIT_USAGE, "usage: %s" % error)
+            if written is not None:
+                checkpoint_lines.append(written)
 
     print(
         "VERIFIED — signature is valid under key_id %r (status: %s).\n\n"

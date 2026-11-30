@@ -50,7 +50,8 @@ from strands import Agent, tool
 
 from requisition_aws import canonical
 from requisition_aws.client import Client, RequisitionError
-from requisition_aws.gate import Gate, arguments_object
+from requisition_aws.caller import caller_session
+from requisition_aws.gate import Gate, Sanction, arguments_object
 from requisition_aws.interceptor import Interceptor
 from requisition_aws.keys import KeyRegistry
 from requisition_aws.registry import ToolRegistry
@@ -82,10 +83,34 @@ def lab(clock):
     server.stop()
 
 
-def gate_for(server, path, clock):
+def gate_for(server, path, clock, **kw):
     client = Client(server.base_url, server.credential, server.principal, timeout=5)
     return Gate(client, Store(str(path), clock=clock), approval_base_url="http://127.0.0.1:4000",
-                keys=KeyRegistry.from_bytes(client.keys()), clock=clock)
+                keys=KeyRegistry.from_bytes(client.keys(), accept_signers=None), clock=clock, **kw)
+
+
+def read_restored(gate, request_id, args):
+    """The form's gate reads the restored request by its id (what a lost store, or a second instance holding the
+    request, would do). Since 0.2.1 no form ADOPTS a request through the server's act-hash lookup, so a new call
+    files a new request; the fence is what refuses the re-minted statement when the request is read."""
+    stale = Sanction(request_id, ACT_TYPE, canonical.act_hash(ACT_TYPE, args), "pending", "")
+    return gate.read(stale, args)
+
+
+def assert_the_restored_approval_is_refused_by_the_spend(gate, request_id, args):
+    """The form's gate reads the restored request (S' at a position never held: no evidence), the restored service
+    allows it, and the claim every form makes before acting refuses it: the approval was spent here already."""
+    s2 = read_restored(gate, request_id, args)
+    assert s2.status == "sanctioned" and gate.store.evidence() == []
+    again = gate.execute(s2, args, "nonce-restored")
+    assert again.allowed  # the old weakness, shown honestly: the restored service allows the same approval
+    claim = gate.claim(again, {"form": "test", "state": "admitted"})
+    assert claim.code == APPROVAL_USED and not gate.store.has_run(s2.statement_id)
+
+
+def assert_new_call_files_anew(server, request_id, before):
+    """A new call after the rollback is pending on a NEW request: the restored approval is never adopted."""
+    assert len(server.requests) == before + 1 and request_id in server.requests
 
 
 def signed(envelope):
@@ -139,7 +164,7 @@ def test_admit_remembers_every_position_and_a_second_read_is_known(lab, tmp_path
 
 
 def test_two_records_at_one_position_are_equivocation_with_both_saved(lab, tmp_path, clock):
-    keys = KeyRegistry.from_bytes(json.dumps(lab.registry).encode())
+    keys = KeyRegistry.from_bytes(json.dumps(lab.registry).encode(), accept_signers=None)
     store = Store(str(tmp_path / "s.json"), clock=clock)
     (d0,) = lab.pump_denies(1)
     snap = lab.snapshot()
@@ -212,7 +237,7 @@ def test_concurrent_claims_on_one_approval_admit_exactly_one(lab, tmp_path, cloc
 
 
 def _sanctioned_and_snapshot(gate, server, args):
-    s = gate.file_or_find(ACT_TYPE, args)
+    s = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
     server.approve(s.request_id)  # the two approvals
     h0 = server.head()
     snap = server.snapshot()  # after the approvals, before the caller's first GET
@@ -236,7 +261,7 @@ def test_gate_statement_decision_and_outcome_enter_the_position_memory(lab, tmp_
 
 
 def test_gate_remint_at_a_held_position_is_refused_at_the_statement_read(lab, tmp_path, clock):
-    gate = gate_for(lab, tmp_path / "s.json", clock)
+    gate = gate_for(lab, tmp_path / "s.json", clock, adopt_open_requests=True)  # the gate's adoption, opted in
     keys = gate.keys
     args = arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args())
     s, snap, h0 = _sanctioned_and_snapshot(gate, lab, args)
@@ -247,7 +272,7 @@ def test_gate_remint_at_a_held_position_is_refused_at_the_statement_read(lab, tm
                                             "form": "test"})
     remint(lab, clock, snap, h0)
     with pytest.raises(RequisitionError) as refused:
-        gate.file_or_find(ACT_TYPE, args)  # lookup adopts the restored request; the GET re-mints S'
+        gate.file_or_find(ACT_TYPE, args, caller="test-caller")  # lookup adopts the restored request; the GET re-mints S'
     assert refused.value.code == EQUIVOCATED
     s_prime = statement_of(lab, s.request_id)
     assert s_prime is not None and s_prime["receipt_hash"] != s.statement_id  # the restored service DID re-mint
@@ -256,7 +281,7 @@ def test_gate_remint_at_a_held_position_is_refused_at_the_statement_read(lab, tm
 
 
 def test_gate_remint_at_an_unheld_position_is_refused_by_the_approval_spend(lab, tmp_path, clock):
-    gate = gate_for(lab, tmp_path / "s.json", clock)
+    gate = gate_for(lab, tmp_path / "s.json", clock, adopt_open_requests=True)  # the gate's adoption, opted in
     args = arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args())
     s, snap, h0 = _sanctioned_and_snapshot(gate, lab, args)
     s = gate.read(s, args)
@@ -264,7 +289,7 @@ def test_gate_remint_at_an_unheld_position_is_refused_by_the_approval_spend(lab,
     assert gate.store.admit(allow.decision, spend={"statement_id": s.statement_id, "approval_request_id": s.approval_id,
                                                    "form": "test"}).code is None
     remint(lab, clock, snap, h0, other_traffic=5)
-    s2 = gate.file_or_find(ACT_TYPE, args)  # S' at a position never held: no evidence, no refusal yet
+    s2 = gate.file_or_find(ACT_TYPE, args, caller="test-caller")  # S' at a position never held: no evidence, no refusal yet
     assert s2.status == "sanctioned" and s2.statement_id != s.statement_id and s2.approval_id == s.approval_id
     again = gate.execute(s2, args, "nonce-3")
     assert again.allowed  # the old weakness, shown honestly: the restored service allows the same approval
@@ -294,26 +319,36 @@ def _interceptor_used_once(lab, ic):
     return ev, ev2, request_id, statement_of(lab, request_id), snap, h0
 
 
+INTERCEPTOR_ARGS = lambda: arguments_object("agentcore-gateway", caller_session(  # noqa: E731
+    "sigv4:AKIAFIXTURENOTREAL01", "mcp-session-0b1c2d3e"), ACT_TYPE, refund_args())
+
+
 def test_interceptor_remint_at_a_held_position_is_refused_equivocated(lab, tmp_path, clock):
     ic = interceptor_for(lab, tmp_path, clock)
     ev, _, request_id, s, snap, h0 = _interceptor_used_once(lab, ic)
     remint(lab, clock, snap, h0)
+    before = len(lab.requests)
     out = ic.handle(with_id(ev, 9))
     assert "transformedGatewayRequest" not in out["mcp"]
-    # a tool error naming the code, not JSON-RPC -32000 (retryable)
-    result = body_of(out)["result"]
-    assert result["isError"] is True and result["_meta"]["requisition"]["code"] == EQUIVOCATED
+    assert body_of(out)["result"]["_meta"]["requisition"]["status"] == "pending"
+    assert_new_call_files_anew(lab, request_id, before)
+    with pytest.raises(RequisitionError) as refused:
+        read_restored(ic.gate, request_id, INTERCEPTOR_ARGS())
+    assert refused.value.code == EQUIVOCATED
     assert_equivocation_evidence(ic.gate.store, ic.gate.keys, s, statement_of(lab, request_id))
 
 
-def test_interceptor_remint_at_an_unheld_position_is_refused_approval_used(lab, tmp_path, clock):
+def test_interceptor_remint_at_an_unheld_position_is_not_adopted(lab, tmp_path, clock):
     ic = interceptor_for(lab, tmp_path, clock)
-    ev, _, _, _, snap, h0 = _interceptor_used_once(lab, ic)
+    ev, _, request_id, _, snap, h0 = _interceptor_used_once(lab, ic)
     remint(lab, clock, snap, h0, other_traffic=5)
+    before = len(lab.requests)
     out = ic.handle(with_id(ev, 9))
-    assert "transformedGatewayRequest" not in out["mcp"]
-    assert APPROVAL_USED in json.dumps(out)
+    assert "transformedGatewayRequest" not in out["mcp"]  # the restored approval is not adopted: a new request
+    assert body_of(out)["result"]["_meta"]["requisition"]["status"] == "pending"
+    assert len(lab.requests) == before + 1
     assert ic.gate.store.evidence() == []
+    assert_the_restored_approval_is_refused_by_the_spend(ic.gate, request_id, INTERCEPTOR_ARGS())
 
 
 def test_interceptor_exact_retry_unchanged_and_writes_no_evidence(lab, tmp_path, clock):
@@ -357,19 +392,29 @@ def test_target_remint_at_a_held_position_is_refused_equivocated(lab, tmp_path, 
     assert first["isError"] is False and len(ledger.entries()) == 1
     s = statement_of(lab, request_id)
     remint(lab, clock, snap, h0)
+    before = len(lab.requests)
     _, body = target_call(t, 3)
-    assert body["result"]["isError"] is True and EQUIVOCATED in json.dumps(body["result"])
+    assert body["result"]["isError"] is True and body["result"]["_meta"]["requisition"]["status"] == "pending"
+    assert_new_call_files_anew(lab, request_id, before)
     assert len(ledger.entries()) == 1  # the refund did not run again
+    with pytest.raises(RequisitionError) as refused:
+        read_restored(t.gate, request_id, arguments_object("agentcore-gateway", "sess-1", ACT_TYPE, refund_args()))
+    assert refused.value.code == EQUIVOCATED
     assert_equivocation_evidence(t.gate.store, t.gate.keys, s, statement_of(lab, request_id))
 
 
-def test_target_remint_at_an_unheld_position_is_refused_approval_used(lab, tmp_path, clock):
-    t, ledger, _, _, snap, h0 = _target_used_once(lab, tmp_path, clock)
+def test_target_remint_at_an_unheld_position_is_not_adopted(lab, tmp_path, clock):
+    t, ledger, _, request_id, snap, h0 = _target_used_once(lab, tmp_path, clock)
     remint(lab, clock, snap, h0, other_traffic=5)
+    before = len(lab.requests)
     _, body = target_call(t, 3)
-    assert body["result"]["isError"] is True and APPROVAL_USED in json.dumps(body["result"])
+    assert body["result"]["isError"] is True and body["result"]["_meta"]["requisition"]["status"] == "pending"
+    assert_new_call_files_anew(lab, request_id, before)
     assert len(ledger.entries()) == 1
     assert t.gate.store.evidence() == []
+    assert_the_restored_approval_is_refused_by_the_spend(
+        t.gate, request_id, arguments_object("agentcore-gateway", "sess-1", ACT_TYPE, refund_args()))
+    assert len(ledger.entries()) == 1
 
 
 def test_target_exact_retry_replays_the_stored_result_and_writes_no_evidence(lab, tmp_path, clock):
@@ -474,18 +519,26 @@ def test_strands_remint_at_a_held_position_is_refused_equivocated(lab, tmp_path,
     gate, request_id, snap, h0 = _strands_used_once(lab, tmp_path, clock, registry)
     s = statement_of(lab, request_id)
     remint(lab, clock, snap, h0)
+    before = len(lab.requests)
     agent = strands_agent(gate, registry, [{"tool": TOOL, "input": refund_args(), "id": "tu-2"}, {"text": "done"}])
-    agent("refund it again")
-    assert len(STRANDS_RAN) == 1
-    assert EQUIVOCATED in str(sh.tool_results(agent)[-1])
+    result = agent("refund it again")
+    assert len(STRANDS_RAN) == 1 and result.stop_reason == "interrupt"  # a new request: the restored one not adopted
+    assert_new_call_files_anew(lab, request_id, before)
+    with pytest.raises(RequisitionError) as refused:
+        read_restored(gate, request_id, arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args()))
+    assert refused.value.code == EQUIVOCATED
     assert_equivocation_evidence(gate.store, gate.keys, s, statement_of(lab, request_id))
 
 
-def test_strands_remint_at_an_unheld_position_is_refused_approval_used(lab, tmp_path, clock, registry):
+def test_strands_remint_at_an_unheld_position_is_not_adopted(lab, tmp_path, clock, registry):
     gate, request_id, snap, h0 = _strands_used_once(lab, tmp_path, clock, registry)
     remint(lab, clock, snap, h0, other_traffic=5)
+    before = len(lab.requests)
     agent = strands_agent(gate, registry, [{"tool": TOOL, "input": refund_args(), "id": "tu-2"}, {"text": "done"}])
-    agent("refund it again")
-    assert len(STRANDS_RAN) == 1
-    assert APPROVAL_USED in str(sh.tool_results(agent)[-1])
+    result = agent("refund it again")
+    assert len(STRANDS_RAN) == 1 and result.stop_reason == "interrupt"  # a new request: the restored one not adopted
+    assert_new_call_files_anew(lab, request_id, before)
     assert gate.store.evidence() == []
+    assert_the_restored_approval_is_refused_by_the_spend(
+        gate, request_id, arguments_object("refund-agent", "s-1", ACT_TYPE, refund_args()))
+    assert len(STRANDS_RAN) == 1
