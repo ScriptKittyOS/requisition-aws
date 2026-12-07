@@ -127,23 +127,29 @@ def test_a_cosignature_given_as_any_bare_value_is_handed_on_as_given_under_the_c
         given.write_text(text)
         _proc, seen = _run(records, "allow", lab_verify, FLAGS + ["--cosignature", str(given)])
         assert "cosignature" in seen["record"] and seen["record"]["cosignature"] == json.loads(text), (text, seen["record"])
+        # a member beside the wrapped record that is not a four-field envelope is no co-signature (the record format's
+        # rule, as the libraries read it): nothing is handed on beside the record
         records["answer"] = _answer_with(records, tmp_path, text)
         _proc, seen = _run(records, "answer", lab_verify, FLAGS)
-        assert "cosignature" in seen["record"] and seen["record"]["cosignature"] == json.loads(text), (text, seen["record"])
+        assert "cosignature" not in seen["record"], (text, seen["record"])
 
 
 def test_a_cosignature_given_as_null_is_refused_as_false_is_without_the_checkpoint(records, tmp_path):  # noqa: F811
+    """A file named by --cosignature is a co-signature, whatever value it holds: one that is not a four-field envelope
+    is of the wrong form (refused). A member beside the wrapped record that is not one is no co-signature (the record
+    format's rule): the same value there leaves the record as it is with no member (this record announces none)."""
     lab_verify = _stand_in(tmp_path, "lab checks.\n\nverdict_code: lab_dev_key")
     answers = {}
     for text in BARE:
         given = tmp_path / "cosig.json"
         given.write_text(text)
         flag, _seen = _run(records, "allow", lab_verify, ["--cosignature", str(given)])
+        assert flag.returncode != 0 and "co-signature: not a four-field envelope" in flag.stdout, (text, flag.stdout)
+        assert "verdict: PASS" not in flag.stdout, (text, flag.stdout)
         records["answer"] = _answer_with(records, tmp_path, text)
         member, _seen = _run(records, "answer", lab_verify, [])
-        for proc in (flag, member):
-            assert proc.returncode != 0 and "co-signature: not a four-field envelope" in proc.stdout, (text, proc.stdout)
-            assert "verdict: PASS" not in proc.stdout, (text, proc.stdout)
+        assert "co-signature: not a four-field envelope" not in member.stdout, (text, member.stdout)
+        assert "is not a four-field envelope of text members, so it is no co-signature" in member.stdout, (text, member.stdout)
         answers[text] = (flag.returncode, member.returncode)
     assert len(set(answers.values())) == 1, answers
 

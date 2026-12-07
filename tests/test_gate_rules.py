@@ -27,7 +27,7 @@ from requisition_aws.store import Store, idempotency_key
 from requisition_aws.strands_hook import RequisitionHook
 
 from .conftest import ACT_TYPE, TOOL, refund_args
-from .fake_requisition import KEY_ID, MLDSA_KEY_ID, FakeRequisition
+from .fake_requisition import KEY_ID, MLDSA_KEY_ID, TEST_CREDENTIAL, FakeRequisition
 from .test_canonical import SEED_SCHEMA
 from .test_interceptor import GATEWAY_TOOL, body_of, event, posts, with_id
 
@@ -210,10 +210,10 @@ def test_2_a_corrupted_signature_is_never_passed_through(fake, tmp_path, clock):
 ])
 def test_2_plaintext_only_to_loopback_or_an_allowed_private_address(url, private_ok, allowed):
     if allowed:
-        Client(url, "c", "p", allow_plaintext_private=private_ok)
+        Client(url, TEST_CREDENTIAL, "p", allow_plaintext_private=private_ok)
     else:
         with pytest.raises(ValueError, match="https"):
-            Client(url, "c", "p", allow_plaintext_private=private_ok)
+            Client(url, TEST_CREDENTIAL, "p", allow_plaintext_private=private_ok)
 
 
 def test_2_the_interceptor_refuses_to_start_on_http_to_a_public_host(fake, tmp_path):

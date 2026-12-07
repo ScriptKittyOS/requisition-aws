@@ -29,15 +29,21 @@ MEMBERS = {"act_hash", "act_hash_alg", "act_type", "chain_scope", "cosignature_k
 READING = {"duplicate_key", "float_refused", "integer_out_of_range", "invalid_string", "invalid_utf8", "lone_surrogate",
            "malformed_json", "negative_zero", "non_string_key", "too_deep", "act_type_not_a_string"}
 OTHER = {
-    # signed cosign.status values, never a code
-    "seat_absent", "signed_bytes_over_bound",
+    # a signed cosign.status value, never a code
+    "seat_absent",
+    # a row flag of bin/verify_chain.py (two co-signatures with one record); the code it prints is cosignature_invalid
+    "cosignature_conflict",
     # argparse and file names
     "require_pq", "store_true", "requisition_vendored_ed25519", "requisition_vendored_mldsa",
     # the online gate's refusals of a release or a statement: GateRefused codes, not a record check's
     "approval_expired_at_execution", "approval_revoked", "release_mismatch", "release_unstated",
     "sanction_request_unknown", "statement_key_unknown", "statement_spent", "statement_unknown", "tool_mismatch",
 }
-NOT_CODES = MEMBERS | READING | OTHER
+# signed cosign.status values here that are also the name of a code the table gives to a checker outside this package
+# (the receipt verifier's refusal of a record of version 1 whose signed bytes are over the bound): named here only as
+# the status, never printed as a code; their rows must name none of this package's checkers
+STATUS_NAMED_AS_ANOTHER_CHECKERS_CODE = {"signed_bytes_over_bound"}
+NOT_CODES = MEMBERS | READING | OTHER | STATUS_NAMED_AS_ANOTHER_CHECKERS_CODE
 CHECKERS = {
     "offline": ["bin/verify_offline.py"],
     "chain": ["bin/verify_chain.py"],
@@ -77,7 +83,14 @@ def test_every_code_a_checker_names_is_its_row_of_the_table_and_every_row_is_nam
 
 
 def test_the_names_that_are_not_codes_are_not_rows_of_the_table():
-    assert sorted(NOT_CODES & set(table())) == []
+    assert sorted((NOT_CODES - STATUS_NAMED_AS_ANOTHER_CHECKERS_CODE) & set(table())) == []
+
+
+def test_a_status_that_is_another_checkers_code_is_printed_by_none_of_this_packages_checkers():
+    rows = table()
+    for name in STATUS_NAMED_AS_ANOTHER_CHECKERS_CODE:
+        assert name in rows, "%s is no longer a row of codes.json: move it back to OTHER" % name
+        assert not set(rows[name]["printed_by"]) & set(CHECKERS), (name, rows[name]["printed_by"])
 
 
 def test_the_lab_rule_only_lab_verify_names_lab_codes_and_verify_offline_names_them_to_pass_them_on():

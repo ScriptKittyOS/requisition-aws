@@ -57,7 +57,7 @@ def test_every_offline_chain_and_record_row_of_the_corpus_answers_as_cases_json_
     """The whole corpus for this package's three surfaces, no class named: every row ran and answered."""
     done = run(tmp_path / "out", *SURFACES)
     assert done.returncode == 0 and "every row answered as cases.json says" in done.stdout, done.stdout[-6000:]
-    assert "rows run: 1686 (chain 538, offline 581, record 567)" in done.stdout, done.stdout[-600:]
+    assert "rows run: 1767 (chain 565, offline 608, record 594)" in done.stdout, done.stdout[-600:]
 
 
 def test_every_class_of_the_corpus_has_one_definition_in_its_readme():
@@ -78,7 +78,8 @@ def test_every_class_of_the_corpus_has_one_definition_in_its_readme():
 
 def test_every_count_of_the_corpus_in_the_changelog_and_readme_is_the_count_of_cases_json():
     """COUNTS IN PROSE: every count of the corpus CHANGELOG.md and README.md state (a count whose line names the
-    conformance corpus: "N cases" is every row, "N `record` rows" the rows of the record surface) is the corpus's."""
+    conformance corpus: "N cases" is every row, "N `record` rows" the rows of the record surface) is the corpus's. Of
+    CHANGELOG.md the newest section alone is read: an entry of a published release stays as it was published."""
     import json
     import re
 
@@ -87,6 +88,10 @@ def test_every_count_of_the_corpus_in_the_changelog_and_readme_is_the_count_of_c
     found, wrong = [], []
     for name in ("CHANGELOG.md", "README.md"):
         text = (ROOT / name).read_text(encoding="utf-8")
+        if name == "CHANGELOG.md":
+            first = text.find("\n## ")
+            later = text.find("\n## ", first + 1)
+            text = text if later == -1 else text[:later]
         for m in re.finditer(r"(\d[\d,]*)\s+(cases|`record`\s+rows)\b", text):
             end = text.find("\n", m.start())
             line = text[text.rfind("\n", 0, m.start()) + 1:len(text) if end == -1 else end]

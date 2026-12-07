@@ -448,9 +448,11 @@ class KeyRegistry:
     def pq_expected(self, envelope: dict) -> bool:
         """True when the pinned file holds an entry whose algorithm is mldsa87 (PQ-EXPECT): the expectation is the key
         file's and the flags' alone, never the record's (its signer, its signed instant, its own ``cosign`` claim) nor
-        the entry's standing. ``envelope`` is kept as the argument for the callers."""
+        the entry's standing. ``envelope`` is kept as the argument for the callers. Holding an ML-DSA-87 key is enough
+        on every construction path: a registry built with the constructor carries no flag from a file, and its keys
+        decide (no construction path leaves the expectation off)."""
         self._refresh()
-        return bool(self._meta.get(_PQ_PINNED))
+        return bool(self._mldsa87) or bool(self._meta.get(_PQ_PINNED))
 
     def check(self, envelope: dict, *, cosignature: bool = False) -> str | None:
         """None when the record's signature verifies under a key the rule lets sign at its signed instant, else the

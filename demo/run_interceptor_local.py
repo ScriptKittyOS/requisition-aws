@@ -107,7 +107,7 @@ def main() -> int:
         d = orig_execute(*args, **kw)
         records.append({"kind": "decision", "record": d.decision, "arguments": args[1],
                         "act_type": "payments.refund_send", "verdict": d.verdict, "code": d.code,
-                        "cosignature": d.response.get("cosignature")})
+                        "cosignature": d.cosignature})
         return d
     it.gate.execute = execute
     orig_replay = it.gate.replay_stored
@@ -116,7 +116,7 @@ def main() -> int:
         if d is not None:
             records.append({"kind": "decision", "record": d.decision, "arguments": args[1],
                             "act_type": "payments.refund_send", "verdict": d.verdict, "code": (d.code or "") + " (stored, replayed on retry)",
-                            "cosignature": d.response.get("cosignature")})
+                            "cosignature": d.cosignature})
         return d
     it.gate.replay_stored = replay
 

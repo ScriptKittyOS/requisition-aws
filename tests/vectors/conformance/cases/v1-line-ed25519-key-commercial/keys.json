@@ -1,0 +1,16 @@
+{
+ "entries": [
+  {
+   "algorithm": "ed25519",
+   "key_id": "corpus_v1_ed25519_1",
+   "public_key": "bLSUwHAOoRV5NIGtxoqAeEbyxND2LTdh2zm35e7G4Bw=",
+   "public_key_fingerprint": "ebe939d520060d1b4edcfc27c753cb5d0710422b41202d13eff5e3e83ed80949f656a0dc1ffded1d941bb439c72dc175",
+   "sign_until": null,
+   "signer": "dev",
+   "status": "active",
+   "status_changed_at": "2026-11-01T00:00:00Z",
+   "valid_from": "2026-11-01T00:00:00Z",
+   "verify_until": null
+  }
+ ]
+}

@@ -1,0 +1,11 @@
+{
+ "receipt_hash": "e87d4837b3a496049d9bca0951d02522ff2e3cbbc9da34c2e0c289d519e9537b9ad7279dfbb6a6d73b6da93fc4d14052",
+ "signatures": [
+  {
+   "algorithm": "ecdsa_p384",
+   "key_id": "corpus_v1_p384_1",
+   "signature": "+IYVbdRKCLn2GUvqXp2rFed7TSCXQr9AX+i7GVtuclN891AvWMWuzmBAPwj8DqiLLXMqGVYHikuWDZ+py9Qz9H8/oTuAycEuRXcjPTCk3oLJlisMLm8e2jLScRRb7wWy"
+  }
+ ],
+ "signed_payload": "{\"metadata\":{\"note\":\"a record of version 1 of the conformance corpus\"},\"occurred_at\":\"2026-11-20T12:00:00Z\",\"record_version\":1}"
+}

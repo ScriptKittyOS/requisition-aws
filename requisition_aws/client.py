@@ -51,7 +51,11 @@ supported": the client remembers it and falls back to today's behaviour (no ``id
 no lookup, no outcome). ``idempotency_key`` is sent only after the lookup route answered 200, since
 today's propose refuses an unknown member (``member_out_of_schema``).
 
-The bearer credential is sent only in the Authorization header and never logged or stored.
+The bearer credential is sent only in the Authorization header and never logged or stored. It is read in the
+server's form only (``credential_well_formed``: ``rqc_<16 hex>_<64 hex>_<8 hex>``, lower-case hex, nothing before or
+after): a value outside it (a trailing CR or LF, above all, whose header http.client refuses with a ValueError that
+carries the value) is refused when the Client is built and whenever its credential is replaced, and the refusal
+names the form, never the value. A transport error is answered by its type alone.
 """
 
 from __future__ import annotations
@@ -61,8 +65,11 @@ import http.client
 import ipaddress
 import json
 import math
+import os
 import re
 import socket
+import ssl
+import sys
 import urllib.parse
 from dataclasses import dataclass
 from typing import Any
@@ -251,18 +258,118 @@ class _UnixHTTPConnection(http.client.HTTPConnection):
         self.sock = sock
 
 
+#: Plain http may go here always: the name ``localhost`` and these loopback networks.
+PLAINTEXT_LOOPBACK = tuple(ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128"))
+#: ... and, with the private opt-in, to an IP literal in one of these: RFC 1918, IPv4 link-local, unique local
+#: (fc00::/7) and IPv6 link-local. The list is explicit, not ``ipaddress``'s ``is_private`` (which also counts
+#: reserved, documentation, NAT64 and IPv4-mapped ranges), and is the same as requisition-ts's
+#: (tests/vectors/plaintext_hosts_vectors.v1.json, one file for both).
+PLAINTEXT_PRIVATE = tuple(ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10"))
+
+
 def plaintext_allowed(host: str, allow_private: bool) -> bool:
-    """Plain http carries the bearer credential and every answer in the clear. Allowed only to loopback, or, with ``allow_private`` (REQUISITION_ALLOW_PLAINTEXT_PRIVATE=1,
-    the VPC case), to a private or link-local IP LITERAL: a name could resolve anywhere."""
+    """Plain http carries the bearer credential and every answer in the clear. Allowed only to loopback
+    (``PLAINTEXT_LOOPBACK``), or, with ``allow_private`` (REQUISITION_ALLOW_PLAINTEXT_PRIVATE=1, the VPC case), to an
+    IP LITERAL in ``PLAINTEXT_PRIVATE``: a name could resolve anywhere. Every other address is refused, the unspecified
+    ones, IPv4-mapped IPv6 and the NAT64 prefixes (which a gateway forwards to a public IPv4 address) included."""
     if host == "localhost":
         return True
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return False
-    if ip.is_loopback:
+    if any(ip in net for net in PLAINTEXT_LOOPBACK):
         return True
-    return allow_private and (ip.is_private or ip.is_link_local) and not ip.is_global
+    return allow_private and any(ip in net for net in PLAINTEXT_PRIVATE)
+
+
+# The server profile's key-exchange groups, in its order (Requisition's TLS profile, floor commercial, mode prefer).
+PROFILE_GROUPS = ("X25519MLKEM768", "SecP384r1MLKEM1024", "secp384r1")
+
+
+def offered_groups() -> tuple[str, ...] | None:
+    """The groups ``tls_context()`` offers on this runtime: the profile's, as far as this ``ssl`` module and its
+    OpenSSL can name them. ``("secp384r1",)`` when the linked OpenSSL is older than 3.5 (it has no ML-KEM group, and
+    ``set_ecdh_curve`` names the profile's classical group); ``PROFILE_GROUPS`` when the ``ssl`` module offers
+    ``SSLContext.set_groups``; ``None`` otherwise (OpenSSL 3.5 or later under an ``ssl`` module that names one
+    classical curve at most): the context then keeps OpenSSL's own list, which offers X25519MLKEM768 first but also
+    x25519 and others, because narrowing it to ``secp384r1`` would give up the hybrid group."""
+    if ssl.OPENSSL_VERSION_INFO < (3, 5):
+        return ("secp384r1",)
+    if hasattr(ssl.SSLContext, "set_groups"):
+        return PROFILE_GROUPS
+    return None
+
+
+def tls_context(ca_file: str | None = None) -> ssl.SSLContext:
+    """The TLS of every https connection: TLS 1.3 only; the certificate and the host name verified, by a context of
+    the client's own (never ``http.client``'s process-wide default, which ``PYTHONHTTPSVERIFY=0`` or any caller can
+    replace). The trust anchors are ``ca_file`` (the connector's own setting, ``REQUISITION_CA_FILE``) when it is
+    given, and otherwise the system store at the paths this Python's OpenSSL was built with (``system_ca_paths()``):
+    ``SSL_CERT_FILE`` and ``SSL_CERT_DIR``, which OpenSSL's default paths read even under ``python3 -I``, change
+    nothing. The key-exchange groups are ``offered_groups()``: the server profile's as far as this runtime names them,
+    so a server that shares only a group outside the profile (x25519 alone, for one) is refused; on OpenSSL 3.5 or
+    later under an ``ssl`` module without ``SSLContext.set_groups`` the linked OpenSSL's own list is kept
+    (X25519MLKEM768 first)."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # CERT_REQUIRED and the host name check
+    if ca_file is not None:
+        context.load_verify_locations(cafile=ca_file)
+    else:
+        _load_system_store(context)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    groups = offered_groups()
+    if groups == ("secp384r1",):
+        context.set_ecdh_curve("secp384r1")
+    elif groups is not None:
+        context.set_groups(":".join(groups))
+    return context
+
+
+# The form Requisition mints a caller credential in (its CallerCredentials) and the only one it reads.
+CREDENTIAL_FORM = re.compile(r"rqc_[0-9a-f]{16}_[0-9a-f]{64}_[0-9a-f]{8}")
+
+
+def credential_well_formed(value: Any) -> bool:
+    """True when ``value`` is a text in the server's caller credential form, whole (no character before or after)."""
+    return isinstance(value, str) and CREDENTIAL_FORM.fullmatch(value) is not None
+
+
+CREDENTIAL_REFUSED = ("the caller credential is not in Requisition's form (rqc_<16 hex>_<64 hex>_<8 hex>, lower-case, "
+                      "nothing before or after it: a trailing newline or space included); refused before anything is "
+                      "sent")
+
+
+def system_ca_paths() -> tuple[str | None, str | None]:
+    """The system store's file and directory as this Python's OpenSSL was BUILT with them (``openssl_cafile``,
+    ``openssl_capath``), never the ``SSL_CERT_FILE`` / ``SSL_CERT_DIR`` overrides; each ``None`` when it is not
+    there."""
+    paths = ssl.get_default_verify_paths()
+    cafile = paths.openssl_cafile if paths.openssl_cafile and os.path.isfile(paths.openssl_cafile) else None
+    capath = paths.openssl_capath if paths.openssl_capath and os.path.isdir(paths.openssl_capath) else None
+    return cafile, capath
+
+
+def _load_system_store(context: ssl.SSLContext) -> None:
+    if sys.platform == "win32":  # the Windows store, read by name (no environment variable reaches it)
+        for store in ("CA", "ROOT"):
+            for cert, encoding, trust in ssl.enum_certificates(store):
+                if encoding == "x509_asn" and (trust is True or "1.3.6.1.5.5.7.3.1" in trust):
+                    context.load_verify_locations(cadata=cert)
+        return
+    cafile, capath = system_ca_paths()
+    if cafile is None and capath is None:
+        raise ssl.SSLError("no system CA store at the paths this OpenSSL was built with; name one with "
+                           "REQUISITION_CA_FILE")
+    context.load_verify_locations(cafile=cafile, capath=capath)
+
+
+def _readable_file(path: str) -> bool:
+    try:
+        with open(path, "rb"):
+            return os.path.isfile(path)
+    except OSError:
+        return False
 
 
 @dataclass
@@ -277,6 +384,7 @@ class Client:
     timeout: float = 10.0
     unix_socket: str | None = None
     allow_plaintext_private: bool = False
+    ca_file: str | None = None  # the trust anchors of an https base_url (REQUISITION_CA_FILE); None: the system store
 
     def __post_init__(self):
         self.features: dict[str, bool] = {}  # "lookup", "outcomes": learned from the server's answers
@@ -288,10 +396,16 @@ class Client:
             raise ValueError("base_url must be https unless the host is loopback (or a private IP literal "
                              "with REQUISITION_ALLOW_PLAINTEXT_PRIVATE=1): plain http carries the credential")
         self._parsed = parsed
-        if not isinstance(self.credential, str) or not self.credential:
-            raise ValueError("a caller credential is required")
         if not isinstance(self.principal, str) or not self.principal:
             raise ValueError("a principal id is required")
+        if self.ca_file is not None and (not isinstance(self.ca_file, str) or not _readable_file(self.ca_file)):
+            raise ValueError("ca_file (REQUISITION_CA_FILE) must name a readable PEM file of trust anchors")
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        # the credential is judged whenever it is set: when the Client is built, and when it is replaced (a re-read)
+        if name == "credential" and not credential_well_formed(value):
+            raise ValueError(CREDENTIAL_REFUSED if value else "a caller credential is required")
+        object.__setattr__(self, name, value)
 
     def __repr__(self) -> str:  # never print the credential
         return f"Client(base_url={self.base_url!r}, principal={self.principal!r}, credential=<elided>)"
@@ -301,8 +415,10 @@ class Client:
     def _connection(self) -> http.client.HTTPConnection:
         if self.unix_socket:
             return _UnixHTTPConnection(self.unix_socket, self.timeout)
-        cls = http.client.HTTPSConnection if self._parsed.scheme == "https" else http.client.HTTPConnection
-        return cls(self._parsed.hostname, self._parsed.port, timeout=self.timeout)
+        if self._parsed.scheme == "https":
+            return http.client.HTTPSConnection(self._parsed.hostname, self._parsed.port, timeout=self.timeout,
+                                               context=tls_context(self.ca_file))
+        return http.client.HTTPConnection(self._parsed.hostname, self._parsed.port, timeout=self.timeout)
 
     def _request(self, method: str, path: str, body: bytes | None = None, auth: bool = True):
         headers = {"accept": "application/json"}
@@ -319,7 +435,8 @@ class Client:
                 status, raw = resp.status, resp.read(MAX_ANSWER_BYTES + 1)  # never more than the bound, plus one
             finally:
                 conn.close()
-        except (OSError, http.client.HTTPException) as error:
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            # by its type alone: http.client's refusal of a header value carries the value (ValueError)
             raise RequisitionUnavailable(f"Requisition unreachable: {type(error).__name__}") from None
         if len(raw) > MAX_ANSWER_BYTES:
             raise RequisitionUnavailable(f"Requisition answered more than {MAX_ANSWER_BYTES} bytes; refused unread")

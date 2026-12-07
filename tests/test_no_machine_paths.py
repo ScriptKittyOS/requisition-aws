@@ -93,10 +93,36 @@ PUBLIC_COMMITS = {
     "9000827c": "actions/download-artifact v8.0.2, the release commit of that tag, pinned by .github/workflows/release.yml",
     "1e69f48a": "actions/attest v4.2.2, the release commit of that tag, pinned by .github/workflows/release.yml",
     "7245906f": "pypa/gh-action-pypi-publish v1.14.3, the release commit of that tag, pinned by .github/workflows/release.yml",
+    "e1079c19": "this repository's public tag v0.3.0: the commit it names (VERSIONS)",
+    "3513915e": "this repository's public tag v0.3.0: the tag object (VERSIONS)",
+    "81c328a2": "this repository's public tag v0.3.0: the tree of its commit (VERSIONS)",
 }
 # the token right after one of these is named as what it is (a tree id of requisition_aws/, or a digest)
 NAMED_NOT_A_COMMIT = re.compile(r"(?:requisition_aws tree: `|\"requisition_aws_tree\": \"|(?i:sha-?256:? ))$")
 NOT_A_COMMIT_WORDS = {"ed25519"}
+# The release tag test repository (its files in .github/release/tests/mldsa-tag/): the statements there name its tree,
+# its one commit and its tag objects, by their git ids. Each id is derived here from the files that make the object
+# (repo/, the commit header README.md there states, the *.tag files), so a reader can recompute every one; in that
+# folder only those ids are kept, and any other id is read like any other.
+RELEASE_TAG_TESTS = ".github/release/tests/mldsa-tag/"
+
+
+def _git_id(kind, data):
+    return hashlib.sha1(b"%s %d\0" % (kind, len(data)) + data).hexdigest()
+
+
+def _release_tag_test_ids(base=REPO / RELEASE_TAG_TESTS):
+    if not (base / "repo").is_dir():
+        return set()
+    files = sorted((p for p in (base / "repo").iterdir() if p.is_file()), key=lambda p: p.name.encode())
+    tree = _git_id(b"tree", b"".join(b"100644 " + p.name.encode() + b"\0" + bytes.fromhex(_git_id(b"blob", p.read_bytes()))
+                                     for p in files))
+    who = b"Release Test <release-test@example.invalid> 1796342400 +0000"
+    commit = _git_id(b"commit", b"tree %s\nauthor %s\ncommitter %s\n\nrelease tag test commit\n" % (tree.encode(), who, who))
+    return {tree, commit} | {_git_id(b"tag", p.read_bytes()) for p in base.rglob("*.tag")}
+
+
+RELEASE_TAG_TEST_IDS = _release_tag_test_ids()
 PROSE = (".md", ".txt")
 PATH_PIECES = re.compile(r"[/_.\- ]")
 
@@ -113,6 +139,8 @@ def _kept(token):
 def _refused(name, line, match):
     token, before, after = match.group(0), line[:match.start()], line[match.end():match.end() + 1]
     if _kept(token) or NAMED_NOT_A_COMMIT.search(before):
+        return False
+    if name.startswith(RELEASE_TAG_TESTS) and token in RELEASE_TAG_TEST_IDS:
         return False
     if NAMED_AS_COMMIT.search(before):
         return True
@@ -213,6 +241,17 @@ FAKE_16 = "0ddb" + "a11c" + "0ffe" + "e123"
 FAKE_40 = "f00d" + "f00d" * 9
 FAKE_TREE = "7ee5" + "1d" * 18
 FAKE_SHA256 = "a1b2" + "a1b2" * 15
+
+
+def test_the_release_tag_test_ids_are_derived_and_only_they_are_kept():
+    # the tree, the commit, and the three tag objects (v1.0.0, v1.0.1, and forged/v1.0.3 whose target is v1.0.1's)
+    assert len(RELEASE_TAG_TEST_IDS) == 5
+    commit = (REPO / RELEASE_TAG_TESTS / "commit").read_text().strip()
+    assert commit in RELEASE_TAG_TEST_IDS
+    statement = RELEASE_TAG_TESTS + "v1.0.0/RELEASE-TAG.json"
+    assert _commit_ids_in(statement, '  "commit": "%s",' % commit) == []
+    assert _commit_ids_in(statement, '  "commit": "%s",' % FAKE_40) == [statement + ":1: " + FAKE_40]
+    assert _commit_ids_in("elsewhere.json", '  "commit": "%s",' % commit) == ["elsewhere.json:1: " + commit]
 
 
 def test_the_census_finds_a_lane_label_and_a_commit_id():

@@ -4,24 +4,31 @@
 # Release of requisition-aws, started by pushing a signed tag v<version>. SECURITY.md ("Verify this release") says how
 # to check what it publishes.
 #
-# Job "build" holds no secret and may only read the repository. It checks the tag (annotated, signed by a key in
-# RELEASE-SIGNERS, on the commit checked out), runs the whole test suite, builds the source distribution and the wheel
-# from `git archive` of the tag and the offline bundles (the wheel, the dependency wheels named in
-# offline-bundle.list and pinned by uv.lock, a hash-pinned requirements.txt), and fails unless every file has the
-# reviewed SHA-256 committed in
-# RELEASE-SHA256SUMS and that list carries a valid ML-DSA-87 signature by a release key in RELEASE-KEYS.json.
+# Job "build" holds no secret and may only read the repository. It checks the ML-DSA-87 signatures first: on the tag
+# (the statement RELEASE-TAG.json, derived from the tag object, signed by the release key; the signature is the git
+# note on the tag object in refs/notes/release-mldsa87, and a tag without it is refused), then on the two reviewed
+# digest lists, RELEASE-SHA256SUMS and RELEASE-SHA384SUMS (by a key RELEASE-KEYS.json accepts for them, and the key
+# transition statement when the tree holds one); then the tag's OpenPGP signature, the classical second line
+# (annotated, signed by a key in RELEASE-SIGNERS, Ed25519 or ECDSA P-384, on the commit checked out). It runs the whole
+# test suite, builds the source distribution and the wheel from `git archive` of the tag and the offline bundles (the
+# wheel, the dependency wheels named in offline-bundle.list and pinned by uv.lock, a hash-pinned requirements.txt),
+# and fails unless every file has the reviewed SHA-256 and SHA-384 committed in the
+# two lists.
 # Job "publish" runs only after a required reviewer approves it in the GitHub environment "release". Only this job can
 # obtain an OIDC token or write anything. It first checks the release keys against values held outside the repository:
-# the variables RELEASE_OPENPGP_FPRS (the accepted OpenPGP fingerprints) and RELEASE_MLDSA87_KEY_SHA256 (the SHA-256 of
-# the ML-DSA-87 release key) of the environment "release", set by the owner once and read only by a job that uses that
-# environment. The tag must be signed by one of those OpenPGP keys and RELEASE-SIGNERS must list exactly them; the
-# digest list must be signed by that ML-DSA-87 key and RELEASE-KEYS.json must list exactly it; any difference fails
-# the job before anything is written. Then it attests the files (SLSA build provenance, Sigstore), publishes them to
-# PyPI by trusted publishing (with PEP 740 attestations), and creates the GitHub release with every file, its notes
-# naming the two variables' values.
+# the variables RELEASE_OPENPGP_FPRS (the accepted OpenPGP fingerprints, one or more, any one of which may sign) and
+# RELEASE_MLDSA87_KEY_SHA256 (the SHA-256 of the ML-DSA-87 release key) of the environment "release", set by the owner
+# once and read only by a job that uses that environment. Gate 1, the ML-DSA-87 check: the tag first, then both digest
+# lists (RELEASE-SHA256SUMS, RELEASE-SHA384SUMS), must be signed by that key, RELEASE-KEYS.json must list it with the
+# status release and no other release or test key, and when it lists a retired key, the retired key's signed
+# transition statement must name that key. Gate 2, the tag's OpenPGP signature (classical): it must be signed by one of
+# those OpenPGP keys and RELEASE-SIGNERS must list exactly them as release keys. Any difference fails the job before
+# anything is written. Then it attests the files (SLSA build provenance, Sigstore), publishes them to
+# PyPI by trusted publishing (with PEP 740 attestations), and creates the GitHub release with every file (the tag
+# statement and its signature among them), its notes naming the two variables' values.
 #
-# The trust root is those two variables together with the reviewer. RELEASE-SIGNERS(.asc) and RELEASE-KEYS.json at the
-# tag are checked against the variables, never trusted alone. The workflow that runs is the one at the tag, so a tag
+# The trust root is those two variables together with the reviewer. RELEASE-SIGNERS(.asc), RELEASE-KEYS.json and
+# RELEASE-KEY-TRANSITION.json at the tag are checked against the variables, never trusted alone. The workflow that runs is the one at the tag, so a tag
 # whose workflow leaves the check out would not be stopped by it: the reviewer approves only a run of the reviewed
 # workflow, on the tag and commit the build job's summary names, and refuses one whose release keys changed unless the
 # owner changed the variables for that release.
@@ -47,26 +54,61 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 60
+    outputs:
+      tag_object: ${{ steps.tag.outputs.tag_object }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # the whole history: the tag checks below refuse a shallow clone
+          fetch-depth: 0
+
+      - name: "Resolve the tag once"
+        id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          # the tag object (the checkout may hold the tag as a plain reference), and the git note on it that holds the
+          # release key's ML-DSA-87 signature of the tag (notes reference refs/notes/release-mldsa87, pushed before the
+          # tag), fetched once: every later step names the tag object by the id resolved here, never by the tag's name
+          git fetch --no-tags --force origin "+refs/tags/$TAG:refs/tags/$TAG" \
+            "+refs/notes/release-mldsa87:refs/notes/release-mldsa87"
+          tag_object=$(git rev-parse --verify "refs/tags/$TAG")
+          echo "TAG_OBJECT=$tag_object" >> "$GITHUB_ENV"
+          echo "tag_object=$tag_object" >> "$GITHUB_OUTPUT"
+
+      - name: "ML-DSA-87 signatures: the tag first, then both reviewed digest lists (and the key transition statement)"
+        env:
+          TAG: ${{ github.ref_name }}
+          EXPECT_COMMIT: ${{ github.sha }}
+        run: |
+          # a tag without the note is refused here; the statement must name the tag object resolved above, the commit
+          # this run was started for and the tree checked out
+          git notes --ref=release-mldsa87 show "$TAG_OBJECT" > "$RUNNER_TEMP/RELEASE-TAG.mldsa87.json"
+          python3 -I .github/release/wrap_release_signature.py tag-statement --tag "$TAG" \
+            > "$RUNNER_TEMP/RELEASE-TAG.json"
+          tree=$(git rev-parse --verify 'HEAD^{tree}')
+          transition=()
+          if [ -f RELEASE-KEY-TRANSITION.json ]; then
+            transition=(--transition RELEASE-KEY-TRANSITION.json --transition-signature RELEASE-KEY-TRANSITION.mldsa87.json)
+          fi
+          python3 -I .github/release/verify_release_sums.py --mldsa bin/vendor/mldsa.py --keys RELEASE-KEYS.json \
+            --tag-statement "$RUNNER_TEMP/RELEASE-TAG.json" --tag-signature "$RUNNER_TEMP/RELEASE-TAG.mldsa87.json" \
+            --tag "$TAG" --expect-tag-object "$TAG_OBJECT" --expect-commit "$EXPECT_COMMIT" --expect-tree "$tree" \
+            "${transition[@]}"
+          python3 -I .github/release/verify_release_sums.py --mldsa bin/vendor/mldsa.py --keys RELEASE-KEYS.json \
+            --sums RELEASE-SHA256SUMS --signature RELEASE-SHA256SUMS.mldsa87.json "${transition[@]}"
+          python3 -I .github/release/verify_release_sums.py --mldsa bin/vendor/mldsa.py --keys RELEASE-KEYS.json \
+            --sums RELEASE-SHA384SUMS --signature RELEASE-SHA384SUMS.mldsa87.json "${transition[@]}"
 
       - name: Check the tag
         env:
           TAG: ${{ github.ref_name }}
           EXPECT_COMMIT: ${{ github.sha }}
         run: |
-          # the checkout may hold the tag as a plain reference; fetch the tag object itself
-          git fetch --no-tags --force origin "+refs/tags/$TAG:refs/tags/$TAG"
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)
-          .github/release/verify-tag.sh "$TAG" "$version" "$EXPECT_COMMIT"
+          .github/release/verify-tag.sh --tag-object "$TAG_OBJECT" "$TAG" "$version" "$EXPECT_COMMIT"
           echo "VERSION=$version" >> "$GITHUB_ENV"
-
-      - name: Check the signature on the reviewed digests
-        run: |
-          python3 -I .github/release/verify_release_sums.py --sums RELEASE-SHA256SUMS \
-            --signature RELEASE-SHA256SUMS.mldsa87.json --keys RELEASE-KEYS.json --mldsa bin/vendor/mldsa.py
 
       - name: A virtual environment for uv
         run: |
@@ -95,7 +137,9 @@ jobs:
             "$RUNNER_TEMP/dist/requisition_aws-$VERSION-py3-none-any.whl" "$RUNNER_TEMP/dist"
 
       - name: Compare with the reviewed digests
-        run: .github/release/check-sums.sh RELEASE-SHA256SUMS "$RUNNER_TEMP/dist"
+        run: |
+          .github/release/check-sums.sh RELEASE-SHA256SUMS "$RUNNER_TEMP/dist"
+          .github/release/check-sums.sh RELEASE-SHA384SUMS "$RUNNER_TEMP/dist"
 
       - name: Software bill of materials
         run: |
@@ -106,9 +150,9 @@ jobs:
       - name: Summary
         run: |
           {
-            echo "### requisition-aws $GITHUB_REF_NAME: built files (equal to RELEASE-SHA256SUMS)"
+            echo "### requisition-aws $GITHUB_REF_NAME: built files (equal to RELEASE-SHA256SUMS and RELEASE-SHA384SUMS)"
             echo '```'
-            cat RELEASE-SHA256SUMS
+            cat RELEASE-SHA256SUMS RELEASE-SHA384SUMS
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -137,20 +181,97 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # the whole history: the tag checks below refuse a shallow clone
+          fetch-depth: 0
 
-      - name: Check the release keys against the environment's values (held outside the repository)
+      - name: "The checkers: copied out of the checkout, each pinned by the manifest held outside the repository"
+        env:
+          RELEASE_CHECKERS_SHA256: ${{ vars.RELEASE_CHECKERS_SHA256 }}
+        run: |
+          # The workflow runs from the tag, and so do the files it runs: a tag that changes a checker (or the pin a
+          # checker holds for its vendored verifier) would judge itself. So before anything else, the manifest
+          # .github/release/CHECKERS.sha256, which lists every file the steps below run with its SHA-256, is copied
+          # out of the checkout and refused unless its own SHA-256 is the release environment's variable
+          # RELEASE_CHECKERS_SHA256 (set by the owner from the reviewed tree, RELEASING.md section 3; an unset variable
+          # is empty and refused). Each file it lists is then copied out of the checkout (links followed) and checked
+          # there; the steps below run only those copies, $CHECKER, never a file of the checkout.
+          checker="$RUNNER_TEMP/checker"
+          manifest="$RUNNER_TEMP/CHECKERS.sha256"
+          mkdir "$checker"
+          cp --dereference -- .github/release/CHECKERS.sha256 "$manifest"
+          have=$(sha256sum < "$manifest" | cut -d' ' -f1)
+          if [ "$have" != "$RELEASE_CHECKERS_SHA256" ]; then
+            echo "the checkers' manifest has the SHA-256 $have, not RELEASE_CHECKERS_SHA256 ('$RELEASE_CHECKERS_SHA256')" >&2
+            exit 1
+          fi
+          # one '<64 hex>  <relative path>' line per file, no '.' or '..' in a path; the dependencies installed later
+          # (node_modules/, requisition-ts only) are checked by their own step
+          if grep -q -v -E '^[0-9a-f]{64}  [A-Za-z0-9._@+-][A-Za-z0-9._@+/-]*$' "$manifest" ||
+             grep -q -E '(  |/)\.\.?(/|$)' "$manifest"; then
+            echo "the checkers' manifest holds a line that is not '<64 hex>  <relative path>'" >&2
+            exit 1
+          fi
+          grep -v -E '^[0-9a-f]{64}  node_modules/' "$manifest" > "$RUNNER_TEMP/CHECKERS.files"
+          cut -c67- "$RUNNER_TEMP/CHECKERS.files" | xargs cp --dereference --parents -t "$checker" --
+          (cd "$checker" && sha256sum --strict --quiet --check "$RUNNER_TEMP/CHECKERS.files")
+          echo "CHECKER=$checker" >> "$GITHUB_ENV"
+
+      - name: "Resolve the tag once: the tag object the build job resolved"
+        env:
+          TAG: ${{ github.ref_name }}
+          BUILD_TAG_OBJECT: ${{ needs.build.outputs.tag_object }}
+        run: |
+          # the tag object, and the git note on it that holds the release key's ML-DSA-87 signature of the tag (notes
+          # reference refs/notes/release-mldsa87, pushed before the tag), fetched once: every later step names the tag
+          # object by the id resolved here, which must be the one the build job resolved and checked
+          git fetch --no-tags --force origin "+refs/tags/$TAG:refs/tags/$TAG" \
+            "+refs/notes/release-mldsa87:refs/notes/release-mldsa87"
+          tag_object=$(git rev-parse --verify "refs/tags/$TAG")
+          if [ "$tag_object" != "$BUILD_TAG_OBJECT" ]; then
+            echo "refs/tags/$TAG names the tag object $tag_object here, the build job resolved '$BUILD_TAG_OBJECT'" >&2
+            exit 1
+          fi
+          echo "TAG_OBJECT=$tag_object" >> "$GITHUB_ENV"
+
+      - name: "Gate 1: the ML-DSA-87 signatures, the tag first, against the release key held outside the repository"
+        env:
+          TAG: ${{ github.ref_name }}
+          EXPECT_COMMIT: ${{ github.sha }}
+          RELEASE_MLDSA87_KEY_SHA256: ${{ vars.RELEASE_MLDSA87_KEY_SHA256 }}
+        run: |
+          # a tag without the note is refused here. The statement must name the tag object resolved above, the commit
+          # this run was started for and the tree checked out. An unset variable is empty: the check refuses it (usage,
+          # exit 2). When RELEASE-KEYS.json lists a retired key, the check refuses the release unless the retired key's
+          # signed transition statement names this key.
+          git notes --ref=release-mldsa87 show "$TAG_OBJECT" > "$RUNNER_TEMP/RELEASE-TAG.mldsa87.json"
+          python3 -I "$CHECKER/.github/release/wrap_release_signature.py" tag-statement --tag "$TAG" \
+            > "$RUNNER_TEMP/RELEASE-TAG.json"
+          tree=$(git rev-parse --verify 'HEAD^{tree}')
+          transition=()
+          if [ -f RELEASE-KEY-TRANSITION.json ]; then
+            transition=(--transition RELEASE-KEY-TRANSITION.json --transition-signature RELEASE-KEY-TRANSITION.mldsa87.json)
+          fi
+          python3 -I "$CHECKER/.github/release/verify_release_sums.py" --mldsa "$CHECKER/bin/vendor/mldsa.py" \
+            --keys RELEASE-KEYS.json --tag-statement "$RUNNER_TEMP/RELEASE-TAG.json" \
+            --tag-signature "$RUNNER_TEMP/RELEASE-TAG.mldsa87.json" --tag "$TAG" --expect-tag-object "$TAG_OBJECT" \
+            --expect-commit "$EXPECT_COMMIT" --expect-tree "$tree" "${transition[@]}" \
+            --release-key "$RELEASE_MLDSA87_KEY_SHA256"
+          python3 -I "$CHECKER/.github/release/verify_release_sums.py" --mldsa "$CHECKER/bin/vendor/mldsa.py" \
+            --keys RELEASE-KEYS.json --sums RELEASE-SHA256SUMS --signature RELEASE-SHA256SUMS.mldsa87.json \
+            "${transition[@]}" --release-key "$RELEASE_MLDSA87_KEY_SHA256"
+          python3 -I "$CHECKER/.github/release/verify_release_sums.py" --mldsa "$CHECKER/bin/vendor/mldsa.py" \
+            --keys RELEASE-KEYS.json --sums RELEASE-SHA384SUMS --signature RELEASE-SHA384SUMS.mldsa87.json \
+            "${transition[@]}" --release-key "$RELEASE_MLDSA87_KEY_SHA256"
+
+      - name: "Gate 2: the tag's classical OpenPGP signature, against the keys held outside the repository"
         env:
           TAG: ${{ github.ref_name }}
           EXPECT_COMMIT: ${{ github.sha }}
           RELEASE_OPENPGP_FPRS: ${{ vars.RELEASE_OPENPGP_FPRS }}
-          RELEASE_MLDSA87_KEY_SHA256: ${{ vars.RELEASE_MLDSA87_KEY_SHA256 }}
         run: |
-          # an unset variable is empty: both checks refuse it (usage, exit 2)
-          git fetch --no-tags --force origin "+refs/tags/$TAG:refs/tags/$TAG"
-          .github/release/verify-tag.sh --release-signers "$RELEASE_OPENPGP_FPRS" "$TAG" "${TAG#v}" "$EXPECT_COMMIT"
-          python3 -I .github/release/verify_release_sums.py --sums RELEASE-SHA256SUMS \
-            --signature RELEASE-SHA256SUMS.mldsa87.json --keys RELEASE-KEYS.json --mldsa bin/vendor/mldsa.py \
-            --release-key "$RELEASE_MLDSA87_KEY_SHA256"
+          # an unset variable is empty: the check refuses it (usage, exit 2)
+          "$CHECKER/.github/release/verify-tag.sh" --tag-object "$TAG_OBJECT" --release-signers "$RELEASE_OPENPGP_FPRS" \
+            "$TAG" "${TAG#v}" "$EXPECT_COMMIT"
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -159,7 +280,20 @@ jobs:
           path: _release
 
       - name: Compare with the reviewed digests again
-        run: .github/release/check-sums.sh RELEASE-SHA256SUMS _release/dist
+        run: |
+          "$CHECKER/.github/release/check-sums.sh" RELEASE-SHA256SUMS _release/dist
+          "$CHECKER/.github/release/check-sums.sh" RELEASE-SHA384SUMS _release/dist
+
+      - name: "The tag on origin is still the tag object the gates checked"
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          # a tag moved on origin after this job resolved it stops the release here, before anything is written
+          remote=$(git ls-remote --exit-code origin "refs/tags/$TAG" | awk -v ref="refs/tags/$TAG" '$2 == ref {print $1}')
+          if [ "$remote" != "$TAG_OBJECT" ]; then
+            echo "origin's refs/tags/$TAG names '$remote' now, not $TAG_OBJECT, the tag object the gates checked" >&2
+            exit 1
+          fi
 
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         id: attest
@@ -187,12 +321,22 @@ jobs:
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
           RELEASE_OPENPGP_FPRS: ${{ vars.RELEASE_OPENPGP_FPRS }}
           RELEASE_MLDSA87_KEY_SHA256: ${{ vars.RELEASE_MLDSA87_KEY_SHA256 }}
+          RELEASE_CHECKERS_SHA256: ${{ vars.RELEASE_CHECKERS_SHA256 }}
         run: |
           assets="$RUNNER_TEMP/assets"
           mkdir "$assets"
           cp _release/dist/* _release/sbom/* "$assets/"
-          cp RELEASE-SHA256SUMS RELEASE-SHA256SUMS.mldsa87.json RELEASE-KEYS.json "$assets/"
+          cp RELEASE-SHA256SUMS RELEASE-SHA256SUMS.mldsa87.json RELEASE-SHA384SUMS RELEASE-SHA384SUMS.mldsa87.json \
+            RELEASE-KEYS.json "$assets/"
+          if [ -f RELEASE-KEY-TRANSITION.json ]; then
+            cp RELEASE-KEY-TRANSITION.json RELEASE-KEY-TRANSITION.mldsa87.json "$assets/"
+          fi
+          # the tag statement and the release key's signature of it, as gate 1 checked them
+          cp "$RUNNER_TEMP/RELEASE-TAG.json" "$RUNNER_TEMP/RELEASE-TAG.mldsa87.json" "$assets/"
           cp "$BUNDLE" "$assets/$TAG.provenance.sigstore.json"
+          # the checkers' manifest as the pin step checked it
+          cp "$RUNNER_TEMP/CHECKERS.sha256" "$assets/"
+          checker_sha256=$(sha256sum < "$CHECKER/.github/release/verify_release_sums.py" | cut -d' ' -f1)
           (cd "$assets" && sha256sum -- * > "$RUNNER_TEMP/ALL-ASSETS.sha256") && mv "$RUNNER_TEMP/ALL-ASSETS.sha256" "$assets/"
           gh release create "$TAG" --verify-tag --title "requisition-aws $TAG" \
-            --notes "Files, digests and how to verify them: SECURITY.md (Verify this release). Release keys (the values of the release environment's variables, held outside the repository): OpenPGP fingerprint(s) $RELEASE_OPENPGP_FPRS; ML-DSA-87 key SHA-256 $RELEASE_MLDSA87_KEY_SHA256." "$assets"/*
+            --notes "Files, digests and how to verify them: SECURITY.md (Verify this release). Release keys (the values of the release environment's variables, held outside the repository): ML-DSA-87 key SHA-256 $RELEASE_MLDSA87_KEY_SHA256; OpenPGP fingerprint(s) $RELEASE_OPENPGP_FPRS. Checkers' manifest (CHECKERS.sha256) SHA-256 $RELEASE_CHECKERS_SHA256; the release checker verify_release_sums.py, SHA-256 $checker_sha256." "$assets"/*

@@ -115,7 +115,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
-from . import canonical, fence, settings
+from . import canonical, fence, safefile, settings
 from .caller import CALLER_HEADER_FORM, LEGACY_SESSION_ACK, UNVERIFIED_CALLER_NOTICE, caller_session
 from .client import MAX_INTEGER, Client, RequisitionError, RequisitionUnavailable, loads_tool_call
 from .gate import Decision, Gate, StaleExecute, arguments_object
@@ -169,20 +169,23 @@ def rpc_error(rpc_id: Any, code: int, message: str, data: Any = None) -> dict:
 
 
 class Ledger:
-    """An append-only JSON-lines file; each line is one effect. flock + fsync per append."""
+    """An append-only JSON-lines file; each line is one effect. flock + fsync per append. Its folder and the file are
+    this account's alone (``safefile``, as the store's): never opened through a link, and refused when another account
+    owns or may write them."""
 
     def __init__(self, path: str):
         self.path = os.path.abspath(path)
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        safefile.private_folder(os.path.dirname(self.path))
 
     def append(self, entry: dict) -> int:
         line = (json.dumps(entry, sort_keys=True, separators=(",", ":")) + "\n").encode()
-        fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        fd = safefile.open_file(self.path, os.O_RDWR | os.O_APPEND | os.O_CREAT)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             os.write(fd, line)
             os.fsync(fd)
-            with open(self.path, "rb") as handle:
+            os.lseek(fd, 0, os.SEEK_SET)
+            with os.fdopen(os.dup(fd), "rb") as handle:
                 return sum(1 for _ in handle)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
@@ -190,8 +193,7 @@ class Ledger:
 
     def entries(self) -> list[dict]:
         try:
-            with open(self.path, "rb") as handle:
-                return [json.loads(line) for line in handle if line.strip()]
+            return [json.loads(line) for line in safefile.read_bytes(self.path).splitlines() if line.strip()]
         except FileNotFoundError:
             return []
 
@@ -614,7 +616,8 @@ def from_env(env: dict | None = None) -> tuple[McpTarget, dict]:
     REQUISITION_KEYS_FILE   the pinned lab key file (REQUIRED: the tool runs only on a checked allow)
     REQUISITION_SEED        the lab seed with each act type's display_schema
     REQUISITION_TOOLS       JSON {"<tool name>": "<act type>"} (default the refund tool)
-    REQUISITION_STORE, REQUISITION_LEDGER   local files (default under /tmp/requisition-aws/)
+    REQUISITION_STORE, REQUISITION_LEDGER   local files (default under /tmp/requisition-aws/), in a folder of this
+                            account that no other account may write (refused otherwise: store.py, safefile.py)
     REQUISITION_ALLOW_SINGLE_INSTANCE_STORE  "1" is REQUIRED to start on that store file (it is per microVM; no
                             shared store is built here): store.py from_env. Unset or "0" refuses to start
     REQUISITION_STORE_BACKEND   default (and today only) "file"
@@ -630,6 +633,9 @@ def from_env(env: dict | None = None) -> tuple[McpTarget, dict]:
     REQUISITION_ALLOW_CLASSICAL_ONLY  "1": lift the key file's post-quantum policy (explicit; default "0")
     REQUISITION_REQUIRE_PQ  default "1": run only on records whose ML-DSA-87 signature was checked
     REQUISITION_ALLOW_PLAINTEXT_PRIVATE  "1": plain http to a private IP literal (the VPC case)
+    REQUISITION_CA_FILE     optional: a PEM file, the only trust anchors of an https REQUISITION_URL (absent: the
+                            system store at the paths this Python's OpenSSL was built with; SSL_CERT_FILE and
+                            SSL_CERT_DIR change nothing)
     REQUISITION_TIMEOUT     default 5: seconds per /v1 call
     MCP_HOST                a host name or an IP literal (default 127.0.0.1; set and empty is refused)
     MCP_PORT, MCP_PATH, MCP_ALLOWED_ORIGINS (comma-separated)
@@ -660,7 +666,7 @@ def from_env(env: dict | None = None) -> tuple[McpTarget, dict]:
     tools_map = settings.json_map(env, "REQUISITION_TOOLS", '{"payments_refund_send": "payments.refund_send"}')
     client = Client(env["REQUISITION_URL"], env["REQUISITION_CRED"], env["REQUISITION_PRINCIPAL"],
                     timeout=timeout, unix_socket=env.get("REQUISITION_SOCKET") or None,
-                    allow_plaintext_private=allow_plaintext_private)
+                    allow_plaintext_private=allow_plaintext_private, ca_file=env.get("REQUISITION_CA_FILE"))
     keys = KeyRegistry.from_env(env)  # required: KeyError refuses to start; re-read on change; signer kms by default
     store = store_from_env(env, "/tmp/requisition-aws/target-store.json")  # refuses a per-instance store without the opt-in
     gate = Gate(client, store, approval_base_url=env.get("REQUISITION_APPROVAL_BASE", env["REQUISITION_URL"]), keys=keys,

@@ -12,7 +12,7 @@ import sys
 
 import pytest
 
-from requisition_aws import canonical
+from requisition_aws import canonical, gate as gate_mod
 from requisition_aws.client import Client
 from requisition_aws.gate import Gate, RecordInvalid, arguments_object
 from requisition_aws.keys import KeyRegistry
@@ -523,3 +523,314 @@ def test_accept_signer_is_applied_to_the_cosignature_key_too(signed):
     assert proc.returncode != 0, proc.stdout
     section = proc.stdout.split("== 3.")[1]
     assert "refused by the key rule: signer_not_accepted" in section, section  # the co-signature's ML-DSA-87 key (signer dev)
+
+
+# --- a co-signature beside a bare envelope is read as beside a wrapped one ---------------------------------------
+# One record and one co-signature get one answer whatever the form of the record file: the member "cosignature" written
+# beside the four envelope fields is a co-signature carried beside the record (bin/lab-verify reads it so), judged by
+# the same rules as the member beside a wrapped record. A member that is not a four-field envelope is no co-signature,
+# as every reader of these records reads it (the conformance corpus's Q rows), so its answer is the same in both forms.
+
+
+def bare(paths, tmp_path, record="decision", member=None):
+    """The record's envelope as the record file itself, with ``member`` (when given) as its member "cosignature"."""
+    answer = json.loads(paths[record].read_text())
+    envelope = dict(answer[record])
+    if member is not None:
+        envelope["cosignature"] = member(answer["cosignature"])
+    path = tmp_path / f"bare-{record}.json"
+    path.write_text(json.dumps(envelope))
+    return path
+
+
+@pytest.mark.parametrize("record", ["decision", "statement"])
+def test_a_genuine_cosignature_beside_a_bare_envelope_is_read_and_the_record_passes(signed, tmp_path, record):
+    paths, _ = signed
+    proc = run(paths, str(bare(paths, tmp_path, record, lambda cos: cos)), "--require-pq")
+    assert lab_pass(proc), proc.stdout
+    assert "AND its ML-DSA-87 (post-quantum) co-signature over the same bytes are valid" in proc.stdout, proc.stdout
+
+
+@pytest.mark.parametrize("mutate, code", [
+    (lambda cos: {**cos, "signed_payload": "not the record"}, "cosignature_invalid"),
+    (lambda cos: {**cos, "receipt_hash": "0" * 64}, "cosignature_invalid"),
+    (lambda cos: {**cos, "key_id": "nobody"}, "cosignature_invalid"),
+    (lambda cos: {**cos, "signature": base64.b64encode(b"\0" * 4627).decode()}, "cosignature_invalid"),
+    (lambda cos: {**cos, "signature": base64.b64encode(b"\0" * 16).decode()}, "cosignature_malformed"),
+])
+@pytest.mark.parametrize("flags", [(), ("--allow-classical-only",), ("--require-pq",)])
+def test_a_cosignature_beside_a_bare_envelope_that_does_not_check_out_fails_as_beside_a_wrapped_one(
+        signed, tmp_path, mutate, code, flags):
+    paths, _ = signed
+    answer = json.loads(paths["decision"].read_text())
+    answer["cosignature"] = mutate(answer["cosignature"])
+    wrapped = tmp_path / "wrapped.json"
+    wrapped.write_text(json.dumps(answer))
+    for record in (wrapped, bare(paths, tmp_path, member=mutate)):
+        proc = run(paths, str(record), *flags)
+        assert proc.returncode == 4 and proc.stdout.rstrip("\n").endswith("verdict_code: " + code), (record, proc.stdout)
+
+
+def test_a_rider_beside_a_bare_envelope_whose_signed_bytes_announce_none_is_refused(tmp_path, clock):
+    """The finding's form: a record whose signed cosign.status is not signed, a co-signature-shaped rider beside it."""
+    server = server_for(clock, "seat_absent")
+    try:
+        gate = gate_for(server, tmp_path, clock, allow_classical_only=True)
+        args, _s, d = flow(server, gate)
+        rider = {"signature": base64.b64encode(b"\0" * 16).decode(), "key_id": "nobody",
+                 "signed_payload": "not the record", "receipt_hash": "0" * 64}
+        paths = {"args": tmp_path / "a.json", "registry": tmp_path / "k.json"}
+        paths["args"].write_text(json.dumps(args))
+        paths["registry"].write_text(json.dumps(server.registry))
+        for name, form in (("wrapped", {**d.response, "cosignature": rider}),
+                           ("bare", {**d.response["decision"], "cosignature": rider})):
+            record = tmp_path / f"{name}.json"
+            record.write_text(json.dumps(form))
+            proc = run(paths, str(record), "--allow-classical-only")
+            assert proc.returncode == 4 and "verdict_code: cosignature_invalid" in proc.stdout, (name, proc.stdout)
+            assert "verdict: PASS" not in proc.stdout, (name, proc.stdout)
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize("value", [None, 5, {}, "text", []])
+def test_a_member_that_is_not_a_cosignature_is_answered_alike_beside_a_bare_and_a_wrapped_record_when_announced(
+        signed, tmp_path, value):
+    paths, _ = signed
+    proc = run(paths, str(bare(paths, tmp_path, member=lambda cos: value)))
+    assert proc.returncode == 4 and proc.stdout.rstrip("\n").endswith("verdict_code: cosignature_stripped"), proc.stdout
+
+
+def test_the_outer_report_never_says_none_where_the_inner_tool_reports_a_cosignature_present(tmp_path, clock):
+    """One run never says both that a co-signature is present and that there is none."""
+    server = server_for(clock, "seat_absent")
+    try:
+        gate = gate_for(server, tmp_path, clock, allow_classical_only=True)
+        args, _s, d = flow(server, gate)
+        paths = {"args": tmp_path / "a.json", "registry": tmp_path / "k.json"}
+        paths["args"].write_text(json.dumps(args))
+        paths["registry"].write_text(json.dumps(server.registry))
+        riders = [{"signature": "AA==", "key_id": "nobody", "signed_payload": "x", "receipt_hash": "y"}, 5, {}, "text"]
+        for rider in riders:
+            record = tmp_path / "bare.json"
+            record.write_text(json.dumps({**d.response["decision"], "cosignature": rider}))
+            proc = run(paths, str(record), "--allow-classical-only")
+            inner = any(line.startswith("  | co-signature present") for line in proc.stdout.splitlines())
+            outer = any(line.strip() == "co-signature: none" for line in proc.stdout.splitlines()
+                        if not line.startswith("  | "))
+            assert not (inner and outer), (rider, proc.stdout)
+    finally:
+        server.stop()
+
+
+def test_a_cosignature_file_beside_a_record_that_carries_another_is_two_cosignatures_and_not_read(signed, tmp_path):
+    paths, _ = signed
+    answer = json.loads(paths["decision"].read_text())
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({**answer["cosignature"], "signed_payload": "not the record"}))
+    for record in (paths["decision"], bare(paths, tmp_path, member=lambda cos: cos)):
+        proc = run(paths, str(record), "--cosignature", str(other))
+        assert proc.returncode == 2 and "which one is meant is not read" in proc.stdout, proc.stdout
+        assert "verdict: USAGE" in proc.stdout and "verdict_code:" not in proc.stdout, proc.stdout
+    same = tmp_path / "same.json"
+    same.write_text(json.dumps(answer["cosignature"]))
+    assert lab_pass(run(paths, "decision", "--cosignature", str(same)))
+
+
+def test_cosignature_of_reads_a_member_beside_a_bare_envelope_only_when_it_is_a_cosignature():
+    env = {"signature": "s", "key_id": "k", "signed_payload": "p", "receipt_hash": "h"}
+    cos = {"signature": "c", "key_id": "m", "signed_payload": "p", "receipt_hash": "h"}
+    hashless = {k: v for k, v in env.items() if k != "receipt_hash"}
+    assert vo.cosignature_of(dict(env, cosignature=cos)) == cos
+    assert vo.cosignature_of(dict(hashless, cosignature=cos)) == cos
+    for junk in (None, 5, {}, "text", [], {**cos, "key_id": 1}):
+        assert vo.cosignature_of(dict(env, cosignature=junk)) is vo.NO_COSIGNATURE, junk
+        assert vo.cosignature_of(dict(hashless, cosignature=junk)) is vo.NO_COSIGNATURE, junk
+        # beside the wrapper too: no co-signature (the record format's rule wherever the member sits)
+        assert vo.cosignature_of({"decision": env, "cosignature": junk}) is vo.NO_COSIGNATURE, junk
+    assert vo.cosignature_of(env) is vo.NO_COSIGNATURE
+    assert vo.cosignature_of({"decision": env}) is vo.NO_COSIGNATURE
+
+
+# --- a co-signature inside a wrapped record's own envelope -----------------------------------------------------------
+# ONE RECORD, ONE ANSWER, one level in: the member "cosignature" beside the four fields of the envelope an answer wraps
+# is read as the bare envelope's member is read. A co-signature there and a different one beside the wrapper are two
+# co-signatures: usage (exit 2), as --cosignature beside a record file that carries another is; the same bytes in both
+# places are one co-signature.
+
+
+def inner(paths, tmp_path, record="decision", member=lambda cos: cos, outer=False):
+    """The answer with ``member(co-signature)`` inside its record's envelope, and its own co-signature beside the
+    wrapper only when ``outer``."""
+    answer = json.loads(paths[record].read_text())
+    form = {record: dict(answer[record], cosignature=member(answer["cosignature"]))}
+    if outer:
+        form["cosignature"] = answer["cosignature"]
+    path = tmp_path / f"inner-{record}-{'outer' if outer else 'alone'}.json"
+    path.write_text(json.dumps(form))
+    return path
+
+
+@pytest.mark.parametrize("record", ["decision", "statement"])
+@pytest.mark.parametrize("outer", [False, True])
+def test_a_genuine_cosignature_inside_a_wrapped_records_envelope_is_read_and_the_record_passes(signed, tmp_path, record,
+                                                                                              outer):
+    paths, _ = signed
+    proc = run(paths, str(inner(paths, tmp_path, record, outer=outer)), "--require-pq")
+    assert lab_pass(proc), proc.stdout
+    assert "AND its ML-DSA-87 (post-quantum) co-signature over the same bytes are valid" in proc.stdout, proc.stdout
+
+
+@pytest.mark.parametrize("mutate, code", [
+    (lambda cos: {**cos, "signed_payload": "not the record"}, "cosignature_invalid"),
+    (lambda cos: {**cos, "key_id": "nobody"}, "cosignature_invalid"),
+    (lambda cos: {**cos, "signature": base64.b64encode(b"\0" * 4627).decode()}, "cosignature_invalid"),
+    (lambda cos: {**cos, "signature": base64.b64encode(b"\0" * 16).decode()}, "cosignature_malformed"),
+])
+@pytest.mark.parametrize("flags", [(), ("--allow-classical-only",), ("--require-pq",)])
+def test_a_cosignature_inside_a_wrapped_records_envelope_that_does_not_check_out_fails_as_bare(signed, tmp_path, mutate,
+                                                                                              code, flags):
+    paths, _ = signed
+    proc = run(paths, str(inner(paths, tmp_path, member=mutate)), *flags)
+    assert proc.returncode == 4 and proc.stdout.rstrip("\n").endswith("verdict_code: " + code), proc.stdout
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda cos: {**cos, "signature": base64.b64encode(b"\0" * 4627).decode()},
+    lambda cos: {**cos, "signed_payload": "not the record"},
+])
+def test_a_cosignature_inside_and_another_beside_a_wrapped_record_are_two_and_not_read(signed, tmp_path, mutate):
+    """The reviewer's shape: a forged co-signature inside the decision's envelope, the genuine one beside the wrapper."""
+    paths, _ = signed
+    path = inner(paths, tmp_path, member=mutate, outer=True)
+    for flags in ((), ("--require-pq",), ("--allow-classical-only",)):
+        proc = run(paths, str(path), *flags)
+        assert proc.returncode == 2 and "which one is meant is not read" in proc.stdout, proc.stdout
+        assert "verdict: USAGE" in proc.stdout and "verdict_code:" not in proc.stdout, proc.stdout
+
+
+@pytest.mark.parametrize("value", [None, 5, {}, "text"])
+def test_a_member_inside_a_wrapped_records_envelope_that_is_no_cosignature_leaves_the_one_beside_it(signed, tmp_path,
+                                                                                                   value):
+    paths, _ = signed
+    assert lab_pass(run(paths, str(inner(paths, tmp_path, member=lambda cos: value, outer=True)), "--require-pq"))
+
+
+@pytest.mark.parametrize("value", [None, 5, {}, "text"])
+def test_a_member_beside_the_wrapper_that_is_no_cosignature_leaves_the_one_inside_its_envelope(signed, tmp_path, value):
+    """The other way round: the genuine co-signature inside the decision's envelope, a member beside the wrapper that
+    is not a four-field envelope (none, so there are not two co-signatures)."""
+    paths, _ = signed
+    answer = json.loads(paths["decision"].read_text())
+    path = tmp_path / "inner-genuine-outer-none.json"
+    path.write_text(json.dumps({"decision": dict(answer["decision"], cosignature=answer["cosignature"]),
+                                "cosignature": value}))
+    proc = run(paths, str(path), "--require-pq")
+    assert lab_pass(proc), proc.stdout
+    assert "AND its ML-DSA-87 (post-quantum) co-signature over the same bytes are valid" in proc.stdout, proc.stdout
+
+
+def test_a_rider_inside_a_wrapped_records_envelope_whose_signed_bytes_announce_none_is_refused(tmp_path, clock):
+    """The reviewer's shape A2: no member beside the wrapper, a co-signature-shaped rider inside the decision."""
+    server = server_for(clock, "seat_absent")
+    try:
+        gate = gate_for(server, tmp_path, clock, allow_classical_only=True)
+        args, _s, d = flow(server, gate)
+        rider = {"signature": base64.b64encode(b"\0" * 16).decode(), "key_id": "nobody",
+                 "signed_payload": "not the record", "receipt_hash": "0" * 64}
+        paths = {"args": tmp_path / "a.json", "registry": tmp_path / "k.json"}
+        paths["args"].write_text(json.dumps(args))
+        paths["registry"].write_text(json.dumps(server.registry))
+        record = tmp_path / "inner.json"
+        record.write_text(json.dumps({"decision": {**d.response["decision"], "cosignature": rider}}))
+        proc = run(paths, str(record), "--allow-classical-only")
+        assert proc.returncode == 4 and "verdict_code: cosignature_invalid" in proc.stdout, proc.stdout
+        assert "verdict: PASS" not in proc.stdout, proc.stdout
+    finally:
+        server.stop()
+
+
+def test_the_report_never_says_a_four_field_envelope_is_not_one(tmp_path, clock):
+    """The line "is not a four-field envelope" is printed only for a member that is not one, in every form."""
+    server = server_for(clock, "seat_absent")
+    try:
+        gate = gate_for(server, tmp_path, clock, allow_classical_only=True)
+        args, _s, d = flow(server, gate)
+        paths = {"args": tmp_path / "a.json", "registry": tmp_path / "k.json"}
+        paths["args"].write_text(json.dumps(args))
+        paths["registry"].write_text(json.dumps(server.registry))
+        rider = {"signature": "AA==", "key_id": "nobody", "signed_payload": "x", "receipt_hash": "y"}
+        for rider, envelope_shaped in ((rider, True), (5, False), ({}, False)):
+            for name, form in (("bare", {**d.response["decision"], "cosignature": rider}),
+                               ("inner", {"decision": {**d.response["decision"], "cosignature": rider}})):
+                record = tmp_path / f"{name}.json"
+                record.write_text(json.dumps(form))
+                proc = run(paths, str(record), "--allow-classical-only")
+                said = "is not a four-field envelope of text members" in proc.stdout
+                assert said is (not envelope_shaped), (name, rider, proc.stdout)
+                inner_present = any(line.startswith("  | co-signature present") for line in proc.stdout.splitlines())
+                outer_none = any(line.strip() == "co-signature: none" for line in proc.stdout.splitlines()
+                                 if not line.startswith("  | "))
+                assert not (inner_present and outer_none), (name, rider, proc.stdout)
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize("value", [None, False, {}, "", [], 5, "text",
+                                   {"signature": "AA==", "key_id": "nobody"},
+                                   {"signature": 5, "key_id": "nobody", "signed_payload": "x", "receipt_hash": "y"}])
+def test_a_member_beside_a_wrapped_record_that_is_no_cosignature_is_none_as_the_libraries_read_it(tmp_path, clock, value):
+    """The record format's rule ("null, empty or another type is no co-signature") wherever the member sits: beside a
+    wrapped record whose signed bytes announce no co-signature, a member that is not a four-field envelope of text
+    members is none, so the record passes as it does with no member, in the bare form and the answer form alike, as
+    requisition_aws.gate.read_record_file and requisition-ts's verifyRecordFile read it; the report says what the member
+    is, never "co-signature: none" alone."""
+    server = server_for(clock, "seat_absent")
+    try:
+        gate = gate_for(server, tmp_path, clock, allow_classical_only=True)
+        args, _s, d = flow(server, gate)
+        paths = {"args": tmp_path / "a.json", "registry": tmp_path / "k.json"}
+        paths["args"].write_text(json.dumps(args))
+        paths["registry"].write_text(json.dumps(server.registry))
+        none = tmp_path / "none.json"
+        none.write_text(json.dumps({"decision": d.response["decision"]}))
+        assert lab_pass(run(paths, str(none), "--allow-classical-only"))
+        for name, form in (("answer", {"decision": d.response["decision"], "cosignature": value}),
+                           ("bare", {**d.response["decision"], "cosignature": value})):
+            record = tmp_path / f"{name}.json"
+            record.write_text(json.dumps(form))
+            proc = run(paths, str(record), "--allow-classical-only")
+            assert lab_pass(proc), (name, value, proc.stdout)
+            assert "is not a four-field envelope of text members, so it is no co-signature" in proc.stdout, (name, proc.stdout)
+            library_record, library_cos = gate_mod.read_record_file(record.read_bytes())
+            assert library_cos is None and vo.cosignature_of(form) is vo.NO_COSIGNATURE, (name, value)
+    finally:
+        server.stop()
+
+
+def test_cosignature_of_reads_a_member_beside_a_wrapper_that_is_no_cosignature_as_none():
+    env = {"signature": "s", "key_id": "k", "signed_payload": "p", "receipt_hash": "h"}
+    cos = {"signature": "c", "key_id": "m", "signed_payload": "p", "receipt_hash": "h"}
+    for name in ("decision", "statement", "record"):
+        for junk in (None, False, 0, 5, {}, "", "text", [], [cos], {**cos, "key_id": 1}, {"signature": "c"}):
+            assert vo.cosignature_of({name: env, "cosignature": junk}) is vo.NO_COSIGNATURE, (name, junk)
+            assert vo.cosignature_of({name: dict(env, cosignature=junk), "cosignature": junk}) is vo.NO_COSIGNATURE
+        assert vo.cosignature_of({name: env, "cosignature": cos}) == cos
+        assert vo.cosignature_of({name: env}) is vo.NO_COSIGNATURE
+
+
+def test_cosignature_of_reads_a_member_inside_a_wrapped_records_envelope_as_the_bare_one():
+    env = {"signature": "s", "key_id": "k", "signed_payload": "p", "receipt_hash": "h"}
+    cos = {"signature": "c", "key_id": "m", "signed_payload": "p", "receipt_hash": "h"}
+    other = dict(cos, signature="d")
+    for name in ("decision", "statement", "record"):
+        assert vo.cosignature_of({name: dict(env, cosignature=cos)}) == cos
+        assert vo.cosignature_of({name: dict(env, cosignature=cos), "cosignature": cos}) == cos
+        for junk in (None, 5, {}, "text", [], {**cos, "key_id": 1}):
+            assert vo.cosignature_of({name: dict(env, cosignature=junk)}) is vo.NO_COSIGNATURE, junk
+            assert vo.cosignature_of({name: dict(env, cosignature=junk), "cosignature": cos}) == cos, junk
+        with pytest.raises(ValueError, match="which one is meant is not read"):
+            vo.cosignature_of({name: dict(env, cosignature=cos), "cosignature": other})
+        for junk in (None, 5, {}, "text", [], {**cos, "key_id": 1}):
+            # a member beside the wrapper that is no co-signature is none: the one inside is the co-signature
+            assert vo.cosignature_of({name: dict(env, cosignature=cos), "cosignature": junk}) == cos, junk

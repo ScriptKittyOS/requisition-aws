@@ -19,6 +19,7 @@ from requisition_aws.gate import Gate, RecordInvalid, StaleExecute, arguments_ob
 from requisition_aws.store import Store, idempotency_key
 
 from .conftest import ACT_TYPE, refund_args
+from .fake_requisition import TEST_CREDENTIAL, synthetic_credential
 
 
 def args_obj(**over):
@@ -62,7 +63,7 @@ def test_credential_is_never_in_repr(client):
 
 
 def test_unreachable_is_unavailable():
-    c = Client("http://127.0.0.1:9", "rqc_x", "rqp_x", timeout=1)
+    c = Client("http://127.0.0.1:9", TEST_CREDENTIAL, "rqp_x", timeout=1)
     with pytest.raises(RequisitionUnavailable):
         c.propose(ACT_TYPE, args_obj())
 
@@ -72,7 +73,7 @@ def test_5xx_is_unavailable_and_4xx_is_refused(client, fake):
     with pytest.raises(RequisitionUnavailable):
         client.propose(ACT_TYPE, args_obj())
     fake.status_override = None
-    bad = Client(fake.base_url, "rqc_wrong", fake.principal)
+    bad = Client(fake.base_url, synthetic_credential("wrong"), fake.principal)
     with pytest.raises(RequisitionRefused) as err:
         bad.propose(ACT_TYPE, args_obj())
     assert err.value.code == "caller_unauthenticated"

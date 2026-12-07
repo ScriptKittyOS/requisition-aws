@@ -86,11 +86,19 @@ When a cosignature is present beside an Ed25519 record (in RECORD.json beside th
 equality; nothing is re-serialized), cosign.status "signed", its key_id equal to the signed
 cosign.key_id, that key's registry entry an mldsa87 one that passes THE KEY RULE, and the ML-DSA-87
 signature valid over those exact bytes. An Ed25519 record whose signed cosign.status is "signed" with
-no cosignature beside it was stripped: FAIL. A cosignature is present when --cosignature is given or the member
-"cosignature" is written beside the record, whatever JSON value it holds: a value that is not a four-field envelope of
-text members (null, false, {}, a text) is a co-signature of the wrong form (FAIL: cosignature_malformed), never "no
-co-signature"; and when the signed cosign.status is "signed", such a value carries no co-signature, so the record was
-stripped (cosignature_stripped), as every reader of these records answers it.
+no cosignature beside it was stripped: FAIL. A cosignature is present when --cosignature FILE is given (a file whose
+value is not a four-field envelope of text members is a co-signature of the wrong form: FAIL, cosignature_malformed;
+and when the signed cosign.status is "signed", such a value carries no co-signature, so the record was stripped:
+cosignature_stripped), or when a member "cosignature" that is a four-field envelope of text members is written in
+RECORD.json. ONE RECORD, ONE ANSWER: a member "cosignature" beside the four fields of the record's own envelope
+(RECORD.json the bare envelope itself, or the envelope a wrapper holds), or beside the wrapped record of a /v1 answer,
+that is a four-field envelope is the co-signature carried with the record, read and judged by the same rules wherever
+it sits (bin/lab-verify reads one beside the envelope's four fields so too); a member that is not one (null, false,
+{}, [], a text, a partial envelope) is no co-signature, wherever it sits, as the record format's rule and every reader
+of these records read it (announced by the signed bytes, the record was stripped: cosignature_stripped), and the
+report says so (never "co-signature: none" alone). Two different co-signatures are usage (exit 2), never one of them
+judged in silence: one inside the wrapped envelope and another beside the wrapper, or --cosignature FILE beside a
+record file that carries another.
 
 A CO-SIGNING LAB KMS KEY (cosigning_kms_key; the rule bin/lab-verify's check_kms_key applies to the
 record's own key). Requisition signs "signer": "kms" and "kms_key_arn" into the cosign member when the
@@ -224,9 +232,9 @@ MLDSA87_PUBLIC_BYTES, MLDSA87_SIGNATURE_BYTES = 2592, 4627
 LAB_CLASSICAL = "--allow-classical-only"
 # bin/lab-verify's refusal of a record whose signed bytes announce a co-signature it does not carry (exit 5)
 LAB_STRIPPED = "lab_cosignature_stripped"
-# No co-signature was given: no --cosignature flag and no member "cosignature" beside the record. A co-signature that IS
-# given is carried as given, whatever JSON value it holds (null included), and judged as one: presence is the flag's and
-# the member's, never the value's.
+# No co-signature was given: no --cosignature flag, and no member "cosignature" in the record file that is a four-field
+# envelope (cosignature_of: a member that is not one is no co-signature). A co-signature given by the flag is carried as
+# given, whatever JSON value it holds (null included), and judged as one: the flag's presence, never the value's.
 NO_COSIGNATURE = type("NoCosignature", (), {"__repr__": lambda self: "NO_COSIGNATURE"})()
 OUTCOME_KIND = "requisition.lab.outcome.v0"  # the outcome record
 # The lab KMS keys' key id prefix by algorithm, and their signer label: bin/lab-verify's two assignments of
@@ -710,12 +718,47 @@ def envelope_of(record):
     raise Refused("no four-field lab record or AgentReceipt form found")
 
 
+def _carried(envelope):
+    """The member "cosignature" beside the four fields of a record's own envelope: the co-signature when it is a
+    four-field envelope itself, else NO_COSIGNATURE (a member that is not one is no co-signature, as every reader of
+    these records reads it)."""
+    member = envelope.get("cosignature", NO_COSIGNATURE)
+    return member if _is_envelope(member) else NO_COSIGNATURE
+
+
 def cosignature_of(record):
-    """The co-signature beside the record in a /v1 answer, as given (null included), or NO_COSIGNATURE when the answer
-    has no member "cosignature"."""
-    if not isinstance(record, dict) or _is_envelope(record) or _is_form(record) or "cosignature" not in record:
+    """The co-signature that rides with the record. ONE RECORD, ONE ANSWER, whatever the form of the record file:
+    - beside a bare four-field envelope, inside the envelope a /v1 answer wraps (beside its four fields), and in a /v1
+      answer beside the wrapped record, the member "cosignature" when it is a four-field envelope itself
+      (bin/lab-verify reads one beside the envelope's four fields as a carried co-signature too); a member that is not
+      one (null, false, {}, [], a text, a partial envelope) is no co-signature, wherever it sits, as the record format
+      reads it ("null, empty or another type is no co-signature"; MEMBER_NOT_A_COSIGNATURE says so in the report;
+      announced by the signed bytes, the record is stripped);
+    - a co-signature inside the wrapped envelope and a different one beside the wrapper are two co-signatures: which
+      one is meant is not read (ValueError: usage), never one of them judged in silence. The same bytes in both are one.
+    NO_COSIGNATURE when there is none."""
+    if not isinstance(record, dict) or _is_form(record):
         return NO_COSIGNATURE
-    return record["cosignature"]
+    if _is_envelope(record) or _is_hashless_envelope(record):
+        return _carried(record)
+    inside = NO_COSIGNATURE
+    for key in ("decision", "statement", "record"):
+        if _is_envelope(record.get(key)):
+            inside = _carried(record[key])
+            break
+    beside = _carried(record)
+    if beside is NO_COSIGNATURE:
+        return inside
+    if inside is not NO_COSIGNATURE and beside != inside:
+        raise ValueError("the record carries a co-signature inside its own four fields and another beside it: which "
+                         "one is meant is not read")
+    return beside
+
+
+# the report's line for a member "cosignature" beside a record's four fields that is not a four-field envelope
+# (cosignature_of), printed only for such a member
+MEMBER_NOT_A_COSIGNATURE = ("co-signature: none (the member \"cosignature\" beside the record is not a four-field "
+                            "envelope of text members, so it is no co-signature)")
 
 
 # --- the post-quantum half ---------------------------------------------------------------------
@@ -960,12 +1003,13 @@ def cosigning_kms_key(cosign, key_id, entry):
     return None
 
 
-def check_cosignature(envelope, cosignature, registry, mldsa=None, accept_signers=None):
+def check_cosignature(envelope, cosignature, registry, mldsa=None, accept_signers=None, beside=NO_COSIGNATURE):
     """Return (lines, ok, present). The co-signature over the SAME bytes (byte equality). The lines of a refusal carry
     its code (lines.code): cosignature_stripped (the signed bytes say one exists and none is given, or a value that is
     not a four-field envelope),
     cosignature_malformed (not a four-field envelope, or a signature with no canonical bytes of ML-DSA-87's size), else
-    cosignature_invalid."""
+    cosignature_invalid. `beside` is the member "cosignature" of the record file beside a wrapped record, as written
+    (for the report's line only: cosignature_of read it)."""
     signed = loads_strict(envelope["signed_payload"])
     md = signed.get("metadata") if isinstance(signed, dict) else {}
     cosign = md.get("cosign") if isinstance(md, dict) else None
@@ -975,7 +1019,11 @@ def check_cosignature(envelope, cosignature, registry, mldsa=None, accept_signer
         if status == "signed":
             return _refused(lines + ["co-signature: MISSING, yet the signed bytes say it exists: stripped"],
                             "cosignature_stripped"), False, False
-        return Lines(lines + ["co-signature: none"]), True, False
+        # a member beside the record that is no co-signature is said so, never "none" alone (bin/lab-verify's answer
+        # above names it present)
+        not_one = any(member is not NO_COSIGNATURE and not _is_envelope(member)
+                      for member in (envelope.get("cosignature", NO_COSIGNATURE), beside))
+        return Lines(lines + [MEMBER_NOT_A_COSIGNATURE if not_one else "co-signature: none"]), True, False
     if not _is_envelope(cosignature):
         if status == "signed":
             # the signed bytes say a co-signature exists, and this value is none: stripped, as with no member at all
@@ -1100,7 +1148,9 @@ def window_lines(signed, at=None):
 # never handed --write-held-state. The write never lowers the file and never happens in place: under an exclusive lock
 # file <file>.lock (created, never waited on), the file is read again; it is replaced, by a temporary file in its own
 # directory flushed, synced and renamed over it, only when it is still what this run read at its start and it is
-# absent, or names the same origin with a smaller size. A test passes HELD_STATE_HOOK through runpy's init_globals to
+# absent, or names the same origin with a smaller size. The temporary file is created new, never through a name that
+# is there (O_CREAT|O_EXCL|O_NOFOLLOW, mode 0600 at its creation, a random name): a link planted beside the file is
+# never written through, and the write is then refused. A test passes HELD_STATE_HOOK through runpy's init_globals to
 # act between this run's read and its write; in every other run it is None.
 HELD_STATE_HOOK = globals().get("HELD_STATE_HOOK")
 
@@ -1119,7 +1169,7 @@ def write_held_state(path, text, origin, size, before, read):
         raise ValueError("cannot write the held-state file: %s exists (another run, or a stale lock to remove)" % lock)
     except OSError as error:
         raise ValueError("cannot write the held-state file %s: %s" % (path, error))
-    temporary = os.path.join(os.path.dirname(os.path.abspath(path)), ".%s.%d.tmp" % (os.path.basename(path), os.getpid()))
+    temporary = None  # set once this run has created it: only a file this run made is ever removed
     try:
         try:
             now = read(path)
@@ -1133,16 +1183,23 @@ def write_held_state(path, text, origin, size, before, read):
         if before is not None and not (before.get("origin") == origin and isinstance(held_size, int)
                                        and not isinstance(held_size, bool) and held_size < size):
             return None
-        with open(temporary, "w", encoding="utf-8") as handle:
+        name = os.path.join(os.path.dirname(os.path.abspath(path)),
+                            ".%s.%s.tmp" % (os.path.basename(path), os.urandom(8).hex()))
+        descriptor = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        temporary = name
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
+        temporary = None
         return "log checkpoint: the held-state file now holds size %d" % size
     except OSError as error:
         raise ValueError("cannot write the held-state file %s: %s" % (path, error))
     finally:
-        for leftover in (temporary, lock):  # the temporary is left only when the rename did not happen
+        for leftover in (temporary, lock):  # the temporary is there only when the rename did not happen
+            if leftover is None:
+                continue
             try:
                 os.remove(leftover)
             except OSError:
@@ -1279,7 +1336,15 @@ def main(argv):
         args = load(opts["arguments"])
         record = load(opts["record"])
         envelope = envelope_of(record)
-        cosignature = load(opts["cosignature"]) if "cosignature" in opts else cosignature_of(record)
+        cosignature = cosignature_of(record)
+        if "cosignature" in opts:
+            given = load(opts["cosignature"])
+            if cosignature is not NO_COSIGNATURE and given != cosignature:
+                # two co-signatures (the file named and the record file's member): which one is meant is not read,
+                # never one of them judged in silence
+                raise ValueError("--cosignature names a co-signature and the record file carries another beside the "
+                                 "record: which one is meant is not read")
+            cosignature = given
         registry = load(opts["registry"])
         form = key_file_form(registry)
         if form is not None:
@@ -1349,8 +1414,9 @@ def main(argv):
     else:
         print("== 3. the post-quantum co-signature: ML-DSA-87 (FIPS 204) over the same bytes, checked here")
         try:
-            pq_lines, pq_ok, pq_present = check_cosignature(envelope, cosignature, registry,
-                                                            accept_signers=signers)
+            pq_lines, pq_ok, pq_present = check_cosignature(
+                envelope, cosignature, registry, accept_signers=signers,
+                beside=record.get("cosignature", NO_COSIGNATURE) if isinstance(record, dict) else NO_COSIGNATURE)
         except (OSError, ValueError) as error:
             pq_lines, pq_ok, pq_present = _refused(["the co-signature could not be checked (%s)" % error],
                                                    "cosignature_invalid"), False, True

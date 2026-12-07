@@ -61,8 +61,11 @@ class Mldsa:
         self.noble_dir = noble_dir
         self.requests, self.answers = [], None
 
-    def ask(self, name, message):
-        self.requests.append({"seed": mldsa_seed(name), "message": None if message is None else b64(message)})
+    def ask(self, name, message, context=None):
+        request = {"seed": mldsa_seed(name), "message": None if message is None else b64(message)}
+        if context is not None:
+            request["context"] = b64(context)
+        self.requests.append(request)
         return len(self.requests) - 1
 
     def resolve(self):
@@ -73,6 +76,39 @@ class Mldsa:
 
     def public(self, index):
         return base64.b64decode(self.answers[index]["public_key"])
+
+    def signature(self, index):
+        return base64.b64decode(self.answers[index]["signature"])
+
+
+# ECDSA P-384 (the optional line of a record of version 1): the order of the group, for a secret scalar in [1, n - 1]
+P384_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973
+
+
+def p384_secret(name):
+    return "%096x" % (int(hashlib.sha384((SEED + "p384:" + name).encode()).hexdigest(), 16) % (P384_N - 1) + 1)
+
+
+class P384:
+    """Collects ECDSA P-384 signing requests; resolve() runs the node helper once (deterministic, RFC 6979)."""
+
+    def __init__(self, noble_dir):
+        self.noble_dir = noble_dir
+        self.requests, self.answers = [], None
+
+    def ask(self, name, message, form="compact", digest="sha384"):
+        self.requests.append({"secret": p384_secret(name), "message": None if message is None else b64(message),
+                              "format": form, "digest": digest})
+        return len(self.requests) - 1
+
+    def resolve(self):
+        helper = os.path.join(HERE, "p384-sign.mjs")
+        done = subprocess.run(["node", helper, self.noble_dir], input=json.dumps(self.requests).encode(),
+                              capture_output=True, check=True)
+        self.answers = json.loads(done.stdout)
+
+    def public(self, index, compressed=False):
+        return base64.b64decode(self.answers[index]["public_key_compressed" if compressed else "public_key"])
 
     def signature(self, index):
         return base64.b64decode(self.answers[index]["signature"])
@@ -1350,6 +1386,25 @@ def build(noble_dir):
                  "holds an ML-DSA-87 entry: no post-quantum signature" % json.dumps(value),
                  flags_by={"offline": [], "chain": []}, options={"allowClassicalOnly": False})
 
+        # Q7: the same values beside a record that announces no co-signature, under a key file with no ML-DSA-87 entry, in
+        # an answer's {decision, cosignature} form and beside the bare envelope: the member is no co-signature (null,
+        # empty or another type), so nothing is judged as one and the record passes as it does with no member, on every
+        # surface that reads the form (the record format's rule wherever the member sits)
+        for name, value in (("null", None), ("false", False), ("empty-text", ""), ("empty-object", {}),
+                            ("empty-list", []), ("text", "AAAA"), ("number", 5), ("two-members", half),
+                            ("signature-number", dict(half, signed_payload=base_env["signed_payload"],
+                                                      receipt_hash=base_env["receipt_hash"], signature=5))):
+            rows("q-cosignature-%s-unannounced-answer-form" % name, "Q", {"decision": base_env, "cosignature": value},
+                 keys_file(ed_entry()), {"offline": PASS, "record": PASS, "chain": PASS},
+                 "an answer's {decision, cosignature} form whose cosignature is %s and whose decision announces no "
+                 "co-signature: no co-signature, a pass as with no member" % json.dumps(value),
+                 flags_by={s: ["--allow-classical-only"] for s in ("offline", "chain")})
+            rows("q-cosignature-%s-unannounced-classical" % name, "Q", dict(base_env, cosignature=value),
+                 keys_file(ed_entry()), five(*[PASS] * 5),
+                 "a record that announces no co-signature, the member cosignature beside it %s, under a key file with "
+                 "no ML-DSA-87 entry: no co-signature, a pass as with no member" % json.dumps(value),
+                 flags_by={s: ["--allow-classical-only"] for s in ("receipt", "lab", "offline", "chain")})
+
         # Q5: no refusal is lifted by a flag of a public command line. --cosignature-checked-by-caller, which a caller
         # once gave to say it checked the co-signature itself, is an argument no public verifier takes: a usage error
         # (exit 2), never a pass, on the receipt and lab surfaces, alone or beside --allow-classical-only (added
@@ -1444,6 +1499,76 @@ def build(noble_dir):
 
     cosig_later(cos_text, q_carried)
 
+    # Q: ONE RECORD, ONE ANSWER (added 2026-12-03). A member "cosignature" beside the four fields of the record's own
+    # envelope -- a bare record, or the envelope an answer's {decision} form holds -- is the record's co-signature when
+    # it is a four-field envelope, judged as one beside the wrapped record is: a genuine one passes, a forged one and one
+    # the signed bytes do not announce are refused cosignature_invalid. A co-signature inside the wrapped envelope and a
+    # different one beside the wrapper are two: which one is meant is not read (usage where a record file is read,
+    # cosignature_invalid on the chain), never one of them judged in silence; the same bytes in both are one, and a
+    # member beside the wrapper that is no four-field envelope is none
+    member_sigs = {}
+    cosig_later(cos_text, lambda signature: member_sigs.__setitem__("announced", signature))
+    cosig_later(base_text, lambda signature: member_sigs.__setitem__("unannounced", signature))
+
+    def q_member():
+        def cosig_of(env, text, signature):
+            return {"key_id": DEV_ML, "receipt_hash": env["receipt_hash"], "signature": b64(signature),
+                    "signed_payload": text}
+
+        raw = bytearray(member_sigs["announced"])
+        raw[200] ^= 1
+        genuine = cosig_of(cos_env, cos_text, member_sigs["announced"])
+        forged = cosig_of(cos_env, cos_text, bytes(raw))
+        rider = cosig_of(base_env, base_text, member_sigs["unannounced"])
+        keys = keys_file(ed_entry(), key_entry(DEV_ML, "mldsa87", ml.public(ml_pub_ix)))
+        lab_pass, invalid, usage = ("pass", "lab_dev_key"), ("refuse", "cosignature_invalid"), ("usage", None)
+        for name, record, export_item, answers, note in (
+                ("bare-genuine", dict(cos_env, cosignature=genuine), None, (lab_pass,) * 3,
+                 "a valid ML-DSA-87 co-signature as the member cosignature beside a bare record's four fields, the "
+                 "signed cosign.status signed: the record's co-signature"),
+                ("bare-forged", dict(cos_env, cosignature=forged), None, (invalid,) * 3,
+                 "the same, one bit of the co-signature's signature flipped: refused, never read as no co-signature"),
+                ("bare-unannounced", dict(base_env, cosignature=rider), None, (invalid,) * 3,
+                 "a valid ML-DSA-87 co-signature beside a bare record whose signed bytes announce none: refused"),
+                ("wrapped-inner-genuine", {"decision": dict(cos_env, cosignature=genuine)}, None, (lab_pass,) * 3,
+                 "an answer's {decision} form, the valid co-signature inside the decision's four fields and none "
+                 "beside the wrapper: the record's co-signature"),
+                ("wrapped-inner-forged", {"decision": dict(cos_env, cosignature=forged)}, None, (invalid,) * 3,
+                 "the same, one bit of the co-signature's signature flipped: refused"),
+                ("wrapped-inner-unannounced", {"decision": dict(base_env, cosignature=rider)}, None, (invalid,) * 3,
+                 "a valid co-signature inside the decision's four fields, the signed bytes announcing none: refused"),
+                ("wrapped-inner-and-beside-differ", {"decision": dict(cos_env, cosignature=forged),
+                                                     "cosignature": genuine}, None, (usage, invalid, usage),
+                 "a forged co-signature inside the decision's four fields, the genuine one beside the wrapper: two "
+                 "co-signatures, which one is meant is not read"),
+                ("wrapped-inner-and-beside-same", {"decision": dict(cos_env, cosignature=genuine),
+                                                   "cosignature": genuine}, None, (lab_pass,) * 3,
+                 "the genuine co-signature inside the decision's four fields and the same bytes beside the wrapper: "
+                 "one co-signature"),
+                ("wrapped-inner-beside-not-one", {"decision": dict(cos_env, cosignature=genuine), "cosignature": 5},
+                 None, (lab_pass,) * 3,
+                 "the genuine co-signature inside the decision's four fields, beside the wrapper a member that is no "
+                 "four-field envelope (5): none, so one co-signature")):
+            case = "q-member-" + name
+            c.file(case, "record.json", record)
+            c.file(case, "keys.json", keys)
+            if "decision" in record:
+                item = dict({"record": record["decision"]},
+                            **({"cosignature": record["cosignature"]} if "cosignature" in record else {}))
+            else:
+                item = record
+            c.file(case, "export.json", {"records": [item]})
+            for surface, inputs, (answer, code) in zip(
+                    ("offline", "chain", "record"),
+                    ({"record": "record.json", "registry": "keys.json", "arguments": "@args", "act_type": ACT_TYPE},
+                     {"export": "export.json", "registry": "keys.json"},
+                     {"record": "record.json", "keys": "keys.json"}),
+                    answers):
+                c.case("%s-%s" % (case, surface), "Q", surface, answer, code, inputs, [], files_of=case,
+                       options={"allowClassicalOnly": False}, note=note)
+
+    pending.append(q_member)
+
     # D (added 2026-11-29): a lab KMS key's record co-signed by a development ML-DSA-87 key. The co-signing key is a key
     # that signed: given no accepted signers, its signer is not accepted (the co-signature is refused); accepted by name,
     # the pass is a lab pass, since a key that signed is not a lab KMS key
@@ -1472,6 +1597,418 @@ def build(noble_dir):
         del unchecked
 
     cosig_later(kms_cos_text, d_cosigned)
+
+    # =================================================================== V1 and CUT (added 2026-12-03)
+    # V1: a record of version 1 (record format specification 3.5 and 7.5) on the receipt surface, judged under a floor;
+    # CUT: a record of version 0 signed at or after the relying party's cutover instant (--pq-required-from). A row
+    # whose verdict rests on checking an ML-DSA-87 signature names it in `needs`: a receipt verifier whose runtime
+    # cannot check ML-DSA-87 answers that row usage, mldsa87_unavailable_in_runtime (nothing judged).
+    p384 = P384(noble_dir)
+    at = "2026-12-01T00:00:00Z"
+    ML1, ML2, EC1, EC2, ED1, SLH = ("corpus_v1_mldsa87_1", "corpus_v1_mldsa87_2", "corpus_v1_p384_1",
+                                    "corpus_v1_p384_2", "corpus_v1_ed25519_1", "corpus_v1_slhdsa_1")
+    ml1_ix, ml2_ix = ml.ask("v1-mldsa87-1", None), ml.ask("v1-mldsa87-2", None)
+    ec1_ix, ec2_ix = p384.ask("v1-p384-1", None), p384.ask("v1-p384-2", None)
+
+    def v1_text(occurred=OCCURRED, size=None):
+        obj = {"metadata": {"note": "a record of version 1 of the conformance corpus"}, "occurred_at": occurred,
+               "record_version": 1}
+        if size is not None:
+            obj["padding"] = ""
+            obj["padding"] = "x" * (size - len(text_of(obj).encode("utf-8")))
+        text = text_of(obj)
+        assert size is None or len(text.encode("utf-8")) == size
+        return text
+
+    def v1_entry(key_id, algorithm, raw, status="active", valid_from="2026-11-01T00:00:00Z", sign_until=None,
+                 verify_until=None, **extra):
+        entry = {"algorithm": algorithm, "key_id": key_id, "public_key": b64(raw),
+                 "public_key_fingerprint": hashlib.sha384(raw).hexdigest(), "signer": "dev",
+                 "sign_until": sign_until, "status": status, "status_changed_at": valid_from,
+                 "valid_from": valid_from, "verify_until": verify_until}
+        entry.update(extra)
+        return entry
+
+    def v1_record(text, lines, **extra):
+        record = {"receipt_hash": hashlib.sha384(text.encode("utf-8")).hexdigest(), "signatures": lines,
+                  "signed_payload": text}
+        record.update(extra)
+        return record
+
+    def line(key_id, algorithm, signature):
+        return {"algorithm": algorithm, "key_id": key_id,
+                "signature": signature if isinstance(signature, str) else b64(signature)}
+
+    # every text a V1 row signs, and its signatures: asked now, resolved with the corpus's other signatures
+    texts = {"base": v1_text(), "4096": v1_text(size=4096), "4097": v1_text(size=4097),
+             "feb30": v1_text(occurred="2026-02-30T12:00:00Z"), "early": v1_text(occurred="2026-10-01T00:00:00Z"),
+             "other": v1_text(occurred="2026-11-20T12:00:01Z")}
+    ml_sig = {name: ml.ask("v1-mldsa87-1", t.encode("utf-8")) for name, t in texts.items()}
+    ml_ctx = ml.ask("v1-mldsa87-1", texts["base"].encode("utf-8"), context=b"requisition")
+    ml2_sig = ml.ask("v1-mldsa87-2", texts["base"].encode("utf-8"))
+    ec_sig = {name: p384.ask("v1-p384-1", t.encode("utf-8")) for name, t in texts.items()}
+    ec_der = p384.ask("v1-p384-1", texts["base"].encode("utf-8"), form="der")
+    ec_256 = p384.ask("v1-p384-1", texts["base"].encode("utf-8"), digest="sha256")
+    ec2_sig = p384.ask("v1-p384-2", texts["base"].encode("utf-8"))
+    p384.resolve()
+    _, ed1_pub = ed_key("v1-ed25519-1")
+
+    def v1_rows():
+        ml1, ml2 = ml.public(ml1_ix), ml.public(ml2_ix)
+        ec1, ec2 = p384.public(ec1_ix), p384.public(ec2_ix)
+        base = texts["base"]
+        M = {name: line(ML1, "mldsa87", ml.signature(i)) for name, i in ml_sig.items()}
+        P = {name: line(EC1, "ecdsa_p384", p384.signature(i)) for name, i in ec_sig.items()}
+        e_ml1, e_ml2, e_ec1, e_ec2 = (v1_entry(ML1, "mldsa87", ml1), v1_entry(ML2, "mldsa87", ml2),
+                                      v1_entry(EC1, "ecdsa_p384", ec1), v1_entry(EC2, "ecdsa_p384", ec2))
+        both = keys_file(e_ml1, e_ec1)
+        ec_raw = p384.signature(ec_sig["base"])
+        r, s = int.from_bytes(ec_raw[:48], "big"), int.from_bytes(ec_raw[48:], "big")
+        other_s = line(EC1, "ecdsa_p384", ec_raw[:48] + (P384_N - s).to_bytes(48, "big"))
+        assert r and s
+
+        def v1(case, expect, code, record, keys, floor="nss", needs=False, flags=None, note="", files=None):
+            c.file(case, "record.json", record)
+            c.file(case, "keys.json", keys)
+            inputs = {"receipt": "record.json", "registry": "keys.json"}
+            for member, (name, content) in (files or {}).items():
+                inputs[member] = c.file(case, name, content)
+            given = (["--floor", floor] if floor is not None else []) + ["--at", at] + list(flags or [])
+            more = {"needs": ["mldsa87"]} if needs else {}
+            c.case(case, "V1", "receipt", expect, code, inputs, given, note=note, **more)
+
+        # the floors and the AND rule
+        v1("v1-nss-mldsa87-alone", "pass", None, v1_record(base, [M["base"]]), keys_file(e_ml1), needs=True,
+           note="nss: one ML-DSA-87 line that verifies decides alone")
+        v1("v1-nss-both-lines", "pass", None, v1_record(base, [M["base"], P["base"]]), both, needs=True,
+           note="nss: an ECDSA P-384 line beside it is not looked at")
+        v1("v1-nss-p384-invalid-not-looked-at", "pass", None, v1_record(base, [M["base"], P["other"]]), both,
+           needs=True, note="nss: an ECDSA P-384 line that does not verify is never looked at")
+        v1("v1-nss-p384-alone", "refuse", "required_line_missing", v1_record(base, [P["base"]]), both,
+           note="nss: an ECDSA P-384 line never stands in for the ML-DSA-87 line")
+        v1("v1-nss-no-line", "refuse", "required_line_missing", v1_record(base, []), both, note="no line at all")
+        v1("v1-commercial-both-lines", "pass", None, v1_record(base, [M["base"], P["base"]]), both,
+           floor="commercial", needs=True, note="commercial: both lines verify (AND)")
+        v1("v1-commercial-both-lines-p384-first", "pass", None, v1_record(base, [P["base"], M["base"]]), both,
+           floor="commercial", needs=True, note="commercial: the order of the lines does not matter")
+        v1("v1-commercial-p384-other-s", "pass", None, v1_record(base, [M["base"], other_s]), both,
+           floor="commercial", needs=True, note="commercial: the pair (r, n - s) verifies too: there is no low-S rule")
+        v1("v1-commercial-mldsa87-alone", "refuse", "required_line_missing", v1_record(base, [M["base"]]), both,
+           floor="commercial", needs=True, note="commercial: the ML-DSA-87 line alone is not enough")
+        v1("v1-commercial-p384-alone", "refuse", "required_line_missing", v1_record(base, [P["base"]]), both,
+           floor="commercial", note="commercial: the ECDSA P-384 line alone is not enough")
+        v1("v1-commercial-p384-invalid", "refuse", "signature_invalid", v1_record(base, [M["base"], P["other"]]),
+           both, floor="commercial", needs=True, note="commercial: an ECDSA P-384 line over other bytes")
+        v1("v1-commercial-mldsa87-invalid", "refuse", "signature_invalid", v1_record(base, [M["other"], P["base"]]),
+           both, floor="commercial", needs=True, note="commercial: an ML-DSA-87 line over other bytes")
+        v1("v1-commercial-allow-classical-only-lifts-nothing", "refuse", "required_line_missing",
+           v1_record(base, [P["base"]]), both, floor="commercial", flags=["--allow-classical-only"],
+           note="--allow-classical-only lifts nothing for a record of version 1")
+        v1("v1-nss-allow-classical-only-pass", "pass", None, v1_record(base, [M["base"]]), keys_file(e_ml1),
+           needs=True, flags=["--allow-classical-only"], note="the flag changes no verdict of version 1")
+        # the floor (the relying party's)
+        v1("v1-floor-missing", "usage", "floor_missing", v1_record(base, [M["base"]]), keys_file(e_ml1), floor=None,
+           note="no floor given: nothing is judged")
+        v1("v1-floor-unknown", "usage", "floor_unknown", v1_record(base, [M["base"]]), keys_file(e_ml1),
+           floor="other", note="a floor that is neither nss nor commercial")
+        v1("v1-floor-case", "usage", "floor_unknown", v1_record(base, [M["base"]]), keys_file(e_ml1), floor="NSS",
+           note="a floor is its exact name")
+        # the envelope and its receipt hash
+        v1("v1-envelope-signatures-object", "refuse", "envelope_malformed",
+           v1_record(base, {"0": M["base"]}), keys_file(e_ml1), note="signatures is not a list")
+        v1("v1-envelope-line-no-algorithm", "refuse", "envelope_malformed",
+           v1_record(base, [{"key_id": ML1, "signature": M["base"]["signature"]}]), keys_file(e_ml1),
+           note="a line without its algorithm")
+        v1("v1-envelope-line-not-object", "refuse", "envelope_malformed", v1_record(base, [M["base"]["signature"]]),
+           keys_file(e_ml1), note="a line that is not an object")
+        v1("v1-envelope-v0-signature-member", "refuse", "envelope_malformed",
+           v1_record(base, [M["base"]], signature=M["base"]["signature"], key_id=ML1), keys_file(e_ml1),
+           note="a record of version 1 that also carries version 0's signature and key_id")
+        v1("v1-envelope-payload-not-text", "refuse", "envelope_malformed",
+           dict(v1_record(base, [M["base"]]), signed_payload={"occurred_at": OCCURRED}), keys_file(e_ml1),
+           note="signed_payload is not text")
+        v1("v1-receipt-hash-sha256", "refuse", "receipt_hash_mismatch",
+           dict(v1_record(base, [M["base"]]), receipt_hash=hashlib.sha256(base.encode()).hexdigest()),
+           keys_file(e_ml1), note="the receipt hash of version 1 is SHA-384; a SHA-256 one does not match")
+        v1("v1-receipt-hash-upper-case", "refuse", "receipt_hash_mismatch",
+           dict(v1_record(base, [M["base"]]), receipt_hash=hashlib.sha384(base.encode()).hexdigest().upper()),
+           keys_file(e_ml1), note="the receipt hash is lower-case hex")
+        v1("v1-entries-not-list", "refuse", "registry_missing_key", v1_record(base, [M["base"]]),
+           {"entries": {"0": e_ml1}}, note="a key file whose entries is not a list")
+        # the lines: named, unknown, mismatched, not of version 1
+        v1("v1-line-key-not-named-ignored", "pass", None,
+           v1_record(base, [line("corpus_v1_not_in_key_file", "slhdsa_shake_256f", b"\x01" * 64), M["base"]]),
+           keys_file(e_ml1), needs=True, note="a line under a key the key file does not name is not looked at, "
+           "whatever its algorithm")
+        v1("v1-line-algorithm-unknown-named", "refuse", "line_algorithm_unknown",
+           v1_record(base, [line(SLH, "slhdsa_shake_256f", b"\x01" * 64), M["base"]]),
+           keys_file(e_ml1, dict(v1_entry(SLH, "slhdsa_shake_256f", b"\x02" * 64))),
+           note="a line of an algorithm the verifier does not know, under a key the key file names")
+        v1("v1-line-algorithm-unknown-named-commercial", "refuse", "line_algorithm_unknown",
+           v1_record(base, [M["base"], P["base"], line(SLH, "slhdsa_shake_256f", b"\x01" * 64)]),
+           keys_file(e_ml1, e_ec1, v1_entry(SLH, "slhdsa_shake_256f", b"\x02" * 64)), floor="commercial",
+           needs=True, note="the same after two lines that verify")
+        v1("v1-line-algorithm-mismatch", "refuse", "line_algorithm_mismatch",
+           v1_record(base, [line(ML1, "ecdsa_p384", ec_raw)]), keys_file(e_ml1),
+           note="a line that names ecdsa_p384 under an mldsa87 key")
+        v1("v1-line-ed25519-key", "refuse", "key_algorithm_not_v1",
+           v1_record(base, [line(ED1, "ed25519", ed_sign("v1-ed25519-1", base)), M["base"]]),
+           keys_file(e_ml1, v1_entry(ED1, "ed25519", ed1_pub)), note="an Ed25519 key signs no record of version 1, "
+           "whatever the floor")
+        v1("v1-line-ed25519-key-commercial", "refuse", "key_algorithm_not_v1",
+           v1_record(base, [line(ED1, "ed25519", ed_sign("v1-ed25519-1", base))]),
+           keys_file(v1_entry(ED1, "ed25519", ed1_pub)), floor="commercial", note="the same on commercial")
+        v1("v1-line-key-named-twice", "refuse", "registry_duplicate_key", v1_record(base, [M["base"]]),
+           keys_file(e_ml1, e_ml1), note="the key file names the line's key_id twice")
+        v1("v1-line-wrong-mldsa87-key", "refuse", "signature_invalid",
+           v1_record(base, [line(ML2, "mldsa87", ml.signature(ml_sig["base"]))]), keys_file(e_ml2), needs=True,
+           note="an ML-DSA-87 line checked under another key")
+        v1("v1-line-wrong-p384-key", "refuse", "signature_invalid",
+           v1_record(base, [M["base"], line(EC2, "ecdsa_p384", ec_raw)]), keys_file(e_ml1, e_ec2),
+           floor="commercial", needs=True, note="an ECDSA P-384 line checked under another key")
+        v1("v1-mldsa87-context", "refuse", "signature_invalid",
+           v1_record(base, [line(ML1, "mldsa87", ml.signature(ml_ctx))]), keys_file(e_ml1), needs=True,
+           note="an ML-DSA-87 signature made with a context string: version 1 uses the empty context")
+        v1("v1-p384-over-sha256", "refuse", "signature_invalid",
+           v1_record(base, [M["base"], line(EC1, "ecdsa_p384", p384.signature(ec_256))]), both, floor="commercial",
+           needs=True, note="an ECDSA P-384 signature over SHA-256 of the bytes, not SHA-384")
+        # the key rule of version 1
+        for case, entry, code, note in (
+                ("v1-key-revoked", dict(e_ml1, status="revoked"), "key_revoked", "status revoked"),
+                ("v1-key-compromised", dict(e_ml1, status="compromised"), "key_revoked", "status compromised"),
+                ("v1-key-example", dict(e_ml1, status="example"), "key_status_unusable",
+                 "status example is no standing of version 1"),
+                ("v1-key-retired-no-sign-until", dict(e_ml1, status="retired"), "key_status_unusable",
+                 "a retired key with no sign_until"),
+                ("v1-key-valid-from-30-february", dict(e_ml1, valid_from="2026-02-30T00:00:00Z"),
+                 "key_window_unreadable", "a valid_from that names no real day"),
+                ("v1-key-verify-until-without-sign-until", dict(e_ml1, verify_until="2027-01-01T00:00:00Z"),
+                 "key_window_unreadable", "verify_until set while sign_until is null"),
+                ("v1-key-verify-until-before-sign-until",
+                 dict(e_ml1, sign_until="2026-12-01T00:00:00Z", verify_until="2026-11-30T00:00:00Z"),
+                 "key_window_unreadable", "verify_until before sign_until"),
+                ("v1-key-sign-until-reached", dict(e_ml1, sign_until=OCCURRED), "key_not_valid_at_signing",
+                 "signed at sign_until: the signing window has ended"),
+                ("v1-key-after-signing", dict(e_ml1, valid_from="2026-11-21T00:00:00Z"), "key_not_valid_at_signing",
+                 "signed before valid_from"),
+                ("v1-key-verification-ended",
+                 dict(e_ml1, sign_until="2026-11-25T00:00:00Z", verify_until=at), "key_verification_ended",
+                 "the instant of verification is verify_until: no signature of the key is accepted from then on")):
+            v1(case, "refuse", code, v1_record(base, [M["base"]]), keys_file(entry), note=note)
+        v1("v1-key-verification-not-yet-ended", "pass", None, v1_record(base, [M["base"]]),
+           keys_file(dict(e_ml1, status="retired", sign_until="2026-11-25T00:00:00Z", verify_until="2026-12-01T00:00:01Z")),
+           needs=True, note="the instant of verification is --at, one second before verify_until: the key is still "
+           "verified then, whatever the clock of the machine says")
+        v1("v1-key-retired-in-window", "pass", None, v1_record(base, [M["base"]]),
+           keys_file(dict(e_ml1, status="retired", sign_until="2026-11-25T00:00:00Z",
+                          verify_until="2027-11-25T00:00:00Z")), needs=True,
+           note="a retired key signed inside its window and is still verified")
+        v1("v1-key-signed-instant-unreadable", "refuse", "signed_instant_unreadable",
+           v1_record(texts["feb30"], [M["feb30"]]), keys_file(e_ml1),
+           note="a signed occurred_at that names no real day")
+        v1("v1-key-two-ids-strictest", "refuse", "key_revoked", v1_record(base, [M["base"]]),
+           keys_file(e_ml1, dict(e_ml1, key_id="corpus_v1_mldsa87_1_again", status="revoked")),
+           note="one public key under two ids takes the strictest standing")
+        v1("v1-key-p384-rule-on-commercial", "refuse", "key_revoked", v1_record(base, [M["base"], P["base"]]),
+           keys_file(e_ml1, dict(e_ec1, status="revoked")), floor="commercial", needs=True,
+           note="commercial: the ECDSA P-384 key is judged by the key rule too")
+        v1("v1-key-p384-rule-not-on-nss", "pass", None, v1_record(base, [M["base"], P["base"]]),
+           keys_file(e_ml1, dict(e_ec1, status="revoked")), needs=True,
+           note="nss: the ECDSA P-384 line is not looked at, nor its key")
+        # one public key under two ids: the key rule runs over every entry that holds the line's key, the strictest first
+        v1("v1-key-two-ids-window", "refuse", "key_not_valid_at_signing", v1_record(base, [M["base"]]),
+           keys_file(e_ml1, dict(e_ml1, key_id=ML1 + "_again", valid_from="2026-11-30T00:00:00Z",
+                                 status_changed_at="2026-11-30T00:00:00Z")),
+           note="one public key under two ids, the other id's window starting after the signed occurred_at")
+        v1("v1-key-two-ids-p384-compromised-commercial", "refuse", "key_revoked",
+           v1_record(base, [M["base"], P["base"]]),
+           keys_file(e_ml1, e_ec1, dict(e_ec1, key_id=EC1 + "_again", status="compromised")), floor="commercial",
+           needs=True, note="commercial: the line's ECDSA P-384 key also under another id, compromised there")
+        # a key_id that is the empty text names no key (as for version 0): the line is not looked at, and an entry
+        # that carries it is not one the verifier reads
+        v1("v1-line-key-id-empty", "refuse", "required_line_missing",
+           v1_record(base, [line("", "mldsa87", ml.signature(ml_sig["base"]))]), keys_file(dict(e_ml1, key_id="")),
+           note="the line's key_id and its key's key_id are the empty text: the line is not looked at")
+        v1("v1-line-key-id-empty-unnamed", "refuse", "required_line_missing",
+           v1_record(base, [line("", "mldsa87", ml.signature(ml_sig["base"]))]), keys_file(e_ml1),
+           note="the line's key_id is the empty text, which names no key")
+        v1("v1-key-file-entry-key-id-empty", "refuse", "key_file_malformed", v1_record(base, [M["base"]]),
+           keys_file(e_ml1, dict(e_ml2, key_id="")),
+           note="another entry whose key_id is the empty text: the key file is refused as a whole")
+        # the key file is read by the reading rule: a member name twice in one object is not read
+        repeated = json_text(keys_file(e_ml1)).replace('"status": "active"', '"status": "revoked",\n   "status": "active"')
+        assert repeated.count('"status"') == 2
+        v1("v1-key-file-repeated-member", "usage", None, v1_record(base, [M["base"]]), repeated,
+           note="a key file with a member named twice in one object (status revoked, then active): not read")
+        # the key file as a whole (added 2026-12-03, round 2): once the line's own entry has passed its checks, every
+        # other entry is read (an object; key_id, algorithm and public_key_fingerprint text; public_key canonical
+        # base64 whose SHA-384 is the fingerprint), else the key file is refused as a whole: no entry is dropped in
+        # silence, so a compromised entry written in a form the verifier does not read never leaves its key's standing
+        old = ML1 + "_old"
+        wrapped = "\n".join(b64(ml1)[i:i + 76] for i in range(0, len(b64(ml1)), 76))
+        no_key = {k: v for k, v in dict(e_ml1, key_id=old, status="compromised").items() if k != "public_key"}
+        for case, other, note in (
+                ("v1-key-file-compromised-wrapped", dict(e_ml1, key_id=old, status="compromised", public_key=wrapped),
+                 "a compromised entry of the line's own key whose public_key is base64 wrapped at 76 columns"),
+                ("v1-key-file-compromised-no-public-key", no_key,
+                 "a compromised entry of the line's own key with its fingerprint and no public_key"),
+                ("v1-key-file-entry-not-object", old, "an entry that is not an object"),
+                ("v1-key-file-entry-key-id-not-text", dict(e_ml2, key_id=7), "an entry whose key_id is not text"),
+                ("v1-key-file-entry-algorithm-not-text", dict(e_ml2, algorithm=None),
+                 "an entry whose algorithm is not text"),
+                ("v1-key-file-entry-fingerprint-sha256", dict(e_ml2, public_key_fingerprint=hashlib.sha256(ml2).hexdigest()),
+                 "an entry of another key whose fingerprint is not the SHA-384 of its public_key")):
+            v1(case, "refuse", "key_file_malformed", v1_record(base, [M["base"]]), keys_file(e_ml1, other),
+               note=note + ": the key file is refused as a whole")
+        # round 3: the raw form of the entry's algorithm is part of its form (ML-DSA-87: 2,592 bytes; ECDSA P-384:
+        # 0x04 || X || Y of a point of the curve; Ed25519: 32 bytes); an entry of an algorithm the verifier does not
+        # know is read no further. The same key in another encoding is not a form the verifier reads.
+        ec1_compressed = p384.public(ec1_ix, compressed=True)
+        ec1_hybrid = bytes([6 + (ec1[-1] & 1)]) + ec1[1:]
+        ec1_spki = bytes.fromhex("3076301006072a8648ce3d020106052b81040022036200") + ec1
+        ml1_spki = bytes.fromhex("30820a32300b060960864801650304031303820a2100") + ml1
+        assert len(ml1_spki) == 2614 and len(ec1_spki) == 120
+        for case, other, floor, note in (
+                ("v1-key-file-p384-compromised-compressed", v1_entry(EC1 + "_old", "ecdsa_p384", ec1_compressed),
+                 "commercial", "the line's own P-384 key, compromised, as a compressed point"),
+                ("v1-key-file-p384-compromised-hybrid", v1_entry(EC1 + "_old", "ecdsa_p384", ec1_hybrid),
+                 "commercial", "the line's own P-384 key, compromised, as a hybrid point (0x06 or 0x07)"),
+                ("v1-key-file-p384-compromised-spki", v1_entry(EC1 + "_old", "ecdsa_p384", ec1_spki), "commercial",
+                 "the line's own P-384 key, compromised, as a SubjectPublicKeyInfo"),
+                ("v1-key-file-p384-compromised-spki-nss", v1_entry(EC1 + "_old", "ecdsa_p384", ec1_spki), "nss",
+                 "the same on nss, where the P-384 line is not looked at"),
+                ("v1-key-file-mldsa87-compromised-spki", v1_entry(old, "mldsa87", ml1_spki), "nss",
+                 "the line's own ML-DSA-87 key, compromised, as a SubjectPublicKeyInfo (2,614 bytes)"),
+                ("v1-key-file-ed25519-entry-33-bytes", v1_entry(ED1, "ed25519", ed1_pub + b"\x00"), "nss",
+                 "an Ed25519 entry of 33 bytes"),
+                ("v1-key-file-p384-entry-off-curve", v1_entry(EC2, "ecdsa_p384", ec2[:-1] + bytes([ec2[-1] ^ 1])),
+                 "nss", "another key's P-384 entry of 97 bytes 0x04 || X || Y that is not a point of the curve")):
+            v1(case, "refuse", "key_file_malformed", v1_record(base, [M["base"], P["base"]]),
+               keys_file(e_ml1, e_ec1, dict(other, status="compromised")), floor=floor,
+               note=note + ": not a form the verifier reads, so the key file is refused as a whole")
+        v1("v1-key-file-other-entries-read", "pass", None, v1_record(base, [M["base"]]),
+           keys_file(e_ml1, dict(e_ml2, status="compromised"), e_ec2, v1_entry(SLH, "slhdsa_shake_256f", b"\x02" * 64),
+                     v1_entry(ED1, "ed25519", ed1_pub)),
+           needs=True, note="every other entry is read: another key's compromised entry, a P-384 key and an Ed25519 key "
+           "in their raw forms, and an entry of an algorithm the verifier does not know (read no further)")
+        # the public key, the signature, the bound
+        v1("v1-key-fingerprint-sha256", "refuse", "key_fingerprint_mismatch", v1_record(base, [M["base"]]),
+           keys_file(dict(e_ml1, public_key_fingerprint=hashlib.sha256(ml1).hexdigest())),
+           note="the fingerprint of a key of version 1 is SHA-384; a SHA-256 one does not match")
+        v1("v1-key-mldsa87-short", "refuse", "public_key_malformed", v1_record(base, [M["base"]]),
+           keys_file(v1_entry(ML1, "mldsa87", ml1[:-1])), note="an ML-DSA-87 key of 2,591 bytes")
+        # the P-384 line first: its own entry is judged before the ML-DSA-87 line's key file check would refuse the file
+        v1("v1-key-p384-compressed", "refuse", "public_key_malformed", v1_record(base, [P["base"], M["base"]]),
+           keys_file(e_ml1, v1_entry(EC1, "ecdsa_p384", p384.public(ec1_ix, compressed=True))), floor="commercial",
+           note="a P-384 key as a compressed point (OpenSSL takes it; version 1 does not)")
+        x_is_p = b"\x04" + (2 ** 384 - 2 ** 128 - 2 ** 96 + 2 ** 32 - 1).to_bytes(48, "big") + ec1[49:]
+        v1("v1-key-p384-x-is-p", "refuse", "public_key_malformed", v1_record(base, [P["base"], M["base"]]),
+           keys_file(e_ml1, v1_entry(EC1, "ecdsa_p384", x_is_p)), floor="commercial",
+           note="a P-384 key whose X is p")
+        v1("v1-key-p384-off-curve", "refuse", "public_key_malformed", v1_record(base, [P["base"], M["base"]]),
+           keys_file(e_ml1, v1_entry(EC1, "ecdsa_p384", ec1[:-1] + bytes([ec1[-1] ^ 1]))), floor="commercial",
+           note="a P-384 key that is not a point of the curve")
+        v1("v1-signature-mldsa87-short", "refuse", "signature_malformed",
+           v1_record(base, [line(ML1, "mldsa87", ml.signature(ml_sig["base"])[:-1])]), keys_file(e_ml1),
+           note="an ML-DSA-87 signature of 4,626 bytes")
+        v1("v1-signature-p384-der", "refuse", "signature_malformed",
+           v1_record(base, [M["base"], line(EC1, "ecdsa_p384", p384.signature(ec_der))]), both, floor="commercial",
+           needs=True, note="an ECDSA P-384 signature in DER")
+        v1("v1-signature-p384-r-zero", "refuse", "signature_malformed",
+           v1_record(base, [M["base"], line(EC1, "ecdsa_p384", bytes(48) + ec_raw[48:])]), both, floor="commercial",
+           needs=True, note="r = 0")
+        v1("v1-signature-p384-s-is-n", "refuse", "signature_malformed",
+           v1_record(base, [M["base"], line(EC1, "ecdsa_p384", ec_raw[:48] + P384_N.to_bytes(48, "big"))]), both,
+           floor="commercial", needs=True, note="s = n")
+        v1("v1-signature-not-canonical-base64", "refuse", "signature_malformed",
+           v1_record(base, [line(ML1, "mldsa87", noncanonical_spellings(ml.signature(ml_sig["base"]))[0])]),
+           keys_file(e_ml1), note="a base64 spelling of the signature that is not the canonical one")
+        v1("v1-bound-4096", "pass", None, v1_record(texts["4096"], [M["4096"], P["4096"]]), both,
+           floor="commercial", needs=True, note="signed bytes of exactly 4,096 bytes")
+        v1("v1-bound-4097", "refuse", "signed_bytes_over_bound", v1_record(texts["4097"], [M["4097"]]),
+           keys_file(e_ml1), note="signed bytes of 4,097 bytes, whose ML-DSA-87 signature is valid")
+        v1("v1-bound-4097-p384", "refuse", "signed_bytes_over_bound",
+           v1_record(texts["4097"], [P["4097"]]), keys_file(e_ec1), floor="commercial",
+           note="the same bound for an ECDSA P-384 line")
+        v1("v1-signed-before-key", "refuse", "key_not_valid_at_signing", v1_record(texts["early"], [M["early"]]),
+           keys_file(e_ml1), note="the signed occurred_at is before the key's valid_from")
+        v1("v1-checkpoint-flags", "usage", None, v1_record(base, [M["base"]]), keys_file(e_ml1), needs=False,
+           files={"checkpoint": ("checkpoint.txt", "not read\n"), "inclusion_proof": ("proof.json", {"not": "read"}),
+                  "witness_policy": ("policy.txt", "not read\n")},
+           note="the log checkpoint is checked for a record of version 0 only: its files given with one of version 1 "
+                "are a usage error, read or not")
+
+    pending.append(v1_rows)
+
+    # CUT: a record of version 0 at and after the cutover instant
+    cut_env, cut_text = ed_record(cosign="signed")
+    plain_env, _ = ed_record()
+
+    def cut_rows(signature, forged):
+        ml_entry = key_entry(DEV_ML, "mldsa87", ml.public(ml_pub_ix))
+        cos = {"key_id": DEV_ML, "receipt_hash": cut_env["receipt_hash"], "signature": b64(signature),
+               "signed_payload": cut_text}
+        cosigned = dict(cut_env, cosignature=cos)
+        both_keys, ed_only = keys_file(ed_entry(), ml_entry), keys_file(ed_entry())
+
+        def cut(case, expect, code, record, keys, cutover, needs=False, flags=(), note=""):
+            c.file(case, "record.json", record)
+            c.file(case, "keys.json", keys)
+            more = {"needs": ["mldsa87"]} if needs else {}
+            c.case(case, "CUT", "receipt", expect, code, {"receipt": "record.json", "registry": "keys.json"},
+                   (["--pq-required-from", cutover] if cutover else []) + list(flags), note=note, **more)
+
+        cut("cut-cosigned-after", "pass", None, cosigned, both_keys, "2026-11-01T00:00:00Z", needs=True,
+            note="signed after the cutover with an ML-DSA-87 co-signature that verifies")
+        cut("cut-cosigned-after-allow-classical-only", "pass", None, cosigned, both_keys, "2026-11-01T00:00:00Z",
+            needs=True, flags=["--allow-classical-only"], note="the same with the flag")
+        cut("cut-cosigned-at-the-instant", "pass", None, cosigned, both_keys, OCCURRED, needs=True,
+            note="signed at the cutover instant itself, co-signed")
+        cut("cut-ed25519-only-after", "refuse", "pq_missing", plain_env, ed_only, "2026-11-01T00:00:00Z",
+            note="an Ed25519-only record signed after the cutover")
+        cut("cut-ed25519-only-after-allow-classical-only", "refuse", "pq_missing", plain_env, ed_only,
+            "2026-11-01T00:00:00Z", flags=["--allow-classical-only"], note="--allow-classical-only does not lift it")
+        cut("cut-ed25519-only-at-the-instant", "refuse", "pq_missing", plain_env, ed_only, OCCURRED,
+            note="signed at the cutover instant itself: at or after it")
+        cut("cut-ed25519-only-before", "pass", None, plain_env, ed_only, "2026-11-20T12:00:01Z",
+            note="signed before the cutover: judged as before")
+        cut("cut-forged-cosignature-after", "refuse", "pq_missing", dict(cosigned, cosignature=dict(
+            cos, signature=b64(forged))), both_keys, "2026-11-01T00:00:00Z", needs=True,
+            note="a co-signature over other bytes after the cutover establishes nothing")
+        cut("cut-forged-cosignature-before", "pass", None, dict(cosigned, cosignature=dict(
+            cos, signature=b64(forged))), both_keys, "2026-11-20T12:00:01Z", flags=["--allow-classical-only"],
+            note="before the cutover the record is judged as before (the co-signature is not checked here)")
+        cut("cut-cosigning-key-not-named", "refuse", "pq_missing", cosigned, keys_file(ed_entry()),
+            "2026-11-01T00:00:00Z", note="the co-signature's key is not in the key file")
+        cut("cut-cosigning-key-retired-before", "refuse", "pq_missing", cosigned,
+            keys_file(ed_entry(), key_entry(DEV_ML, "mldsa87", ml.public(ml_pub_ix), status="retired",
+                                            valid_to="2026-11-10T00:00:00Z")),
+            "2026-11-01T00:00:00Z", note="the co-signing key's window ended before the record was signed")
+        cut("cut-cosignature-other-bytes", "refuse", "pq_missing", dict(cosigned, cosignature=dict(
+            cos, signed_payload=cut_text + " ")), both_keys, "2026-11-01T00:00:00Z",
+            note="a co-signature that does not cover the record's own signed bytes")
+        cut("cut-instant-unreadable", "usage", None, plain_env, ed_only, "2026-11-01",
+            note="a cutover instant that is not of the accepted form")
+        cut("cut-instant-30-february", "usage", None, plain_env, ed_only, "2026-02-30T00:00:00Z",
+            note="a cutover instant that names no real day")
+
+    # a record that does not announce a co-signature in its signed metadata, with one beside it that verifies
+    quiet_env, quiet_text = ed_record(cosign="absent", extra={"note": "no co-signature announced"})
+
+    def cut_quiet_rows(signature):
+        cos = {"key_id": DEV_ML, "receipt_hash": quiet_env["receipt_hash"], "signature": b64(signature),
+               "signed_payload": quiet_text}
+        case = "cut-cosignature-not-announced"
+        c.file(case, "record.json", dict(quiet_env, cosignature=cos))
+        c.file(case, "keys.json", keys_file(ed_entry(), key_entry(DEV_ML, "mldsa87", ml.public(ml_pub_ix))))
+        c.case(case, "CUT", "receipt", "refuse", "pq_missing", {"receipt": "record.json", "registry": "keys.json"},
+               ["--pq-required-from", "2026-11-01T00:00:00Z"],
+               note="a co-signature that verifies, beside a record whose signed metadata.cosign does not name it: the "
+                    "signed bytes do not bind which key co-signs, so none is established")
+
+    cosig_later(quiet_text, lambda signature: pending.append(lambda: cut_quiet_rows(signature)))
+    forged_ix = ml.ask("lab-dev-mldsa87", (cut_text + "x").encode("utf-8"))
+    cosig_later(cut_text, lambda signature: pending.append(lambda: cut_rows(signature, ml.signature(forged_ix))))
 
     ml.resolve()
     for callback in pending:
@@ -1504,7 +2041,8 @@ def build(noble_dir):
     # Q: the post-quantum expectation holds on the receipt and lab surfaces too (added 2026-11-29): a pass
     # there under a key file that holds an mldsa87 entry is a pass only with --allow-classical-only, as elsewhere
     for row in c.rows:
-        if row["surface"] in ("receipt", "lab") and row["expect"]["answer"] == "pass":
+        # a record of version 1 (V1) takes no such flag, and the CUT rows say their own
+        if row["surface"] in ("receipt", "lab") and row["expect"]["answer"] == "pass" and row["class"] not in ("V1", "CUT"):
             folder = row.get("files_of", row["id"])
             try:
                 keys = json.loads(c.files["cases/%s/%s" % (folder, row["inputs"]["registry"])])
@@ -1550,7 +2088,10 @@ def build(noble_dir):
                 items = [{"record": source["decision"], "cosignature": source.get("cosignature")}
                          if "decision" in source else {"record": source}]
             signing = [item["record"]["key_id"] for item in items]
-            signing += [item["cosignature"]["key_id"] for item in items if isinstance(item.get("cosignature"), dict)]
+            # a co-signature is a four-field envelope of text members; any other member is none (it signs nothing)
+            signing += [item["cosignature"]["key_id"] for item in items if isinstance(item.get("cosignature"), dict)
+                        and all(isinstance(item["cosignature"].get(k), str)
+                                for k in ("signature", "key_id", "signed_payload", "receipt_hash"))]
             if any(by_id.get(key_id, {}).get("signer") != "kms" for key_id in signing):
                 row["expect"]["code"] = "lab_dev_key"
     for row in c.rows:
@@ -1588,7 +2129,8 @@ CODES = [
      "the registry entry's status is not active or retired, or is retired with no valid_to (chapter 10)"),
     ("key_is_example", [R], None, "the registry entry is an example key"),
     ("key_fingerprint_mismatch", [R, O, CH, A, T], None,
-     "the entry's public_key_fingerprint is absent or not the SHA-256 of its canonical public_key bytes"),
+     "the entry's public_key_fingerprint is absent or not the SHA-256 of its canonical public_key bytes (a key of a "
+     "record of version 1: not the SHA-384)"),
     ("key_public_key_malformed", [R, O, A, T], None, "the entry's public key is not canonical base64 of the right length"),
     ("key_not_prime_order", [CH, A, T], None, "the Ed25519 public key is not a canonical prime-order point"),
     ("key_valid_from_unusable", [R], None, "the registry entry's valid_from is absent or not an instant"),
@@ -1603,18 +2145,19 @@ CODES = [
      "Elixir receipt verifier; the Python one never answers it)"),
     ("key_config_invalid", [A, T], None, "the key configuration (accepted signers, maximum age) is not usable"),
     ("verifier_unavailable", [A], None, "the code that checks the signature is not available"),
-    ("key_revoked", [O, CH, A, T], None, "the key rule: the entry is revoked"),
-    ("key_status_unusable", [O, CH, A, T], None, "the key rule: the status is neither active nor retired, or retired with no valid_to"),
-    ("key_window_unreadable", [O, CH, A, T], None, "the key rule: the entry's window is not read"),
-    ("signed_instant_unreadable", [O, CH, A, T], None, "the key rule: the signed occurred_at is absent or not of instant form"),
-    ("key_not_valid_at_signing", [O, CH, A, T], None, "the key rule: the signed occurred_at is outside the key's window"),
+    ("key_revoked", [R, O, CH, A, T], None, "the key rule: the entry is revoked"),
+    ("key_status_unusable", [R, O, CH, A, T], None, "the key rule: the status is neither active nor retired, or retired with no valid_to"),
+    ("key_window_unreadable", [R, O, CH, A, T], None, "the key rule: the entry's window is not read"),
+    ("signed_instant_unreadable", [R, O, CH, A, T], None, "the key rule: the signed occurred_at is absent or not of instant form"),
+    ("key_not_valid_at_signing", [R, O, CH, A, T], None, "the key rule: the signed occurred_at is outside the key's window"),
     ("signer_not_accepted", [O, CH, A, T], None, "the key rule: the signed signer is not one the relying party accepts"),
     ("signed_occurred_at_unreadable", [R], None, "the signed occurred_at has the form of an instant and is not one"),
     ("signed_outside_key_validity", [R], None, "the signed occurred_at is outside the registry entry's window"),
     ("receipt_hash_missing", [R, O], None, "the record has no receipt_hash, or one that is not text"),
     ("key_id_mismatch", [R, CH, A, T], None,
      "the envelope's key_id is not the key_id the signed metadata names"),
-    ("receipt_hash_mismatch", [R, O, A, T], None, "receipt_hash is not the SHA-256 of signed_payload"),
+    ("receipt_hash_mismatch", [R, O, A, T], None,
+     "receipt_hash is not the SHA-256 of signed_payload (a record of version 1: not the SHA-384)"),
     ("displayed_field_mismatch", [R, CH, A, T], None, "a displayed member differs from the signed member of its name"),
     ("signature_malformed", [R, O, CH, A, T], None, "the signature is not canonical base64 of the algorithm's length"),
     ("signature_invalid", [R, O, CH, A, T], None, "the signature does not verify under the key"),
@@ -1633,6 +2176,29 @@ CODES = [
     ("cosignature_malformed", [O, CH, A, T], None, "the co-signature has no canonical bytes of an ML-DSA-87 signature"),
     ("cosignature_invalid", [O, CH, A, T], None, "the co-signature does not cover the record's bytes or does not verify"),
     ("cosignature_stripped", [R, O, CH, A, T], None, "the signed cosign.status is signed and no co-signature came"),
+    # a record of version 1 (signature lines under a floor) and the cutover instant (added 2026-12-03): the receipt
+    # verifiers alone; the key rule's codes above name the receipt verifier too
+    ("floor_missing", [R], None, "usage: a record of version 1 given with no --floor: nothing was judged"),
+    ("floor_unknown", [R], None, "usage: the --floor given is neither nss nor commercial: nothing was judged"),
+    ("mldsa87_unavailable_in_runtime", [R], None,
+     "usage: the verdict needs an ML-DSA-87 signature checked and this runtime cannot check one (the Elixir receipt "
+     "verifier on an Erlang/OTP without ML-DSA-87; the Python one when its pinned ML-DSA file is absent or changed): "
+     "nothing was judged"),
+    ("envelope_malformed", [R], None,
+     "a record of version 1 whose envelope is not of its form (signed_payload text, receipt_hash text, signatures a "
+     "list of lines each with a text key_id, algorithm and signature; no member signature or key_id beside them)"),
+    ("line_algorithm_unknown", [R], None,
+     "a signature line under a key the key file names carries an algorithm the verifier does not know"),
+    ("line_algorithm_mismatch", [R], None, "a signature line's algorithm is not the algorithm of the key it names"),
+    ("key_algorithm_not_v1", [R], None, "a signature line names an Ed25519 key: no Ed25519 key signs a record of version 1"),
+    ("key_verification_ended", [R], None,
+     "the key rule of version 1: the instant of verification is at or after the key's verify_until"),
+    ("public_key_malformed", [R], None,
+     "a key of version 1 is not of its algorithm's form (ML-DSA-87: 2,592 bytes; ECDSA P-384: the 97 bytes 0x04 || X "
+     "|| Y of a point on the curve)"),
+    ("signed_bytes_over_bound", [R], None, "the signed bytes of a record of version 1 are over 4,096 bytes"),
+    ("required_line_missing", [R], None,
+     "the floor's required lines are not all present and valid (nss: ML-DSA-87; commercial: ML-DSA-87 and ECDSA P-384)"),
     ("checkpoint_not_established", [O], None, "lab-verify passed without saying every log checkpoint check held"),
     ("inner_answer_unexpected", [O], None, "lab-verify answered a pass code with another exit status, or with no code"),
     ("link_broken", [CH], None, "a row's signed previous_hash is not the SHA-256 of the row before it"),

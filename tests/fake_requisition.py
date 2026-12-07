@@ -76,8 +76,18 @@ def _holds_float(value):
     return False
 
 
+def synthetic_credential(tag: str) -> str:
+    """A caller credential in the server's form (rqc_<16 hex>_<64 hex>_<8 hex>), derived from ``tag``: no secret,
+    anyone can derive it; tests that need a credential the client accepts take one from here."""
+    h = hashlib.sha256(tag.encode()).hexdigest() + hashlib.sha256((tag + "/2").encode()).hexdigest()
+    return "rqc_%s_%s_%s" % (h[:16], h[16:80], h[80:88])
+
+
+TEST_CREDENTIAL = synthetic_credential("fake-requisition")
+
+
 class FakeRequisition:
-    def __init__(self, credential="rqc_test_credential", principal="rqp_" + "0" * 32, act_types=None, now=None,
+    def __init__(self, credential=TEST_CREDENTIAL, principal="rqp_" + "0" * 32, act_types=None, now=None,
                  mldsa87_kinds=(), newer_routes=False, cosign=None, chain_scope=CHAIN_SCOPE):
         # mldsa87_kinds: record kinds ("statement", "decision") signed by an ML-DSA-87 seat instead
         # (the key file then carries both entries).

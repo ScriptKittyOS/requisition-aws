@@ -1,5 +1,116 @@
 # Changelog
 
+## 0.4.0
+
+The offline verifiers answer the conformance corpus of 2,369 cases (`tests/vectors/conformance/`, the byte copy of the
+offline verifier kit's corpus): the 2,168 of 0.3.0 with their expected answers unchanged, and 201 new rows. Changes a
+caller can see:
+
+- The idempotency store, its lock file and the target's refund ledger are this account's alone
+  (`requisition_aws/safefile.py`): their folder is made with mode 0700, and a folder that is a link, that another
+  account owns, or that another account may write (every account without the sticky bit, or a group other than the
+  process's own) is refused when the store or the ledger is built. The three files are never opened through a link,
+  and a file another account owns, or that others may read or write, is refused (an `OSError` naming the path and the
+  reason). The defaults stay under `/tmp/requisition-aws/`: a folder there that another account made first is
+  refused, never trusted.
+- `bin/verify_offline.py`, the held-state file: its temporary file is created new (`O_CREAT | O_EXCL | O_NOFOLLOW`),
+  mode 0600, at a random name; a name that is already there (a link included) is refused and never written through.
+- `Client` over https: every connection uses a TLS context of its own (`requisition_aws.client.tls_context()`): TLS 1.3
+  only, the certificate and host name verified against the default CA store, whatever `PYTHONHTTPSVERIFY` or a
+  replaced `ssl._create_default_https_context` says. A server that offers TLS 1.2 only is refused
+  (`RequisitionUnavailable`). The key-exchange groups are the server profile's (`PROFILE_GROUPS`: X25519MLKEM768,
+  SecP384r1MLKEM1024, secp384r1) as far as the runtime can name them (`offered_groups()`): with an OpenSSL older than
+  3.5, secp384r1 alone; with an `ssl` module that has `SSLContext.set_groups`, the three; a server that shares only a
+  group outside them (x25519 alone, for one) is refused. With OpenSSL 3.5 or later under an `ssl` module without
+  `set_groups` (Python 3.12 among them), the linked OpenSSL's own list is kept: it offers X25519MLKEM768 first, and
+  also x25519; it does not offer SecP384r1MLKEM1024, so a server that offers that group alone is not reached (measured
+  with Python 3.12.3 on OpenSSL 3.5.9). An operator who needs exactly the profile on such a runtime can set it for the
+  whole process with `OPENSSL_CONF`, a configuration whose `system_default` section says
+  `Groups = X25519MLKEM768:SecP384r1MLKEM1024:secp384r1` (measured on the same runtime: x25519 and secp256r1 refused, the
+  profile's three groups reached); it applies to every TLS connection of that process, not to this client alone.
+  Plain http and the unix socket are unchanged.
+- `KeyRegistry.pq_expected`: holding an ML-DSA-87 key is enough on every construction path. A registry built with the
+  constructor (not read from a key file) that holds an ML-DSA-87 key now expects a post-quantum signature, and a `Gate`
+  on it refuses a classical-only decision, `pq_missing`.
+- CO-SIGNATURES (`bin/verify_offline.py`). A co-signature beside a bare record envelope is judged as one beside a
+  wrapped record; a co-signature inside a wrapped record's own four fields is the record's; a different one beside the
+  wrapper as well is two co-signatures, usage (exit 2), since which one is meant is not read; the same bytes in both
+  places are one. A member beside the wrapper that is no co-signature is none, and the report says so. A second
+  co-signature given with `--cosignature` beside the record's own is usage. A co-signature that does not verify, or that
+  the record's signed bytes do not announce, is refused, `cosignature_invalid`, never read as no co-signature.
+- `bin/verify_chain.py`: a co-signature beside a record is judged on every row form (bare, wrapped, CSV), announced or
+  not, as the gate and `bin/verify_offline.py` judge it; a co-signature inside a wrapped record's own four fields is the
+  record's; a different one beside the wrapper as well is refused, `cosignature_invalid`.
+- Records of version 1 (`--floor nss|commercial`) and the cutover instant (`--pq-required-from`) are read by the offline
+  verifier kit's receipt verifier 0.4.0 (`verifier/verify_receipt.py` and the Hex package); the verifiers of this
+  package do not read them in this release.
+- RELEASE CHECKS (`.github/release/verify-tag.sh` and `.github/release/verify_release_sums.py`, the offline verifier
+  kit's files). The release tag carries an ML-DSA-87 signature of its tag statement (`RELEASE-TAG.json`, a git note; the
+  statement binds the tag object, the commit, the tree and `tree_sha384`, the SHA-384 of every file's bytes), checked
+  before its OpenPGP signature. The release key file is of version 2 (release, retired, standby and test keys: a retired
+  key verifies only the digest lists it signed, a standby key signs nothing); `RELEASE-SHA384SUMS` beside
+  `RELEASE-SHA256SUMS`; a key transition statement signed by the retired key names the new one. The OpenPGP check reads
+  ECDSA P-384 keys beside Ed25519, key sets, expiry and several retired tag keys, and refuses a NUL byte in
+  `RELEASE-SIGNERS` or the transition statement. Both tag checks refuse a repository with a ref under `refs/replace/`, a
+  grafts file or a shallow history. verify-tag.sh refuses a signed tag object whose own `tag` header names another tag
+  than the ref it is checked under, and `--tag-object OID` binds the ref to the object the caller resolved; the
+  checker's `--expect-tag-object`, `--expect-commit` and `--expect-tree` tie the tag statement to the objects the caller
+  resolved.
+- RELEASE WORKFLOW. The publish job runs only copies of the files `.github/release/CHECKERS.sha256` lists, each checked
+  against it, and the manifest against `RELEASE_CHECKERS_SHA256`, a value of the release environment held outside the
+  repository; each job resolves the tag once, to its tag object, and both gates and every later step use that object;
+  Gate 1 requires the tag statement to name the run's commit and the tree checked out; before anything is written, the
+  tag on origin must still name the object the gates checked. PyPI is published to by trusted publishing, with no
+  secret. SECURITY.md's steps take the checker from outside the release (step 0, by SHA-256) and check the tag's OpenPGP
+  signature in a throwaway keyring.
+- `LOCK-NOTES.md` lists every package name `uv.lock` holds and why, with what was checked for the four names that
+  resemble well-known packages (`httpx2`, `httpcore2`, `mcp-types`, `httpx2-jsfetch`, dependencies of `mcp` 2.3.0
+  through `strands-agents`); a test fails when the lock gains a name without a line there.
+- One record, one answer, in the library: the gate (statement, decision, outcome) and the new
+  `requisition_aws.gate.read_record_file` read a record's co-signature by one function, `gate.cosignature_of`, the
+  rule `bin/verify_offline.py` and `bin/verify_chain.py` already applied. Verdict changes for the gate: a co-signature
+  beside the four fields of the record's own envelope (inside the `decision` of a `/v1` answer) is now the record's
+  co-signature (it was ignored: `cosignature_stripped` or `pq_missing`); one there and a different one beside it are
+  refused `cosignature_invalid` (a pass before); a value that is not a four-field envelope of text members (`False`,
+  `""`, `[]`, `{}`, a partial envelope) is now no co-signature beside a record that announces none too (it was
+  `cosignature_malformed`; a record that announces a co-signature still answers `cosignature_stripped`).
+  `bin/verify_offline.py` now reads such a value beside the wrapped record of a `/v1` answer by the same rule (it
+  refused it `cosignature_malformed`, exit 4); a file named by `--cosignature` is still a co-signature, whatever it
+  holds. The conformance corpus (`tests/vectors/conformance/`, the offline verifier kit's) has 72 new rows of class Q
+  for these values beside a record that announces none, each value in both forms; each passes as with no member.
+  `Decision.cosignature` is the decision's one co-signature, and the local interceptor demo's transcript
+  (`demo/run_interceptor_local.py`) now takes it, not the answer's member as sent. The conformance runner (`tests/conformance_run.py`) now
+  gives the record file's bytes to `read_record_file` and reads none of it itself.
+- The caller credential is read in Requisition's form only (`client.credential_well_formed`:
+  `rqc_<16 hex>_<64 hex>_<8 hex>`, lower-case hex, whole): `Client` refuses any other value when it is built and
+  whenever its credential is set (`ValueError`, one fixed text, `client.CREDENTIAL_REFUSED`, that names the form and
+  never the value); the interceptor's credential re-read answers a value outside the form as a refused re-read; the
+  Lambda entry refuses a caller secret whose credential is outside it. Before, a credential with a trailing CR or LF
+  reached `http.client`, whose `ValueError` carries the header value (`Bearer <credential>`), and the Strands hook's
+  catch-all logged it with its traceback. A transport `ValueError` is now `RequisitionUnavailable` naming its type
+  alone, and the hook's catch-all logs the error's type only.
+- The interceptor passes on an allow-listed set, each message built from its parsed form (as requisition-ts's proxy
+  builds them), never the message as sent. Before, `initialize`, `ping`, `tools/list`, `server/discover` and every
+  `notifications/*` method passed untouched, with the caller's extra members, params and `_meta`, and a request with
+  an id named `notifications/tools/call` passed as well. Now a message with an `id` is a request whatever its name:
+  only `initialize` (the interceptor's own `clientInfo`, no capabilities, a version from `INITIALIZE_VERSIONS`),
+  `ping` (no params), `tools/list` (a string `cursor` of at most 1,024 UTF-8 bytes) and `server/discover` pass, the
+  protocol version `_meta` member set from the declared header; any other request is -32601, and an id that is not a
+  string or an integer -32600. A message without an `id` is a notification: `notifications/initialized` (no params)
+  passes; every other one is dropped and answered 202 with no body, a `tools/call` without an id and
+  `notifications/cancelled` (whatever `requestId` it names: the interceptor holds no call in flight, and
+  requisition-ts's proxy passes a cancellation only for a call the client has in flight through it) included.
+- `Client` trust: the trust anchors of an https connection are `REQUISITION_CA_FILE` (`Client(ca_file=...)`) when it is
+  set, and otherwise the system store at the paths this Python's OpenSSL was built with. `SSL_CERT_FILE` and
+  `SSL_CERT_DIR` no longer change whom the client trusts (they did through `ssl.create_default_context()`, even under
+  `python3 -I`). A deployment that relied on either for a private CA sets `REQUISITION_CA_FILE` instead. A set but empty
+  or unreadable `REQUISITION_CA_FILE` refuses to start.
+- Plain http with `REQUISITION_ALLOW_PLAINTEXT_PRIVATE=1` goes only to an IP literal in 10.0.0.0/8, 172.16.0.0/12,
+  192.168.0.0/16, 169.254.0.0/16, fc00::/7 or fe80::/10 (loopback is always allowed). It no longer goes to `0.0.0.0`,
+  `::`, an IPv4-mapped IPv6 address, the NAT64 prefix 64:ff9b:1::/48, or a documentation or reserved range, which
+  `ipaddress`'s `is_private` counted. The list is the same as requisition-ts's, one vector file for both
+  (`tests/vectors/plaintext_hosts_vectors.v1.json`).
+
 ## 0.3.0
 
 The offline verifiers answer one set of rules shared with every public verifier of Requisition's records (the

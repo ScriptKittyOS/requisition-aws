@@ -37,6 +37,11 @@ INJECT = ("import json, os, runpy, sys\n"
           "        def fail(fd):\n"
           "            raise OSError(5, 'injected fsync failure')\n"
           "        os.fsync = fail\n"
+          "    elif mode == 'link':\n"
+          "        folder, base = os.path.dirname(os.path.abspath(path)), os.path.basename(path)\n"
+          "        os.urandom = lambda n: bytes(n)\n"
+          "        for name in ('.%s.%d.tmp' % (base, os.getpid()), '.%s.%s.tmp' % (base, '00' * 8)):\n"
+          "            os.symlink(os.path.join(folder, 'victim.txt'), os.path.join(folder, name))\n"
           "sys.argv = sys.argv[3:]\n"
           "runpy.run_path(sys.argv[0], init_globals={'HELD_STATE_HOOK': hook}, run_name='__main__')\n")
 
@@ -59,6 +64,7 @@ def test_a_pass_with_no_held_file_writes_the_checkpoints_state_and_leaves_nothin
     proc, state, left = run(tmp_path)
     assert lab_pass(proc), proc.stdout + proc.stderr
     assert state == STATE and left == []
+    assert (tmp_path / "held.json").stat().st_mode & 0o777 == 0o600
     assert "  log checkpoint: the held-state file now holds size %d" % STATE["size"] in proc.stdout.splitlines()
 
 
@@ -112,3 +118,15 @@ def test_write_held_state_without_held_state_is_usage(tmp_path, flag):
                            str(CASE / "keys.json"), "--lab-verify", str(LAB_VERIFY), flag],
                           capture_output=True, text=True, timeout=120)
     assert proc.returncode == 2 and "--write-held-state writes the file --held-state names" in proc.stderr
+
+
+def test_a_link_planted_at_every_name_the_temporary_may_take_is_never_written_through(tmp_path):
+    # another account of the folder plants a link at the name of the process id and at the name the (fixed) random
+    # source gives: the file they name is never written, the held-state file is never a link, the write is refused
+    victim = tmp_path / "victim.txt"
+    victim.write_text("victim bytes\n")
+    proc, state, left = run(tmp_path, "link")
+    assert proc.returncode == 2 and "cannot write the held-state file" in proc.stdout + proc.stderr, proc.stdout
+    assert victim.read_text() == "victim bytes\n"
+    assert not (tmp_path / "held.json").is_symlink() and state is None
+    assert [name for name in left if name != "victim.txt" and not (tmp_path / name).is_symlink()] == []

@@ -1,0 +1,5 @@
+4134f188ba97607929e86c8c84f993042b244b67f6a628b95f5bdacc27d230c3  .github/release/check-sums.sh
+9661f391438553d758b3f304b13c8ff58497c4cbd6beb316f71d1efd4677c74f  .github/release/verify-tag.sh
+9e87a5c158e6e3fcc3b6f3c7094244e7127ed57ac5d3fd69036a8fad28f5c1df  .github/release/verify_release_sums.py
+d842371358b5018a1e76c38c773412b90c767bf818ecc061fbe7e5f13719a48a  .github/release/wrap_release_signature.py
+0e8885d01ed76919f3152caa160f90949c03efc6a3748865aaf4beb2737c7a4a  bin/vendor/mldsa.py

@@ -16,8 +16,11 @@ import pytest
 
 from requisition_aws import interceptor as icp
 
+from .fake_requisition import synthetic_credential
+
 ENTRY = pathlib.Path(__file__).resolve().parent.parent / "deploy" / "lambda" / "interceptor_entry.py"
 PRINCIPAL = "rqp_" + "0" * 32
+CACHED, REMINTED, OTHER = (synthetic_credential(t) for t in ("cached", "reminted", "another-callers"))
 
 
 class FakeSecrets:
@@ -42,7 +45,7 @@ def entry(tmp_path, monkeypatch):
     monkeypatch.setenv("REQUISITION_SECRET_ARN", "arn:aws:secretsmanager:us-east-2:000000000000:secret:fixture")
     monkeypatch.setenv("REQUISITION_PRINCIPAL_EXPECTED", PRINCIPAL)
     monkeypatch.delenv("REQUISITION_CRED", raising=False)
-    secrets = FakeSecrets("rqc_cached")
+    secrets = FakeSecrets(CACHED)
     monkeypatch.setattr(mod, "_secrets_client", lambda: secrets)
     seen = {}
 
@@ -59,7 +62,7 @@ def test_the_secret_is_read_once_and_a_source_is_handed_to_the_interceptor(entry
     import os
 
     assert entry.handler({}, None) == {"ok": True} and entry.handler({}, None) == {"ok": True}
-    assert len(entry._test["secrets"].calls) == 1 and os.environ["REQUISITION_CRED"] == "rqc_cached"
+    assert len(entry._test["secrets"].calls) == 1 and os.environ["REQUISITION_CRED"] == CACHED
     assert callable(entry._test["seen"]["source"])
 
 
@@ -67,12 +70,12 @@ def test_the_source_rereads_the_secret_and_replaces_the_cache(entry):
     import os
 
     entry.handler({}, None)
-    entry._test["secrets"].value["credential"] = "rqc_reminted"
-    assert entry._test["seen"]["source"]() == "rqc_reminted"
-    assert len(entry._test["secrets"].calls) == 2 and os.environ["REQUISITION_CRED"] == "rqc_reminted"
+    entry._test["secrets"].value["credential"] = REMINTED
+    assert entry._test["seen"]["source"]() == REMINTED
+    assert len(entry._test["secrets"].calls) == 2 and os.environ["REQUISITION_CRED"] == REMINTED
 
 
-@pytest.mark.parametrize("value", [{"credential": "rqc_x", "principal": "rqp_" + "1" * 32}, {"credential": "", "principal": PRINCIPAL},
+@pytest.mark.parametrize("value", [{"credential": OTHER, "principal": "rqp_" + "1" * 32}, {"credential": "", "principal": PRINCIPAL},
                                    {"credential": "not-a-credential", "principal": PRINCIPAL}])
 def test_a_reread_secret_that_is_not_this_callers_credential_refuses(entry, value):
     import os
@@ -81,7 +84,7 @@ def test_a_reread_secret_that_is_not_this_callers_credential_refuses(entry, valu
     entry._test["secrets"].value = value
     with pytest.raises(Exception):
         entry._test["seen"]["source"]()
-    assert os.environ["REQUISITION_CRED"] == "rqc_cached"
+    assert os.environ["REQUISITION_CRED"] == CACHED
 
 
 def test_the_entry_names_the_fail_closed_code(entry, monkeypatch):
@@ -93,7 +96,7 @@ def test_the_entry_names_the_fail_closed_code(entry, monkeypatch):
 
 def test_a_first_read_naming_another_principal_refuses(entry):
     # the pinned principal (REQUISITION_PRINCIPAL_EXPECTED) is checked on every read, the first included
-    entry._test["secrets"].value = {"credential": "rqc_x", "principal": "rqp_" + "1" * 32}
+    entry._test["secrets"].value = {"credential": OTHER, "principal": "rqp_" + "1" * 32}
     out = entry.handler({"mcp": {"gatewayRequest": {"body": {"id": 4}}}}, None)
     assert out["mcp"]["transformedGatewayResponse"]["body"]["error"]["code"] == icp.FAIL_CLOSED
     assert "source" not in entry._test["seen"]

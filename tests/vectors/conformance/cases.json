@@ -30837,6 +30837,306 @@
    "surface": "offline"
   },
   {
+   "class": "CUT",
+   "expect": {
+    "answer": "refuse",
+    "code": "pq_missing"
+   },
+   "flags": [
+    "--pq-required-from",
+    "2026-11-01T00:00:00Z"
+   ],
+   "id": "cut-cosignature-not-announced",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a co-signature that verifies, beside a record whose signed metadata.cosign does not name it: the signed bytes do not bind which key co-signs, so none is established",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "CUT",
+   "expect": {
+    "answer": "refuse",
+    "code": "pq_missing"
+   },
+   "flags": [
+    "--pq-required-from",
+    "2026-11-01T00:00:00Z"
+   ],
+   "id": "cut-cosignature-other-bytes",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a co-signature that does not cover the record's own signed bytes",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "CUT",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--pq-required-from",
+    "2026-11-01T00:00:00Z"
+   ],
+   "id": "cut-cosigned-after",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "signed after the cutover with an ML-DSA-87 co-signature that verifies",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "CUT",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--pq-required-from",
+    "2026-11-01T00:00:00Z",
+    "--allow-classical-only"
+   ],
+   "id": "cut-cosigned-after-allow-classical-only",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "the same with the flag",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "CUT",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--pq-required-from",
+    "2026-11-20T12:00:00Z"
+   ],
+   "id": "cut-cosigned-at-the-instant",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "signed at the cutover instant itself, co-signed",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "CUT",
+   "expect": {
+    "answer": "refuse",
+    "code": "pq_missing"
+   },
+   "flags": [
+    "--pq-required-from",
+    "2026-11-01T00:00:00Z"
+   ],
+   "id": "cut-cosigning-key-not-named",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the co-signature's key is not in the key file",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "CUT",
+   "expect": {
+    "answer": "refuse",
+    "code": "pq_missing"
+   },
+   "flags": [
+    "--pq-required-from",
+    "2026-11-01T00:00:00Z"
+   ],
+   "id": "cut-cosigning-key-retired-before",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the co-signing key's window ended before the record was signed",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "CUT",
+   "expect": {
+    "answer": "refuse",
+    "code": "pq_missing"
+   },
+   "flags": [
+    "--pq-required-from",
+    "2026-11-01T00:00:00Z"
+   ],
+   "id": "cut-ed25519-only-after",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an Ed25519-only record signed after the cutover",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "CUT",
+   "expect": {
+    "answer": "refuse",
+    "code": "pq_missing"
+   },
+   "flags": [
+    "--pq-required-from",
+    "2026-11-01T00:00:00Z",
+    "--allow-classical-only"
+   ],
+   "id": "cut-ed25519-only-after-allow-classical-only",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "--allow-classical-only does not lift it",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "CUT",
+   "expect": {
+    "answer": "refuse",
+    "code": "pq_missing"
+   },
+   "flags": [
+    "--pq-required-from",
+    "2026-11-20T12:00:00Z"
+   ],
+   "id": "cut-ed25519-only-at-the-instant",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "signed at the cutover instant itself: at or after it",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "CUT",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--pq-required-from",
+    "2026-11-20T12:00:01Z"
+   ],
+   "id": "cut-ed25519-only-before",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "signed before the cutover: judged as before",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "CUT",
+   "expect": {
+    "answer": "refuse",
+    "code": "pq_missing"
+   },
+   "flags": [
+    "--pq-required-from",
+    "2026-11-01T00:00:00Z"
+   ],
+   "id": "cut-forged-cosignature-after",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "a co-signature over other bytes after the cutover establishes nothing",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "CUT",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--pq-required-from",
+    "2026-11-20T12:00:01Z",
+    "--allow-classical-only"
+   ],
+   "id": "cut-forged-cosignature-before",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "before the cutover the record is judged as before (the co-signature is not checked here)",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "CUT",
+   "expect": {
+    "answer": "usage",
+    "code": null
+   },
+   "flags": [
+    "--pq-required-from",
+    "2026-02-30T00:00:00Z"
+   ],
+   "id": "cut-instant-30-february",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a cutover instant that names no real day",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "CUT",
+   "expect": {
+    "answer": "usage",
+    "code": null
+   },
+   "flags": [
+    "--pq-required-from",
+    "2026-11-01"
+   ],
+   "id": "cut-instant-unreadable",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a cutover instant that is not of the accepted form",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
    "class": "D",
    "expect": {
     "answer": "usage",
@@ -37846,6 +38146,193 @@
   {
    "class": "Q",
    "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-list-unannounced-answer-form",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-empty-list-unannounced-answer-form-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is [] and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-list-unannounced-answer-form",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-empty-list-unannounced-answer-form-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is [] and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-list-unannounced-answer-form",
+   "flags": [],
+   "id": "q-cosignature-empty-list-unannounced-answer-form-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is [] and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-list-unannounced-classical",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-empty-list-unannounced-classical-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it [], under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-empty-list-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-empty-list-unannounced-classical-lab",
+   "inputs": {
+    "act_hash": "8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc",
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it [], under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "lab"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-list-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-empty-list-unannounced-classical-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it [], under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-empty-list-unannounced-classical",
+   "flags": [
+    "--allow-classical-only"
+   ],
+   "id": "q-cosignature-empty-list-unannounced-classical-receipt",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it [], under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-list-unannounced-classical",
+   "flags": [],
+   "id": "q-cosignature-empty-list-unannounced-classical-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it [], under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
     "answer": "refuse",
     "code": "cosignature_stripped"
    },
@@ -38139,6 +38626,193 @@
    "options": {
     "acceptSigners": "any",
     "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-object-unannounced-answer-form",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-empty-object-unannounced-answer-form-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is {} and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-object-unannounced-answer-form",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-empty-object-unannounced-answer-form-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is {} and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-object-unannounced-answer-form",
+   "flags": [],
+   "id": "q-cosignature-empty-object-unannounced-answer-form-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is {} and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-object-unannounced-classical",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-empty-object-unannounced-classical-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it {}, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-empty-object-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-empty-object-unannounced-classical-lab",
+   "inputs": {
+    "act_hash": "8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc",
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it {}, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "lab"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-object-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-empty-object-unannounced-classical-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it {}, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-empty-object-unannounced-classical",
+   "flags": [
+    "--allow-classical-only"
+   ],
+   "id": "q-cosignature-empty-object-unannounced-classical-receipt",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it {}, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-object-unannounced-classical",
+   "flags": [],
+   "id": "q-cosignature-empty-object-unannounced-classical-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it {}, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
    },
    "profile": "evaluation-lab",
    "surface": "record"
@@ -38446,6 +39120,193 @@
   {
    "class": "Q",
    "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-text-unannounced-answer-form",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-empty-text-unannounced-answer-form-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is \"\" and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-text-unannounced-answer-form",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-empty-text-unannounced-answer-form-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is \"\" and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-text-unannounced-answer-form",
+   "flags": [],
+   "id": "q-cosignature-empty-text-unannounced-answer-form-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is \"\" and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-text-unannounced-classical",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-empty-text-unannounced-classical-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it \"\", under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-empty-text-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-empty-text-unannounced-classical-lab",
+   "inputs": {
+    "act_hash": "8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc",
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it \"\", under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "lab"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-text-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-empty-text-unannounced-classical-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it \"\", under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-empty-text-unannounced-classical",
+   "flags": [
+    "--allow-classical-only"
+   ],
+   "id": "q-cosignature-empty-text-unannounced-classical-receipt",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it \"\", under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-empty-text-unannounced-classical",
+   "flags": [],
+   "id": "q-cosignature-empty-text-unannounced-classical-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it \"\", under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
     "answer": "refuse",
     "code": "cosignature_stripped"
    },
@@ -38746,6 +39607,193 @@
   {
    "class": "Q",
    "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-false-unannounced-answer-form",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-false-unannounced-answer-form-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is false and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-false-unannounced-answer-form",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-false-unannounced-answer-form-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is false and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-false-unannounced-answer-form",
+   "flags": [],
+   "id": "q-cosignature-false-unannounced-answer-form-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is false and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-false-unannounced-classical",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-false-unannounced-classical-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it false, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-false-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-false-unannounced-classical-lab",
+   "inputs": {
+    "act_hash": "8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc",
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it false, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "lab"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-false-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-false-unannounced-classical-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it false, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-false-unannounced-classical",
+   "flags": [
+    "--allow-classical-only"
+   ],
+   "id": "q-cosignature-false-unannounced-classical-receipt",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it false, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-false-unannounced-classical",
+   "flags": [],
+   "id": "q-cosignature-false-unannounced-classical-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it false, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
     "answer": "refuse",
     "code": "cosignature_stripped"
    },
@@ -39039,6 +40087,193 @@
    "options": {
     "acceptSigners": "any",
     "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-null-unannounced-answer-form",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-null-unannounced-answer-form-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is null and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-null-unannounced-answer-form",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-null-unannounced-answer-form-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is null and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-null-unannounced-answer-form",
+   "flags": [],
+   "id": "q-cosignature-null-unannounced-answer-form-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is null and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-null-unannounced-classical",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-null-unannounced-classical-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it null, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-null-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-null-unannounced-classical-lab",
+   "inputs": {
+    "act_hash": "8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc",
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it null, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "lab"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-null-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-null-unannounced-classical-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it null, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-null-unannounced-classical",
+   "flags": [
+    "--allow-classical-only"
+   ],
+   "id": "q-cosignature-null-unannounced-classical-receipt",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it null, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-null-unannounced-classical",
+   "flags": [],
+   "id": "q-cosignature-null-unannounced-classical-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it null, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
    },
    "profile": "evaluation-lab",
    "surface": "record"
@@ -39459,6 +40694,193 @@
   {
    "class": "Q",
    "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-number-unannounced-answer-form",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-number-unannounced-answer-form-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is 5 and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-number-unannounced-answer-form",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-number-unannounced-answer-form-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is 5 and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-number-unannounced-answer-form",
+   "flags": [],
+   "id": "q-cosignature-number-unannounced-answer-form-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is 5 and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-number-unannounced-classical",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-number-unannounced-classical-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it 5, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-number-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-number-unannounced-classical-lab",
+   "inputs": {
+    "act_hash": "8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc",
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it 5, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "lab"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-number-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-number-unannounced-classical-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it 5, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-number-unannounced-classical",
+   "flags": [
+    "--allow-classical-only"
+   ],
+   "id": "q-cosignature-number-unannounced-classical-receipt",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it 5, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-number-unannounced-classical",
+   "flags": [],
+   "id": "q-cosignature-number-unannounced-classical-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it 5, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
     "answer": "refuse",
     "code": "cosignature_stripped"
    },
@@ -39752,6 +41174,193 @@
    "options": {
     "acceptSigners": "any",
     "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-signature-number-unannounced-answer-form",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-signature-number-unannounced-answer-form-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": 5, \"signed_payload\": \"{\\\"chain_scope\\\":\\\"requisition-lab:account:conformance-account-1\\\",\\\"metadata\\\":{\\\"act_hash\\\":\\\"8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc\\\",\\\"act_hash_alg\\\":\\\"sha384+canonical_payload.v3\\\",\\\"act_type\\\":\\\"payments.refund_send\\\",\\\"decided_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"display_projection_digest\\\":\\\"826791b411c65c6530a50f2dcf6aa128f17875a9be2952dec11af3f1c50ec7be\\\",\\\"exec_not_after\\\":\\\"2026-11-20T12:01:00Z\\\",\\\"hands\\\":\\\"one-person\\\",\\\"key_id\\\":\\\"requisition_lab_dev_ed25519_v0\\\",\\\"n6_profile\\\":\\\"not_followed\\\",\\\"nonce\\\":\\\"0000000000000000000000000000000000000000000000000000000000000000\\\",\\\"not_after\\\":\\\"2026-11-20T12:02:00Z\\\",\\\"principal\\\":\\\"conformance-principal\\\",\\\"profile\\\":\\\"lab\\\",\\\"signer\\\":\\\"dev\\\",\\\"statement_id\\\":\\\"1111111111111111111111111111111111111111111111111111111111111111\\\",\\\"verdict\\\":\\\"allow\\\"},\\\"occurred_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"payload_hash\\\":null,\\\"previous_hash\\\":null,\\\"receipt_type\\\":\\\"requisition.lab.decision.v0\\\",\\\"schema_version\\\":\\\"agent_receipt.v1\\\",\\\"sequence\\\":1,\\\"status\\\":\\\"recorded\\\",\\\"subject_id\\\":\\\"conformance-subject-1\\\",\\\"subject_type\\\":\\\"requisition.lab.nonce_claim\\\"}\", \"receipt_hash\": \"197bd7ce293a6f1b67f13fbd17cd1288e85a638e66022fded0d5851d5f7fa53c\"} and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-signature-number-unannounced-answer-form",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-signature-number-unannounced-answer-form-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": 5, \"signed_payload\": \"{\\\"chain_scope\\\":\\\"requisition-lab:account:conformance-account-1\\\",\\\"metadata\\\":{\\\"act_hash\\\":\\\"8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc\\\",\\\"act_hash_alg\\\":\\\"sha384+canonical_payload.v3\\\",\\\"act_type\\\":\\\"payments.refund_send\\\",\\\"decided_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"display_projection_digest\\\":\\\"826791b411c65c6530a50f2dcf6aa128f17875a9be2952dec11af3f1c50ec7be\\\",\\\"exec_not_after\\\":\\\"2026-11-20T12:01:00Z\\\",\\\"hands\\\":\\\"one-person\\\",\\\"key_id\\\":\\\"requisition_lab_dev_ed25519_v0\\\",\\\"n6_profile\\\":\\\"not_followed\\\",\\\"nonce\\\":\\\"0000000000000000000000000000000000000000000000000000000000000000\\\",\\\"not_after\\\":\\\"2026-11-20T12:02:00Z\\\",\\\"principal\\\":\\\"conformance-principal\\\",\\\"profile\\\":\\\"lab\\\",\\\"signer\\\":\\\"dev\\\",\\\"statement_id\\\":\\\"1111111111111111111111111111111111111111111111111111111111111111\\\",\\\"verdict\\\":\\\"allow\\\"},\\\"occurred_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"payload_hash\\\":null,\\\"previous_hash\\\":null,\\\"receipt_type\\\":\\\"requisition.lab.decision.v0\\\",\\\"schema_version\\\":\\\"agent_receipt.v1\\\",\\\"sequence\\\":1,\\\"status\\\":\\\"recorded\\\",\\\"subject_id\\\":\\\"conformance-subject-1\\\",\\\"subject_type\\\":\\\"requisition.lab.nonce_claim\\\"}\", \"receipt_hash\": \"197bd7ce293a6f1b67f13fbd17cd1288e85a638e66022fded0d5851d5f7fa53c\"} and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-signature-number-unannounced-answer-form",
+   "flags": [],
+   "id": "q-cosignature-signature-number-unannounced-answer-form-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": 5, \"signed_payload\": \"{\\\"chain_scope\\\":\\\"requisition-lab:account:conformance-account-1\\\",\\\"metadata\\\":{\\\"act_hash\\\":\\\"8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc\\\",\\\"act_hash_alg\\\":\\\"sha384+canonical_payload.v3\\\",\\\"act_type\\\":\\\"payments.refund_send\\\",\\\"decided_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"display_projection_digest\\\":\\\"826791b411c65c6530a50f2dcf6aa128f17875a9be2952dec11af3f1c50ec7be\\\",\\\"exec_not_after\\\":\\\"2026-11-20T12:01:00Z\\\",\\\"hands\\\":\\\"one-person\\\",\\\"key_id\\\":\\\"requisition_lab_dev_ed25519_v0\\\",\\\"n6_profile\\\":\\\"not_followed\\\",\\\"nonce\\\":\\\"0000000000000000000000000000000000000000000000000000000000000000\\\",\\\"not_after\\\":\\\"2026-11-20T12:02:00Z\\\",\\\"principal\\\":\\\"conformance-principal\\\",\\\"profile\\\":\\\"lab\\\",\\\"signer\\\":\\\"dev\\\",\\\"statement_id\\\":\\\"1111111111111111111111111111111111111111111111111111111111111111\\\",\\\"verdict\\\":\\\"allow\\\"},\\\"occurred_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"payload_hash\\\":null,\\\"previous_hash\\\":null,\\\"receipt_type\\\":\\\"requisition.lab.decision.v0\\\",\\\"schema_version\\\":\\\"agent_receipt.v1\\\",\\\"sequence\\\":1,\\\"status\\\":\\\"recorded\\\",\\\"subject_id\\\":\\\"conformance-subject-1\\\",\\\"subject_type\\\":\\\"requisition.lab.nonce_claim\\\"}\", \"receipt_hash\": \"197bd7ce293a6f1b67f13fbd17cd1288e85a638e66022fded0d5851d5f7fa53c\"} and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-signature-number-unannounced-classical",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-signature-number-unannounced-classical-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": 5, \"signed_payload\": \"{\\\"chain_scope\\\":\\\"requisition-lab:account:conformance-account-1\\\",\\\"metadata\\\":{\\\"act_hash\\\":\\\"8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc\\\",\\\"act_hash_alg\\\":\\\"sha384+canonical_payload.v3\\\",\\\"act_type\\\":\\\"payments.refund_send\\\",\\\"decided_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"display_projection_digest\\\":\\\"826791b411c65c6530a50f2dcf6aa128f17875a9be2952dec11af3f1c50ec7be\\\",\\\"exec_not_after\\\":\\\"2026-11-20T12:01:00Z\\\",\\\"hands\\\":\\\"one-person\\\",\\\"key_id\\\":\\\"requisition_lab_dev_ed25519_v0\\\",\\\"n6_profile\\\":\\\"not_followed\\\",\\\"nonce\\\":\\\"0000000000000000000000000000000000000000000000000000000000000000\\\",\\\"not_after\\\":\\\"2026-11-20T12:02:00Z\\\",\\\"principal\\\":\\\"conformance-principal\\\",\\\"profile\\\":\\\"lab\\\",\\\"signer\\\":\\\"dev\\\",\\\"statement_id\\\":\\\"1111111111111111111111111111111111111111111111111111111111111111\\\",\\\"verdict\\\":\\\"allow\\\"},\\\"occurred_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"payload_hash\\\":null,\\\"previous_hash\\\":null,\\\"receipt_type\\\":\\\"requisition.lab.decision.v0\\\",\\\"schema_version\\\":\\\"agent_receipt.v1\\\",\\\"sequence\\\":1,\\\"status\\\":\\\"recorded\\\",\\\"subject_id\\\":\\\"conformance-subject-1\\\",\\\"subject_type\\\":\\\"requisition.lab.nonce_claim\\\"}\", \"receipt_hash\": \"197bd7ce293a6f1b67f13fbd17cd1288e85a638e66022fded0d5851d5f7fa53c\"}, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-signature-number-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-signature-number-unannounced-classical-lab",
+   "inputs": {
+    "act_hash": "8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc",
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": 5, \"signed_payload\": \"{\\\"chain_scope\\\":\\\"requisition-lab:account:conformance-account-1\\\",\\\"metadata\\\":{\\\"act_hash\\\":\\\"8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc\\\",\\\"act_hash_alg\\\":\\\"sha384+canonical_payload.v3\\\",\\\"act_type\\\":\\\"payments.refund_send\\\",\\\"decided_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"display_projection_digest\\\":\\\"826791b411c65c6530a50f2dcf6aa128f17875a9be2952dec11af3f1c50ec7be\\\",\\\"exec_not_after\\\":\\\"2026-11-20T12:01:00Z\\\",\\\"hands\\\":\\\"one-person\\\",\\\"key_id\\\":\\\"requisition_lab_dev_ed25519_v0\\\",\\\"n6_profile\\\":\\\"not_followed\\\",\\\"nonce\\\":\\\"0000000000000000000000000000000000000000000000000000000000000000\\\",\\\"not_after\\\":\\\"2026-11-20T12:02:00Z\\\",\\\"principal\\\":\\\"conformance-principal\\\",\\\"profile\\\":\\\"lab\\\",\\\"signer\\\":\\\"dev\\\",\\\"statement_id\\\":\\\"1111111111111111111111111111111111111111111111111111111111111111\\\",\\\"verdict\\\":\\\"allow\\\"},\\\"occurred_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"payload_hash\\\":null,\\\"previous_hash\\\":null,\\\"receipt_type\\\":\\\"requisition.lab.decision.v0\\\",\\\"schema_version\\\":\\\"agent_receipt.v1\\\",\\\"sequence\\\":1,\\\"status\\\":\\\"recorded\\\",\\\"subject_id\\\":\\\"conformance-subject-1\\\",\\\"subject_type\\\":\\\"requisition.lab.nonce_claim\\\"}\", \"receipt_hash\": \"197bd7ce293a6f1b67f13fbd17cd1288e85a638e66022fded0d5851d5f7fa53c\"}, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "lab"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-signature-number-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-signature-number-unannounced-classical-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": 5, \"signed_payload\": \"{\\\"chain_scope\\\":\\\"requisition-lab:account:conformance-account-1\\\",\\\"metadata\\\":{\\\"act_hash\\\":\\\"8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc\\\",\\\"act_hash_alg\\\":\\\"sha384+canonical_payload.v3\\\",\\\"act_type\\\":\\\"payments.refund_send\\\",\\\"decided_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"display_projection_digest\\\":\\\"826791b411c65c6530a50f2dcf6aa128f17875a9be2952dec11af3f1c50ec7be\\\",\\\"exec_not_after\\\":\\\"2026-11-20T12:01:00Z\\\",\\\"hands\\\":\\\"one-person\\\",\\\"key_id\\\":\\\"requisition_lab_dev_ed25519_v0\\\",\\\"n6_profile\\\":\\\"not_followed\\\",\\\"nonce\\\":\\\"0000000000000000000000000000000000000000000000000000000000000000\\\",\\\"not_after\\\":\\\"2026-11-20T12:02:00Z\\\",\\\"principal\\\":\\\"conformance-principal\\\",\\\"profile\\\":\\\"lab\\\",\\\"signer\\\":\\\"dev\\\",\\\"statement_id\\\":\\\"1111111111111111111111111111111111111111111111111111111111111111\\\",\\\"verdict\\\":\\\"allow\\\"},\\\"occurred_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"payload_hash\\\":null,\\\"previous_hash\\\":null,\\\"receipt_type\\\":\\\"requisition.lab.decision.v0\\\",\\\"schema_version\\\":\\\"agent_receipt.v1\\\",\\\"sequence\\\":1,\\\"status\\\":\\\"recorded\\\",\\\"subject_id\\\":\\\"conformance-subject-1\\\",\\\"subject_type\\\":\\\"requisition.lab.nonce_claim\\\"}\", \"receipt_hash\": \"197bd7ce293a6f1b67f13fbd17cd1288e85a638e66022fded0d5851d5f7fa53c\"}, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-signature-number-unannounced-classical",
+   "flags": [
+    "--allow-classical-only"
+   ],
+   "id": "q-cosignature-signature-number-unannounced-classical-receipt",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": 5, \"signed_payload\": \"{\\\"chain_scope\\\":\\\"requisition-lab:account:conformance-account-1\\\",\\\"metadata\\\":{\\\"act_hash\\\":\\\"8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc\\\",\\\"act_hash_alg\\\":\\\"sha384+canonical_payload.v3\\\",\\\"act_type\\\":\\\"payments.refund_send\\\",\\\"decided_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"display_projection_digest\\\":\\\"826791b411c65c6530a50f2dcf6aa128f17875a9be2952dec11af3f1c50ec7be\\\",\\\"exec_not_after\\\":\\\"2026-11-20T12:01:00Z\\\",\\\"hands\\\":\\\"one-person\\\",\\\"key_id\\\":\\\"requisition_lab_dev_ed25519_v0\\\",\\\"n6_profile\\\":\\\"not_followed\\\",\\\"nonce\\\":\\\"0000000000000000000000000000000000000000000000000000000000000000\\\",\\\"not_after\\\":\\\"2026-11-20T12:02:00Z\\\",\\\"principal\\\":\\\"conformance-principal\\\",\\\"profile\\\":\\\"lab\\\",\\\"signer\\\":\\\"dev\\\",\\\"statement_id\\\":\\\"1111111111111111111111111111111111111111111111111111111111111111\\\",\\\"verdict\\\":\\\"allow\\\"},\\\"occurred_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"payload_hash\\\":null,\\\"previous_hash\\\":null,\\\"receipt_type\\\":\\\"requisition.lab.decision.v0\\\",\\\"schema_version\\\":\\\"agent_receipt.v1\\\",\\\"sequence\\\":1,\\\"status\\\":\\\"recorded\\\",\\\"subject_id\\\":\\\"conformance-subject-1\\\",\\\"subject_type\\\":\\\"requisition.lab.nonce_claim\\\"}\", \"receipt_hash\": \"197bd7ce293a6f1b67f13fbd17cd1288e85a638e66022fded0d5851d5f7fa53c\"}, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-signature-number-unannounced-classical",
+   "flags": [],
+   "id": "q-cosignature-signature-number-unannounced-classical-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": 5, \"signed_payload\": \"{\\\"chain_scope\\\":\\\"requisition-lab:account:conformance-account-1\\\",\\\"metadata\\\":{\\\"act_hash\\\":\\\"8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc\\\",\\\"act_hash_alg\\\":\\\"sha384+canonical_payload.v3\\\",\\\"act_type\\\":\\\"payments.refund_send\\\",\\\"decided_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"display_projection_digest\\\":\\\"826791b411c65c6530a50f2dcf6aa128f17875a9be2952dec11af3f1c50ec7be\\\",\\\"exec_not_after\\\":\\\"2026-11-20T12:01:00Z\\\",\\\"hands\\\":\\\"one-person\\\",\\\"key_id\\\":\\\"requisition_lab_dev_ed25519_v0\\\",\\\"n6_profile\\\":\\\"not_followed\\\",\\\"nonce\\\":\\\"0000000000000000000000000000000000000000000000000000000000000000\\\",\\\"not_after\\\":\\\"2026-11-20T12:02:00Z\\\",\\\"principal\\\":\\\"conformance-principal\\\",\\\"profile\\\":\\\"lab\\\",\\\"signer\\\":\\\"dev\\\",\\\"statement_id\\\":\\\"1111111111111111111111111111111111111111111111111111111111111111\\\",\\\"verdict\\\":\\\"allow\\\"},\\\"occurred_at\\\":\\\"2026-11-20T12:00:00Z\\\",\\\"payload_hash\\\":null,\\\"previous_hash\\\":null,\\\"receipt_type\\\":\\\"requisition.lab.decision.v0\\\",\\\"schema_version\\\":\\\"agent_receipt.v1\\\",\\\"sequence\\\":1,\\\"status\\\":\\\"recorded\\\",\\\"subject_id\\\":\\\"conformance-subject-1\\\",\\\"subject_type\\\":\\\"requisition.lab.nonce_claim\\\"}\", \"receipt_hash\": \"197bd7ce293a6f1b67f13fbd17cd1288e85a638e66022fded0d5851d5f7fa53c\"}, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
    },
    "profile": "evaluation-lab",
    "surface": "record"
@@ -40311,6 +41920,193 @@
   {
    "class": "Q",
    "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-text-unannounced-answer-form",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-text-unannounced-answer-form-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is \"AAAA\" and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-text-unannounced-answer-form",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-text-unannounced-answer-form-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is \"AAAA\" and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-text-unannounced-answer-form",
+   "flags": [],
+   "id": "q-cosignature-text-unannounced-answer-form-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is \"AAAA\" and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-text-unannounced-classical",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-text-unannounced-classical-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it \"AAAA\", under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-text-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-text-unannounced-classical-lab",
+   "inputs": {
+    "act_hash": "8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc",
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it \"AAAA\", under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "lab"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-text-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-text-unannounced-classical-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it \"AAAA\", under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-text-unannounced-classical",
+   "flags": [
+    "--allow-classical-only"
+   ],
+   "id": "q-cosignature-text-unannounced-classical-receipt",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it \"AAAA\", under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-text-unannounced-classical",
+   "flags": [],
+   "id": "q-cosignature-text-unannounced-classical-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it \"AAAA\", under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
     "answer": "refuse",
     "code": "pq_missing"
    },
@@ -40724,6 +42520,193 @@
   {
    "class": "Q",
    "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-two-members-unannounced-answer-form",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-two-members-unannounced-answer-form-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": \"AAAA\"} and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-two-members-unannounced-answer-form",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-two-members-unannounced-answer-form-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": \"AAAA\"} and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-two-members-unannounced-answer-form",
+   "flags": [],
+   "id": "q-cosignature-two-members-unannounced-answer-form-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "an answer's {decision, cosignature} form whose cosignature is {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": \"AAAA\"} and whose decision announces no co-signature: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-two-members-unannounced-classical",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-two-members-unannounced-classical-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": \"AAAA\"}, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-two-members-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-two-members-unannounced-classical-lab",
+   "inputs": {
+    "act_hash": "8ea61d12521bef1ed5a193a3b40f69460ad86c3d71be55b59124626d1fbef202825e47521298fa8651de40bb2af2f4dc",
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": \"AAAA\"}, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "lab"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-two-members-unannounced-classical",
+   "flags": [
+    "--allow-classical-only",
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-cosignature-two-members-unannounced-classical-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": \"AAAA\"}, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "files_of": "q-cosignature-two-members-unannounced-classical",
+   "flags": [
+    "--allow-classical-only"
+   ],
+   "id": "q-cosignature-two-members-unannounced-classical-receipt",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": \"AAAA\"}, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-cosignature-two-members-unannounced-classical",
+   "flags": [],
+   "id": "q-cosignature-two-members-unannounced-classical-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "a record that announces no co-signature, the member cosignature beside it {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": \"AAAA\"}, under a key file with no ML-DSA-87 entry: no co-signature, a pass as with no member",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": true
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
     "answer": "refuse",
     "code": "pq_missing"
    },
@@ -40827,6 +42810,627 @@
     "record": "record.json"
    },
    "note": "a record that announces no co-signature, the member cosignature beside it {\"key_id\": \"requisition_lab_dev_mldsa87_v0\", \"signature\": \"AAAA\"}, under a key file that holds an ML-DSA-87 entry: no post-quantum signature",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "refuse",
+    "code": "cosignature_invalid"
+   },
+   "files_of": "q-member-bare-forged",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-bare-forged-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "the same, one bit of the co-signature's signature flipped: refused, never read as no co-signature",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "refuse",
+    "code": "cosignature_invalid"
+   },
+   "files_of": "q-member-bare-forged",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-bare-forged-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the same, one bit of the co-signature's signature flipped: refused, never read as no co-signature",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "refuse",
+    "code": "cosignature_invalid"
+   },
+   "files_of": "q-member-bare-forged",
+   "flags": [],
+   "id": "q-member-bare-forged-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "the same, one bit of the co-signature's signature flipped: refused, never read as no co-signature",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-member-bare-genuine",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-bare-genuine-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "a valid ML-DSA-87 co-signature as the member cosignature beside a bare record's four fields, the signed cosign.status signed: the record's co-signature",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-member-bare-genuine",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-bare-genuine-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a valid ML-DSA-87 co-signature as the member cosignature beside a bare record's four fields, the signed cosign.status signed: the record's co-signature",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-member-bare-genuine",
+   "flags": [],
+   "id": "q-member-bare-genuine-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "a valid ML-DSA-87 co-signature as the member cosignature beside a bare record's four fields, the signed cosign.status signed: the record's co-signature",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "refuse",
+    "code": "cosignature_invalid"
+   },
+   "files_of": "q-member-bare-unannounced",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-bare-unannounced-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "a valid ML-DSA-87 co-signature beside a bare record whose signed bytes announce none: refused",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "refuse",
+    "code": "cosignature_invalid"
+   },
+   "files_of": "q-member-bare-unannounced",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-bare-unannounced-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a valid ML-DSA-87 co-signature beside a bare record whose signed bytes announce none: refused",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "refuse",
+    "code": "cosignature_invalid"
+   },
+   "files_of": "q-member-bare-unannounced",
+   "flags": [],
+   "id": "q-member-bare-unannounced-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "a valid ML-DSA-87 co-signature beside a bare record whose signed bytes announce none: refused",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "refuse",
+    "code": "cosignature_invalid"
+   },
+   "files_of": "q-member-wrapped-inner-and-beside-differ",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-wrapped-inner-and-beside-differ-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "a forged co-signature inside the decision's four fields, the genuine one beside the wrapper: two co-signatures, which one is meant is not read",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "usage",
+    "code": null
+   },
+   "files_of": "q-member-wrapped-inner-and-beside-differ",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-wrapped-inner-and-beside-differ-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a forged co-signature inside the decision's four fields, the genuine one beside the wrapper: two co-signatures, which one is meant is not read",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "usage",
+    "code": null
+   },
+   "files_of": "q-member-wrapped-inner-and-beside-differ",
+   "flags": [],
+   "id": "q-member-wrapped-inner-and-beside-differ-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "a forged co-signature inside the decision's four fields, the genuine one beside the wrapper: two co-signatures, which one is meant is not read",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-member-wrapped-inner-and-beside-same",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-wrapped-inner-and-beside-same-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "the genuine co-signature inside the decision's four fields and the same bytes beside the wrapper: one co-signature",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-member-wrapped-inner-and-beside-same",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-wrapped-inner-and-beside-same-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the genuine co-signature inside the decision's four fields and the same bytes beside the wrapper: one co-signature",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-member-wrapped-inner-and-beside-same",
+   "flags": [],
+   "id": "q-member-wrapped-inner-and-beside-same-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "the genuine co-signature inside the decision's four fields and the same bytes beside the wrapper: one co-signature",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-member-wrapped-inner-beside-not-one",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-wrapped-inner-beside-not-one-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "the genuine co-signature inside the decision's four fields, beside the wrapper a member that is no four-field envelope (5): none, so one co-signature",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-member-wrapped-inner-beside-not-one",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-wrapped-inner-beside-not-one-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the genuine co-signature inside the decision's four fields, beside the wrapper a member that is no four-field envelope (5): none, so one co-signature",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-member-wrapped-inner-beside-not-one",
+   "flags": [],
+   "id": "q-member-wrapped-inner-beside-not-one-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "the genuine co-signature inside the decision's four fields, beside the wrapper a member that is no four-field envelope (5): none, so one co-signature",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "refuse",
+    "code": "cosignature_invalid"
+   },
+   "files_of": "q-member-wrapped-inner-forged",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-wrapped-inner-forged-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "the same, one bit of the co-signature's signature flipped: refused",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "refuse",
+    "code": "cosignature_invalid"
+   },
+   "files_of": "q-member-wrapped-inner-forged",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-wrapped-inner-forged-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the same, one bit of the co-signature's signature flipped: refused",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "refuse",
+    "code": "cosignature_invalid"
+   },
+   "files_of": "q-member-wrapped-inner-forged",
+   "flags": [],
+   "id": "q-member-wrapped-inner-forged-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "the same, one bit of the co-signature's signature flipped: refused",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-member-wrapped-inner-genuine",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-wrapped-inner-genuine-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision} form, the valid co-signature inside the decision's four fields and none beside the wrapper: the record's co-signature",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-member-wrapped-inner-genuine",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-wrapped-inner-genuine-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an answer's {decision} form, the valid co-signature inside the decision's four fields and none beside the wrapper: the record's co-signature",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "pass",
+    "code": "lab_dev_key"
+   },
+   "files_of": "q-member-wrapped-inner-genuine",
+   "flags": [],
+   "id": "q-member-wrapped-inner-genuine-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "an answer's {decision} form, the valid co-signature inside the decision's four fields and none beside the wrapper: the record's co-signature",
+   "options": {
+    "acceptSigners": "any",
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "record"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "refuse",
+    "code": "cosignature_invalid"
+   },
+   "files_of": "q-member-wrapped-inner-unannounced",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-wrapped-inner-unannounced-chain",
+   "inputs": {
+    "export": "export.json",
+    "registry": "keys.json"
+   },
+   "note": "a valid co-signature inside the decision's four fields, the signed bytes announcing none: refused",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "chain"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "refuse",
+    "code": "cosignature_invalid"
+   },
+   "files_of": "q-member-wrapped-inner-unannounced",
+   "flags": [
+    "--accept-signer",
+    "any"
+   ],
+   "id": "q-member-wrapped-inner-unannounced-offline",
+   "inputs": {
+    "act_type": "payments.refund_send",
+    "arguments": "@args",
+    "record": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a valid co-signature inside the decision's four fields, the signed bytes announcing none: refused",
+   "options": {
+    "allowClassicalOnly": false
+   },
+   "profile": "evaluation-lab",
+   "surface": "offline"
+  },
+  {
+   "class": "Q",
+   "expect": {
+    "answer": "refuse",
+    "code": "cosignature_invalid"
+   },
+   "files_of": "q-member-wrapped-inner-unannounced",
+   "flags": [],
+   "id": "q-member-wrapped-inner-unannounced-record",
+   "inputs": {
+    "keys": "keys.json",
+    "record": "record.json"
+   },
+   "note": "a valid co-signature inside the decision's four fields, the signed bytes announcing none: refused",
    "options": {
     "acceptSigners": "any",
     "allowClassicalOnly": false
@@ -45808,6 +48412,1914 @@
    },
    "profile": "evaluation-lab",
    "surface": "record"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-bound-4096",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "signed bytes of exactly 4,096 bytes",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "signed_bytes_over_bound"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-bound-4097",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "signed bytes of 4,097 bytes, whose ML-DSA-87 signature is valid",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "signed_bytes_over_bound"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-bound-4097-p384",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the same bound for an ECDSA P-384 line",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "usage",
+    "code": null
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-checkpoint-flags",
+   "inputs": {
+    "checkpoint": "checkpoint.txt",
+    "inclusion_proof": "proof.json",
+    "receipt": "record.json",
+    "registry": "keys.json",
+    "witness_policy": "policy.txt"
+   },
+   "note": "the log checkpoint is checked for a record of version 0 only: its files given with one of version 1 are a usage error, read or not",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "required_line_missing"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z",
+    "--allow-classical-only"
+   ],
+   "id": "v1-commercial-allow-classical-only-lifts-nothing",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "--allow-classical-only lifts nothing for a record of version 1",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-commercial-both-lines",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "commercial: both lines verify (AND)",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-commercial-both-lines-p384-first",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "commercial: the order of the lines does not matter",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "required_line_missing"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-commercial-mldsa87-alone",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "commercial: the ML-DSA-87 line alone is not enough",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "signature_invalid"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-commercial-mldsa87-invalid",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "commercial: an ML-DSA-87 line over other bytes",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "required_line_missing"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-commercial-p384-alone",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "commercial: the ECDSA P-384 line alone is not enough",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "signature_invalid"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-commercial-p384-invalid",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "commercial: an ECDSA P-384 line over other bytes",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-commercial-p384-other-s",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "commercial: the pair (r, n - s) verifies too: there is no low-S rule",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "registry_missing_key"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-entries-not-list",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a key file whose entries is not a list",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "envelope_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-envelope-line-no-algorithm",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a line without its algorithm",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "envelope_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-envelope-line-not-object",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a line that is not an object",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "envelope_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-envelope-payload-not-text",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "signed_payload is not text",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "envelope_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-envelope-signatures-object",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "signatures is not a list",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "envelope_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-envelope-v0-signature-member",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a record of version 1 that also carries version 0's signature and key_id",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "usage",
+    "code": "floor_unknown"
+   },
+   "flags": [
+    "--floor",
+    "NSS",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-floor-case",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a floor is its exact name",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "usage",
+    "code": "floor_missing"
+   },
+   "flags": [
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-floor-missing",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "no floor given: nothing is judged",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "usage",
+    "code": "floor_unknown"
+   },
+   "flags": [
+    "--floor",
+    "other",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-floor-unknown",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a floor that is neither nss nor commercial",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_not_valid_at_signing"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-after-signing",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "signed before valid_from",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_revoked"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-compromised",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "status compromised",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_status_unusable"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-example",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "status example is no standing of version 1",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_file_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-compromised-no-public-key",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a compromised entry of the line's own key with its fingerprint and no public_key: the key file is refused as a whole",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_file_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-compromised-wrapped",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a compromised entry of the line's own key whose public_key is base64 wrapped at 76 columns: the key file is refused as a whole",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_file_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-ed25519-entry-33-bytes",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an Ed25519 entry of 33 bytes: not a form the verifier reads, so the key file is refused as a whole",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_file_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-entry-algorithm-not-text",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an entry whose algorithm is not text: the key file is refused as a whole",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_file_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-entry-fingerprint-sha256",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an entry of another key whose fingerprint is not the SHA-384 of its public_key: the key file is refused as a whole",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_file_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-entry-key-id-empty",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "another entry whose key_id is the empty text: the key file is refused as a whole",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_file_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-entry-key-id-not-text",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an entry whose key_id is not text: the key file is refused as a whole",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_file_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-entry-not-object",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an entry that is not an object: the key file is refused as a whole",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_file_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-mldsa87-compromised-spki",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the line's own ML-DSA-87 key, compromised, as a SubjectPublicKeyInfo (2,614 bytes): not a form the verifier reads, so the key file is refused as a whole",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-other-entries-read",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "every other entry is read: another key's compromised entry, a P-384 key and an Ed25519 key in their raw forms, and an entry of an algorithm the verifier does not know (read no further)",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_file_malformed"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-p384-compromised-compressed",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the line's own P-384 key, compromised, as a compressed point: not a form the verifier reads, so the key file is refused as a whole",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_file_malformed"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-p384-compromised-hybrid",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the line's own P-384 key, compromised, as a hybrid point (0x06 or 0x07): not a form the verifier reads, so the key file is refused as a whole",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_file_malformed"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-p384-compromised-spki",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the line's own P-384 key, compromised, as a SubjectPublicKeyInfo: not a form the verifier reads, so the key file is refused as a whole",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_file_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-p384-compromised-spki-nss",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the same on nss, where the P-384 line is not looked at: not a form the verifier reads, so the key file is refused as a whole",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_file_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-p384-entry-off-curve",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "another key's P-384 entry of 97 bytes 0x04 || X || Y that is not a point of the curve: not a form the verifier reads, so the key file is refused as a whole",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "usage",
+    "code": null
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-file-repeated-member",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a key file with a member named twice in one object (status revoked, then active): not read",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_fingerprint_mismatch"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-fingerprint-sha256",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the fingerprint of a key of version 1 is SHA-384; a SHA-256 one does not match",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "public_key_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-mldsa87-short",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an ML-DSA-87 key of 2,591 bytes",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "public_key_malformed"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-p384-compressed",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a P-384 key as a compressed point (OpenSSL takes it; version 1 does not)",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "public_key_malformed"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-p384-off-curve",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a P-384 key that is not a point of the curve",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-p384-rule-not-on-nss",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "nss: the ECDSA P-384 line is not looked at, nor its key",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_revoked"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-p384-rule-on-commercial",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "commercial: the ECDSA P-384 key is judged by the key rule too",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "public_key_malformed"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-p384-x-is-p",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a P-384 key whose X is p",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-retired-in-window",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "a retired key signed inside its window and is still verified",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_status_unusable"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-retired-no-sign-until",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a retired key with no sign_until",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_revoked"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-revoked",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "status revoked",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_not_valid_at_signing"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-sign-until-reached",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "signed at sign_until: the signing window has ended",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "signed_instant_unreadable"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-signed-instant-unreadable",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a signed occurred_at that names no real day",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_revoked"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-two-ids-p384-compromised-commercial",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "commercial: the line's ECDSA P-384 key also under another id, compromised there",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_revoked"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-two-ids-strictest",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "one public key under two ids takes the strictest standing",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_not_valid_at_signing"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-two-ids-window",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "one public key under two ids, the other id's window starting after the signed occurred_at",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_window_unreadable"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-valid-from-30-february",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a valid_from that names no real day",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_verification_ended"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-verification-ended",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the instant of verification is verify_until: no signature of the key is accepted from then on",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-verification-not-yet-ended",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "the instant of verification is --at, one second before verify_until: the key is still verified then, whatever the clock of the machine says",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_window_unreadable"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-verify-until-before-sign-until",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "verify_until before sign_until",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_window_unreadable"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-key-verify-until-without-sign-until",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "verify_until set while sign_until is null",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "line_algorithm_mismatch"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-line-algorithm-mismatch",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a line that names ecdsa_p384 under an mldsa87 key",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "line_algorithm_unknown"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-line-algorithm-unknown-named",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a line of an algorithm the verifier does not know, under a key the key file names",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "line_algorithm_unknown"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-line-algorithm-unknown-named-commercial",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "the same after two lines that verify",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_algorithm_not_v1"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-line-ed25519-key",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an Ed25519 key signs no record of version 1, whatever the floor",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_algorithm_not_v1"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-line-ed25519-key-commercial",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the same on commercial",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "required_line_missing"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-line-key-id-empty",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the line's key_id and its key's key_id are the empty text: the line is not looked at",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "required_line_missing"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-line-key-id-empty-unnamed",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the line's key_id is the empty text, which names no key",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "registry_duplicate_key"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-line-key-named-twice",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the key file names the line's key_id twice",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-line-key-not-named-ignored",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "a line under a key the key file does not name is not looked at, whatever its algorithm",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "signature_invalid"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-line-wrong-mldsa87-key",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "an ML-DSA-87 line checked under another key",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "signature_invalid"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-line-wrong-p384-key",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "an ECDSA P-384 line checked under another key",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "signature_invalid"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-mldsa87-context",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "an ML-DSA-87 signature made with a context string: version 1 uses the empty context",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z",
+    "--allow-classical-only"
+   ],
+   "id": "v1-nss-allow-classical-only-pass",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "the flag changes no verdict of version 1",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-nss-both-lines",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "nss: an ECDSA P-384 line beside it is not looked at",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-nss-mldsa87-alone",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "nss: one ML-DSA-87 line that verifies decides alone",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "required_line_missing"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-nss-no-line",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "no line at all",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "required_line_missing"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-nss-p384-alone",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "nss: an ECDSA P-384 line never stands in for the ML-DSA-87 line",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "pass",
+    "code": null
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-nss-p384-invalid-not-looked-at",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "nss: an ECDSA P-384 line that does not verify is never looked at",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "signature_invalid"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-p384-over-sha256",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "an ECDSA P-384 signature over SHA-256 of the bytes, not SHA-384",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "receipt_hash_mismatch"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-receipt-hash-sha256",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the receipt hash of version 1 is SHA-384; a SHA-256 one does not match",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "receipt_hash_mismatch"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-receipt-hash-upper-case",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the receipt hash is lower-case hex",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "signature_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-signature-mldsa87-short",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "an ML-DSA-87 signature of 4,626 bytes",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "signature_malformed"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-signature-not-canonical-base64",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "a base64 spelling of the signature that is not the canonical one",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "signature_malformed"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-signature-p384-der",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "an ECDSA P-384 signature in DER",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "signature_malformed"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-signature-p384-r-zero",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "r = 0",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "signature_malformed"
+   },
+   "flags": [
+    "--floor",
+    "commercial",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-signature-p384-s-is-n",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "needs": [
+    "mldsa87"
+   ],
+   "note": "s = n",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
+  },
+  {
+   "class": "V1",
+   "expect": {
+    "answer": "refuse",
+    "code": "key_not_valid_at_signing"
+   },
+   "flags": [
+    "--floor",
+    "nss",
+    "--at",
+    "2026-12-01T00:00:00Z"
+   ],
+   "id": "v1-signed-before-key",
+   "inputs": {
+    "receipt": "record.json",
+    "registry": "keys.json"
+   },
+   "note": "the signed occurred_at is before the key's valid_from",
+   "profile": "evaluation-lab",
+   "surface": "receipt"
   },
   {
    "class": "W",

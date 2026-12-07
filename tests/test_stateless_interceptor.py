@@ -182,8 +182,14 @@ def passed_through(out, ev):
     ``progressToken``, and the protocol version the header declared (test_forwarded_members.py,
     test_forwarded_protocol_version.py)."""
     sent = ev["mcp"]["gatewayRequest"]["body"]
-    if sent.get("method") != "tools/call":  # the allow-listed methods pass unchanged
-        return out == {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayRequest": {"body": sent}}}
+    if sent.get("method") != "tools/call":  # the allow-listed methods pass BUILT (test_passed_messages_built.py)
+        built = {"jsonrpc": "2.0", "method": sent["method"]}
+        if "id" in sent:
+            built["id"] = sent["id"]
+        if sent["method"] == "initialize":
+            built["params"] = {"protocolVersion": "2025-11-25", "capabilities": {},
+                               "clientInfo": {"name": "requisition-aws-interceptor", "version": "0.0.0"}}
+        return out == {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayRequest": {"body": built}}}
     params = {"name": sent["params"]["name"], "arguments": sent["params"].get("arguments", {})}
     meta = {k: v for k, v in (sent["params"].get("_meta") or {}).items() if k == "progressToken"}
     declared = [v for k, v in ev["mcp"]["gatewayRequest"].get("headers", {}).items() if k.lower() == "mcp-protocol-version"]

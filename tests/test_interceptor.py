@@ -56,10 +56,15 @@ def requisition_calls(fake):
 
 
 @pytest.mark.parametrize("name", ["request_tools_list.json", "request_initialize.json", "request_notification_initialized.json"])
-def test_pass_through_untouched(ic, fake, name):
+def test_pass_through_built(ic, fake, name):
+    # passed BUILT from the parsed form (test_passed_messages_built.py): these documented shapes carry nothing the
+    # built form drops but initialize's clientInfo, which is this function's own
     ev = event(name)
     out = ic.handle(ev)
-    assert out == {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayRequest": {"body": ev["mcp"]["gatewayRequest"]["body"]}}}
+    want = copy.deepcopy(ev["mcp"]["gatewayRequest"]["body"])
+    if want["method"] == "initialize":
+        want["params"]["clientInfo"] = {"name": "requisition-aws-interceptor", "version": "0.0.0"}
+    assert out == {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayRequest": {"body": want}}}
     assert requisition_calls(fake) == []
 
 

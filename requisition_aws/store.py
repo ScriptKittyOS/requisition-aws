@@ -30,7 +30,11 @@ So the adapter remembers, before each call:
 The form: one local JSON file. Every mutation runs under an exclusive ``flock`` on a sidecar lock
 file, re-reads the file, applies a conditional change (create-if-absent / compare-and-set), writes a
 temp file, fsyncs it and ``os.replace``s it over the store (atomic on POSIX), then fsyncs the
-directory. It is durable on one host only; a Lambda's /tmp is per execution environment, so the
+directory. The folder and the files are this account's alone (``safefile``): the folder is made with mode 0700, and
+one that another account owns or may write is refused when the store is built; the store and its lock file are
+never opened through a link, and a file another account owns, or that others may read or write, is refused. A
+default under /tmp is safe only as far as that check: a folder there that another account made first is refused by
+name, never trusted. It is durable on one host only; a Lambda's /tmp is per execution environment, so the
 interceptor needs a durable conditional-write store when deployed (not built here).
 
 ONE INSTANCE, SAID OUT LOUD (``from_env``): this file is seen by one instance. The entry points (the interceptor's
@@ -59,11 +63,10 @@ import hashlib
 import json
 import logging
 import os
-import tempfile
 import time
 from typing import Any, Callable, Mapping
 
-from . import canonical, fence, settings
+from . import canonical, fence, safefile, settings
 
 log = logging.getLogger(__name__)
 
@@ -92,14 +95,13 @@ class Store:
     def __init__(self, path: str, clock: Callable[[], float] = time.time):
         self.path = os.path.abspath(path)
         self.clock = clock
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        safefile.private_folder(os.path.dirname(self.path))
 
     # --- the primitive: read-modify-write under an exclusive lock ---------------------------------
 
     def _read(self) -> dict:
         try:
-            with open(self.path, "rb") as handle:
-                data = json.loads(handle.read() or b"{}")
+            data = json.loads(safefile.read_bytes(self.path) or b"{}")
         except FileNotFoundError:
             data = {}
         except ValueError as error:
@@ -109,28 +111,11 @@ class Store:
         return data
 
     def _write(self, data: dict) -> None:
-        directory = os.path.dirname(self.path)
-        fd, tmp = tempfile.mkstemp(prefix=".store-", dir=directory)
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(json.dumps(data, sort_keys=True, indent=1).encode())
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, self.path)
-            dir_fd = os.open(directory, os.O_RDONLY)
-            try:
-                os.fsync(dir_fd)
-            finally:
-                os.close(dir_fd)
-        except BaseException:
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(tmp)
-            raise
+        safefile.replace_bytes(self.path, json.dumps(data, sort_keys=True, indent=1).encode())
 
     @contextlib.contextmanager
     def _transaction(self):
-        with open(self.path + ".lock", "a+") as lock:
+        with os.fdopen(safefile.open_file(self.path + ".lock", os.O_RDWR | os.O_CREAT), "r+b") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             try:
                 data = self._read()

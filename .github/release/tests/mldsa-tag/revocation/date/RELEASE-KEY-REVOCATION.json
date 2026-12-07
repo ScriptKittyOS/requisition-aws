@@ -1,0 +1,7 @@
+{
+  "format": "requisition-release-key-revocation/v1",
+  "algorithm": "ML-DSA-87",
+  "revoked_key_sha256": "37a6788f579feeb0b0c091f876fe7483665388fae94799b7f6cde0768bf54ac8",
+  "standby_key_sha256": "173f6fae5e0dd26ce5b0805d9d9d1bd7026eacb2f9c057f365b52a464c9083e7",
+  "date": "2026-02-30"
+}

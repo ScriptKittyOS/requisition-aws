@@ -83,7 +83,7 @@ def capture_records(gate: Gate, act_type: str) -> list[dict]:
             seen.add(decision.decision["receipt_hash"])
             records.append({"kind": "decision", "record": decision.decision, "arguments": args, "act_type": act_type,
                             "verdict": decision.verdict, "code": decision.code,
-                            "cosignature": decision.response.get("cosignature")})
+                            "cosignature": decision.cosignature})
         return decision
 
     orig_report = gate.report_outcome

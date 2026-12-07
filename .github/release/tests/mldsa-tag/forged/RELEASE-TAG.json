@@ -1,0 +1,9 @@
+{
+  "format": "requisition-release-tag/v1",
+  "tag": "v1.0.3",
+  "tag_object": "b5013b1af4d2490eff35093dbd1d20506732f8c9",
+  "tag_object_sha384": "cf2209c83adc2d8724c06b266a37ce1662cc4f45c1edc2507df4d8def59e932d16584fa0d4da73756f017dff893d501c",
+  "commit": "8f474e9fa2759fba42ec39da78a2fa6d3c1434ee",
+  "tree": "39e375a2f210a963866089f50ec88b6a721e604d",
+  "tree_sha384": "58d65887ea154ae881333492edaaf26000cfcc138812c5a1ba3e54a31316459d7633acffe3de45dc46cd15522faaa036"
+}

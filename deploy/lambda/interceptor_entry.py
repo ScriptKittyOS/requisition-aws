@@ -27,7 +27,7 @@ It is tested and versioned with the interceptor.
 ``REQUISITION_URL``, ``REQUISITION_GATEWAY_ID``, ``REQUISITION_TOOLS``, ``REQUISITION_SEED``, ``REQUISITION_STORE``,
 ``REQUISITION_AGENT``, ``REQUISITION_APPROVAL_BASE``, ``REQUISITION_TIMEOUT``, ``REQUISITION_KEYS_FILE``,
 ``REQUISITION_KEYS_SHA256``, ``REQUISITION_PRINCIPAL_EXPECTED``, ``REQUISITION_REQUIRE_PQ``,
-``REQUISITION_ALLOW_PLAINTEXT_PRIVATE``, and optionally ``REQUISITION_CRED_REREAD_SECONDS``.
+``REQUISITION_ALLOW_PLAINTEXT_PRIVATE``, and optionally ``REQUISITION_CRED_REREAD_SECONDS`` and ``REQUISITION_CA_FILE``.
 ``REQUISITION_ALLOW_SINGLE_INSTANCE_STORE`` must be exactly ``1`` for the function to serve any call: its store is a
 file in ``/tmp``, one per execution environment, and no shared conditional-write store is built
 (``requisition_aws/store.py`` ``from_env``). Unset, every request is refused ("misconfigured", fail closed). With it,
@@ -47,6 +47,7 @@ from typing import Any
 
 from requisition_aws import interceptor as _interceptor
 from requisition_aws import settings as _settings
+from requisition_aws.client import credential_well_formed
 
 log = logging.getLogger(__name__)
 log.setLevel(logging.INFO)
@@ -79,6 +80,8 @@ def _read_caller() -> tuple[str, str]:
     principal = value.get("principal") if isinstance(value, dict) else None
     if not (isinstance(credential, str) and credential.startswith("rqc_") and isinstance(principal, str) and principal):
         raise ValueError("the caller secret is not minted yet")
+    if not credential_well_formed(credential):
+        raise ValueError("the caller secret's credential is not in Requisition's form")
     if principal != expected:
         raise ValueError("the caller secret names another principal than the stack pins")
     return credential, principal

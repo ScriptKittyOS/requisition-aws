@@ -1,0 +1,7 @@
+{
+  "format": "requisition-release-key-transition/v1",
+  "algorithm": "ML-DSA-87",
+  "retired_key_sha256": "6e88e68553fc38845ec094a7450e0d93a8ce1ae42833cfb3c90dff212d2c256b",
+  "new_key_sha256": "6e88e68553fc38845ec094a7450e0d93a8ce1ae42833cfb3c90dff212d2c256b",
+  "date": "2026-12-03"
+}

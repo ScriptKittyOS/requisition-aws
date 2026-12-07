@@ -234,10 +234,11 @@ VERIFIER = os.path.join(
 )
 
 # HELPER-PIN: the SHA-256 of the verify_receipt.py this file runs, judged right after the arguments and before any file is
-# read; a file there with other bytes, or none, is lab_helper_hash_mismatch (exit 5), never run. A planted
+# read; a file there with other bytes, or none, is lab_helper_hash_mismatch (exit 5), never run, and the run is of the
+# checked bytes (a private copy), never of the path, so a file put there after the check is never run either. A planted
 # verify_receipt.py beside this file would otherwise decide its verdict. lab_verify_pins_test compares it with the tree's
 # file, so a change to verify_receipt.py changes this pin in the same commit.
-VERIFY_RECEIPT_SHA256 = "ea511d6d8b5c7853745b535e03af68e0caa78a891be6f5fac5392db63f5a3c93"
+VERIFY_RECEIPT_SHA256 = "e43c2632694c28a5cca2ddadcd911de75d637b93285d548cab57c9f4e53e546e"
 
 ENVELOPE = ("signature", "key_id", "signed_payload", "receipt_hash")
 
@@ -819,13 +820,20 @@ def options(argv):
     return opts
 
 
+_CHECKED_VERIFIER = []
+
+
 def check_helper_pin():
-    """HELPER-PIN (above): the verify_receipt.py this file runs has the pinned SHA-256, else lab_helper_hash_mismatch."""
+    """HELPER-PIN (above): the verify_receipt.py this file runs has the pinned SHA-256, else lab_helper_hash_mismatch.
+    Its bytes are read once and kept: run_verifier runs those bytes (run_checked_verifier), never the file again."""
+    if _CHECKED_VERIFIER:
+        return _CHECKED_VERIFIER[0]
     try:
         with open(VERIFIER, "rb") as handle:
-            digest = hashlib.sha256(handle.read()).hexdigest()
+            data = handle.read()
+        digest = hashlib.sha256(data).hexdigest()
     except OSError:
-        digest = None
+        data = digest = None
     if digest != VERIFY_RECEIPT_SHA256:
         no_trust(
             "the verify_receipt.py this file runs (%s) is %s, not the file of this release (sha256 %s); it is not "
@@ -833,11 +841,14 @@ def check_helper_pin():
                                                VERIFY_RECEIPT_SHA256),
             verdict_code="lab_helper_hash_mismatch",
         )
+    _CHECKED_VERIFIER.append(data)
+    return data
 
 
 def run_verifier(receipt_bytes, registry_bytes, checkpoint=()):
     """The unchanged verifier over exactly the bytes this file read, with the log checkpoint's flags as given:
-    (exit, stdout, stderr). Its bytes were checked against HELPER-PIN before any file was read."""
+    (exit, stdout, stderr). Its bytes were checked against HELPER-PIN before any file was read, and
+    those bytes are what runs (run_checked_verifier)."""
     with tempfile.TemporaryDirectory() as scratch:
         receipt_path = os.path.join(scratch, "record.json")
         registry_path = os.path.join(scratch, "registry.json")
@@ -848,13 +859,37 @@ def run_verifier(receipt_bytes, registry_bytes, checkpoint=()):
         # this file judges the post-quantum expectation itself (POST-QUANTUM BY POLICY), so the verifier is run with
         # --allow-classical-only, as any relying party may run it; a stripped co-signature it still refuses (no flag
         # lifts that), and verified_but_stripped reads that answer
-        done = subprocess.run(
-            [sys.executable, "-I", VERIFIER, "--receipt", receipt_path, "--registry", registry_path,
-             "--allow-classical-only"] + list(checkpoint),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
+        return run_checked_verifier(
+            check_helper_pin(),
+            ["--receipt", receipt_path, "--registry", registry_path, "--allow-classical-only"] + list(checkpoint))
+
+
+def run_checked_verifier(source, argv):
+    """RUN THE CHECKED BYTES: the verify_receipt.py bytes that HELPER-PIN checked (`source`), run from a private copy and
+    never from the tree's path, so that a file put at that path after the check (a swap during the run) is never run.
+    The copy is made new (O_CREAT|O_EXCL|O_NOFOLLOW, mode 0600) in a new folder only this account may open
+    (tempfile.mkdtemp, 0700), with the vendored vendor/mldsa.py beside it read once from beside the tree's file (the copy
+    checks that file's own pin, MLDSA_SHA256, before it uses it). (exit, stdout, stderr)."""
+    with tempfile.TemporaryDirectory() as private:
+        os.mkdir(os.path.join(private, "vendor"), 0o700)
+        copy = os.path.join(private, "verify_receipt.py")
+        write_private(copy, source)
+        try:
+            with open(os.path.join(os.path.dirname(VERIFIER), "vendor", "mldsa.py"), "rb") as handle:
+                vendored = handle.read()
+        except OSError:
+            vendored = None
+        if vendored is not None:
+            write_private(os.path.join(private, "vendor", "mldsa.py"), vendored)
+        done = subprocess.run([sys.executable, "-I", copy] + list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     return done.returncode, done.stdout, done.stderr
+
+
+def write_private(path, data):
+    """`data` as the new file `path`, mode 0600, never through a link (a name already there is refused)."""
+    descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(data)
 
 
 def verified_but_stripped(rc, err, receipt):
@@ -1247,7 +1282,9 @@ def check_lab_record(payload, key_id, act_hash, entry):
 # never handed --write-held-state. The write never lowers the file and never happens in place: under an exclusive lock
 # file <file>.lock (created, never waited on), the file is read again; it is replaced, by a temporary file in its own
 # directory flushed, synced and renamed over it, only when it is still what this run read at its start and it is
-# absent, or names the same origin with a smaller size. A test passes HELD_STATE_HOOK through runpy's init_globals to
+# absent, or names the same origin with a smaller size. The temporary file is created new, never through a name that
+# is there (O_CREAT|O_EXCL|O_NOFOLLOW, mode 0600 at its creation, a random name): a link planted beside the file is
+# never written through, and the write is then refused. A test passes HELD_STATE_HOOK through runpy's init_globals to
 # act between this run's read and its write; in every other run it is None.
 HELD_STATE_HOOK = globals().get("HELD_STATE_HOOK")
 
@@ -1266,7 +1303,7 @@ def write_held_state(path, text, origin, size, before, read):
         raise ValueError("cannot write the held-state file: %s exists (another run, or a stale lock to remove)" % lock)
     except OSError as error:
         raise ValueError("cannot write the held-state file %s: %s" % (path, error))
-    temporary = os.path.join(os.path.dirname(os.path.abspath(path)), ".%s.%d.tmp" % (os.path.basename(path), os.getpid()))
+    temporary = None  # set once this run has created it: only a file this run made is ever removed
     try:
         try:
             now = read(path)
@@ -1280,16 +1317,23 @@ def write_held_state(path, text, origin, size, before, read):
         if before is not None and not (before.get("origin") == origin and isinstance(held_size, int)
                                        and not isinstance(held_size, bool) and held_size < size):
             return None
-        with open(temporary, "w", encoding="utf-8") as handle:
+        name = os.path.join(os.path.dirname(os.path.abspath(path)),
+                            ".%s.%s.tmp" % (os.path.basename(path), os.urandom(8).hex()))
+        descriptor = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        temporary = name
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
+        temporary = None
         return "log checkpoint: the held-state file now holds size %d" % size
     except OSError as error:
         raise ValueError("cannot write the held-state file %s: %s" % (path, error))
     finally:
-        for leftover in (temporary, lock):  # the temporary is left only when the rename did not happen
+        for leftover in (temporary, lock):  # the temporary is there only when the rename did not happen
+            if leftover is None:
+                continue
             try:
                 os.remove(leftover)
             except OSError:

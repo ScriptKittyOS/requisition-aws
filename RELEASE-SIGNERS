@@ -1,5 +1,9 @@
 # The OpenPGP keys whose signature on a release tag .github/release/verify-tag.sh accepts, one per line:
-#   openpgp <primary key fingerprint, 40 upper-case hex digits> <release|test> <label>
+#   openpgp <primary key fingerprint, 40 upper-case hex digits> <release|test|retired> <label>
 # The public keys themselves are in RELEASE-SIGNERS.asc. A key with the status "test" is never accepted by the
-# release workflow.
-openpgp D7680C0A98097814BEA0D39041CF37DDAE6B3873 release Release key of Sudo Apt Holdings LLC (Script Kitty OS & Labs), OpenPGP Ed25519
+# release workflow. A key with the status "retired" signs no tag; it signs once RELEASE-SIGNERS-TRANSITION, which names
+# the keys listed with the status "release" (RELEASING.md, section 8). Each key is Ed25519 or ECDSA P-384: this
+# OpenPGP signature is the classical second line; the first is the release key's ML-DSA-87 signature of the tag.
+openpgp D7680C0A98097814BEA0D39041CF37DDAE6B3873 retired Release key of Sudo Apt Holdings LLC (Script Kitty OS & Labs), OpenPGP Ed25519, until release 0.3.0
+openpgp C771A5665D5CF034B41C088F30B6E419A791420A release Release key of Sudo Apt Holdings LLC (Script Kitty OS & Labs), OpenPGP ECDSA P-384, hardware key 1, from release 0.4.0
+openpgp EB19574E7D29DA1CFF689BF0E134CB4A761F7132 release Release key of Sudo Apt Holdings LLC (Script Kitty OS & Labs), OpenPGP ECDSA P-384, hardware key 2, from release 0.4.0

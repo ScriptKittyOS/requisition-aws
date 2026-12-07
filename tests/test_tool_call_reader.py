@@ -76,6 +76,7 @@ BOUNDED_READS = {
     ("requisition_aws/fence.py", "position_of"),
     ("requisition_aws/gate.py", "_send"),
     ("requisition_aws/gate.py", "_signed"),
+    ("requisition_aws/gate.py", "read_record_file"),
     ("requisition_aws/interceptor.py", "caller_from_env"),
     ("requisition_aws/keys.py", "_signed"),
     ("requisition_aws/keys.py", "_parse"),

@@ -293,3 +293,49 @@ def test_a_pass_is_a_kms_pass_only_when_the_signed_signer_and_every_entry_of_the
     assert checker._lab({}, record, False) is lab
     assert keys.is_lab_key(record["key_id"]) is any(label != "kms" for label in signers)
     assert keys.is_lab_record("not a record") is True
+
+
+def _constructed(registry):
+    """The key file's held entries given to the public constructor: the Ed25519 and ML-DSA-87 keys by id, and each
+    entry's standing as meta (what an embedding application builds by hand)."""
+    ed, ml, meta = {}, {}, {}
+    for e in registry["entries"]:
+        raw = base64.b64decode(e["public_key"])
+        (ml if e["algorithm"] == "mldsa87" else ed)[e["key_id"]] = raw
+        meta[e["key_id"]] = {name: e.get(name) for name in ("status", "valid_from", "valid_to", "signer")}
+    return KeyRegistry(ed, ml, meta=meta, accept_signers=None)
+
+
+def test_a_registry_from_the_constructor_that_holds_an_ml_dsa_87_key_expects_pq_as_one_read_from_the_file(clock):
+    """PQ-EXPECT on every construction path: holding an ML-DSA-87 key is enough, however the registry was built."""
+    s = server(clock, "signed")
+    try:
+        envelope = {"key_id": KEY_ID, "signed_payload": json.dumps({"occurred_at": "2026-11-09T12:00:00Z"})}
+        assert KeyRegistry.from_bytes(json.dumps(s.registry).encode(), accept_signers=None).pq_expected(envelope) is True
+        assert _constructed(s.registry).pq_expected(envelope) is True
+        classical = {"entries": [e for e in s.registry["entries"] if e["algorithm"] != "mldsa87"]}
+        assert _constructed(classical).pq_expected(envelope) is False
+    finally:
+        s.stop()
+
+
+def test_a_gate_whose_registry_came_from_the_constructor_refuses_a_classical_only_decision_as_from_the_file(
+        tmp_path, clock):
+    """A real Gate driven through execute: a decision with no ML-DSA-87 signature (the fake's ML-DSA-87 seat is absent,
+    and its key file holds the ML-DSA-87 key) is refused pq_missing, whichever way the registry was built."""
+    s = server(clock, "seat_absent")
+    try:
+        client = Client(s.base_url, s.credential, s.principal, timeout=5)
+        for name, keys in (("from_bytes", KeyRegistry.from_bytes(client.keys(), accept_signers=None)),
+                           ("constructor", _constructed(json.loads(client.keys())))):
+            gate = Gate(client, Store(str(tmp_path / f"{name}.json"), clock=clock), approval_base_url="http://x",
+                        keys=keys, clock=clock)
+            args = arguments_object("refund-agent", f"s-{name}", ACT_TYPE, refund_args())
+            with pytest.raises(RecordInvalid) as refused:
+                st = gate.file_or_find(ACT_TYPE, args, caller="test-caller")
+                s.approve(st.request_id)
+                st = gate.read(st, args)
+                gate.execute(st, args, f"nonce-{name}")
+            assert refused.value.code == "pq_missing", (name, refused.value.code, str(refused.value))
+    finally:
+        s.stop()

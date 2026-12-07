@@ -10,7 +10,9 @@ signed records kept outside it (F1b).
 EXPORT      one account chain's stored rows, ordered by sequence: the CSV bin/export_chain.sh writes
             (header chain_scope,sequence,signature,key_id,signed_payload,receipt_hash,cosignature,
             cosignature_key_id) or JSON {"records": [row, ...]} (or a bare list), each row a four-field
-            envelope or {"record": envelope, "cosignature": envelope}. Every position is read from the
+            envelope (a member "cosignature" beside its four fields that is a four-field envelope is the row's
+            co-signature) or {"record": envelope, "cosignature": envelope} (the wrapped envelope's own such
+            member is read the same way). Every position is read from the
             SIGNED payload (in Requisition's record store signed_payload is authoritative); the
             other columns are lookup copies and are not trusted.
 --held FILE signed records kept outside the store: an envelope; {"record"|"statement"|"decision":
@@ -45,7 +47,13 @@ bytes, hash and key id match the signed cosign member) when it is EXPECTED: unde
 holds an entry whose algorithm is mldsa87 and --allow-classical-only is not given (--require-pq wins). Nothing else
 enters (not the entry's signer, status or window, not the record's instant or its own cosign claim). Other records (a
 grant, an enrolment) are reported "Ed25519 only". Whatever is expected, a record whose signed cosign.status is signed
-needs its co-signature (cosignature_stripped, cosignature_invalid, cosignature_malformed). KEY FILE FORM: every object
+needs its co-signature (cosignature_stripped, cosignature_invalid, cosignature_malformed), and a co-signature that rides
+with a record (a four-field envelope beside a bare record, inside the envelope a wrapped row holds, or beside the
+wrapper, or the CSV columns) is judged: one the signed bytes do not announce (cosign.status signed, naming its key) is
+cosignature_invalid (as the gate and bin/verify_offline.py answer one beside a wrapped record), never dropped in
+silence; one inside the wrapped envelope and a different one beside the wrapper are two, refused cosignature_invalid.
+A member "cosignature" that is not a four-field envelope is no co-signature, as every reader of these records reads
+it. KEY FILE FORM: every object
 in the key file's entries names its algorithm exactly ed25519 or mldsa87, else usage (exit 2); KEY ENTRY FORM: an
 entry's public_key_fingerprint is present and is the SHA-256 of its key's canonical bytes, else
 key_fingerprint_mismatch. THE KEY FILE IS ONE TRUST ROOT (default deny): every entry of the key file other than the
@@ -83,8 +91,10 @@ FAIL codes (each names its records; a pair names both):
   held_other_scope        a held record of another chain scope (never a silent pass)
   pq_missing              under --require-pq, an agent-tool record without a valid ML-DSA-87 signature
   cosignature_stripped, cosignature_invalid, cosignature_malformed
-                          under --require-pq, a record whose signed cosign.status is signed and whose co-signature is
-                          absent, does not cover its bytes or verify, or has no canonical base64 bytes of ML-DSA-87's size
+                          a record whose signed cosign.status is signed and whose co-signature is absent, does not
+                          cover its bytes or verify, or has no canonical base64 bytes of ML-DSA-87's size; or a
+                          co-signature beside a record whose signed bytes do not announce one, or two different
+                          co-signatures with one record (cosignature_invalid)
   signed_payload_unreadable  an export row whose signed bytes the reading rule does not read as a JSON object (a lone
                           surrogate escape, -0e5, NaN, a repeated member, nesting over 64, ...); its position is
                           not read either, so the other checks do not place it
@@ -598,18 +608,32 @@ def _is_envelope(obj):
     return isinstance(obj, dict) and all(isinstance(obj.get(k), str) for k in ENVELOPE)
 
 
+def _carried(envelope):
+    """The member "cosignature" beside a record's four fields: the co-signature (its four fields) when it is a four-field
+    envelope, else None (a member that is not one is no co-signature, as every reader of these records reads it)."""
+    cos = envelope.get("cosignature")
+    return {k: cos[k] for k in ENVELOPE} if _is_envelope(cos) else None
+
+
 def _row(obj):
     """A row/record form -> {"record", "cosignature", "displayed"} or None. "displayed" holds the record's members
-    beside its four envelope fields, as the export displays them (DISPLAY-EVERY-PATH: each is compared below)."""
+    beside its four envelope fields, as the export displays them (DISPLAY-EVERY-PATH: each is compared below).
+    ONE RECORD, ONE ANSWER: a co-signature beside the four fields of the record's own envelope (a bare row, or the
+    envelope a wrapped row holds) is the row's co-signature, as one beside a wrapped record is (judged in Item._pq);
+    a member there that is not a four-field envelope is none. A co-signature inside the wrapped envelope and a
+    different one beside the wrapper are two: the row carries "cosignature_conflict" and is refused (never one of
+    them judged in silence); the same bytes in both are one."""
     if _is_envelope(obj):
-        return {"record": {k: obj[k] for k in ENVELOPE}, "cosignature": None, "displayed": _displayed(obj)}
+        return {"record": {k: obj[k] for k in ENVELOPE}, "cosignature": _carried(obj), "displayed": _displayed(obj)}
     if isinstance(obj, dict):
         for name in ("record", "statement", "decision"):
             if _is_envelope(obj.get(name)):
-                cos = obj.get("cosignature")
-                return {"record": {k: obj[name][k] for k in ENVELOPE},
-                        "cosignature": {k: cos[k] for k in ENVELOPE} if _is_envelope(cos) else None,
-                        "displayed": _displayed(obj[name])}
+                inside, beside = _carried(obj[name]), _carried(obj)
+                row = {"record": {k: obj[name][k] for k in ENVELOPE}, "cosignature": beside or inside,
+                       "displayed": _displayed(obj[name])}
+                if inside is not None and beside is not None and inside != beside:
+                    row["cosignature_conflict"] = True
+                return row
     return None
 
 
@@ -710,6 +734,7 @@ class Item:
 
     def __init__(self, row, source, verifiers, expected):
         self.record, self.cosignature, self.source = row["record"], row["cosignature"], source
+        self.cosignature_conflict = bool(row.get("cosignature_conflict"))
         self.hash = self.record["receipt_hash"]
         self.actual_hash = hashlib.sha256(self.record["signed_payload"].encode("utf-8")).hexdigest()
         self.scope = self.sequence = self.previous_hash = None
@@ -752,6 +777,20 @@ class Item:
         self.pq, self.pq_why = self._pq(verifiers, expected) if self.valid else (None, None)
 
     def _pq(self, verifiers, expected):
+        if self.cosignature_conflict:
+            self.pq_code = "cosignature_invalid"
+            return False, ("two co-signatures ride with the record, one inside its envelope and another beside it: "
+                           "which one is meant is not read")
+        if self.cosignature is not None:
+            # A CO-SIGNATURE BESIDE THE RECORD IS JUDGED, whatever is expected and whatever the record's own algorithm:
+            # one the signed bytes do not announce (cosign.status signed, naming its key) is refused as the gate and
+            # bin/verify_offline.py refuse it, never dropped in silence
+            status = self.cosign.get("status") if self.cosign is not None else None
+            if status != "signed":
+                self.pq_code = "cosignature_invalid"
+                return False, ("a co-signature is beside the record and its signed bytes do not announce one (signed "
+                               "cosign.status %r)" % (status,))
+            return self._cosignature(verifiers)
         if self.algorithm == "mldsa87":
             return True, None
         if not self.binds_act:
@@ -761,10 +800,16 @@ class Item:
             if not expected:
                 return None, None
             return False, "the signed cosign.status is %r: Ed25519 only" % status
-        cos = self.cosignature
-        if cos is None:
+        if self.cosignature is None:
             self.pq_code = "cosignature_stripped"
             return False, "the signed cosign.status is 'signed' but no co-signature came with the record (stripped)"
+        return self._cosignature(verifiers)
+
+    def _cosignature(self, verifiers):
+        """The co-signature beside a record whose signed cosign.status is signed: (True, None) when it covers the
+        record's bytes, carries the signed cosign.key_id and verifies under that mldsa87 key; else (False, why), with
+        pq_code cosignature_invalid or cosignature_malformed."""
+        cos = self.cosignature
         self.pq_code = "cosignature_invalid"
         if cos["signed_payload"] != self.record["signed_payload"] or cos["receipt_hash"] != self.record["receipt_hash"]:
             return False, "the co-signature does not cover the record's own bytes"

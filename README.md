@@ -47,7 +47,7 @@ The package is `requisition_aws`; its one dependency outside the standard librar
 carries the vendored ML-DSA verifier (`bin/vendor/mldsa.py`) inside the package. From PyPI:
 
 ```sh
-python3 -m pip install requisition-aws==0.3.0
+python3 -m pip install requisition-aws==0.4.0
 ```
 
 On a machine without network access, use the release's offline bundle: the wheel, the wheel of every dependency,
@@ -62,7 +62,12 @@ pip installs only files whose SHA-256 is listed, and `--no-index` keeps it off t
 says how to check the bundle itself before installing. The scripts in `bin/` and `demo/` are not in the wheel; they
 are in the source archive and in this repository.
 
-### The offline verifiers' answers (0.3.0)
+### The offline verifiers' answers (0.4.0)
+
+Records of version 1 (ML-DSA-87 and ECDSA P-384 signature lines, judged under `--floor nss` or `--floor commercial`)
+and the cutover instant `--pq-required-from` are read by the offline verifier kit's receipt verifier from its release
+0.4.0 (`verifier/verify_receipt.py`); its release 0.3.0 answers usage (exit 2) on a record of version 1. The verifiers
+of this package do not read records of version 1 in release 0.4.0.
 
 One default accept set: `bin/verify_offline.py`, `bin/verify_chain.py`, `bin/lab-verify` and `KeyRegistry` (its
 constructor, `from_bytes` and `from_file`, as `from_env` already did) accept the signer `kms` alone unless they are
@@ -72,6 +77,14 @@ pass under a key that is not a lab KMS key is a lab pass, never exit 0: `bin/ver
 `bin/verify_chain.py` exit 8 ending `verdict_code: lab_dev_key`, and `KeyRegistry.judge` and the gate's `Decision` and
 `Sanction` carry `lab` true. No flag of any of these verifiers lifts a refusal it makes for a stripped co-signature;
 `--allow-classical-only` lifts the post-quantum expectation only.
+
+One record, one answer: the gate, `bin/verify_offline.py` and `bin/verify_chain.py` read a record's co-signature by
+one rule (`requisition_aws.gate.cosignature_of`; `gate.read_record_file` reads a record file's bytes by it). A member
+`cosignature` beside the four fields of the record's own envelope is its co-signature when it is a four-field envelope
+itself; otherwise the one beside the record (a `/v1` answer's member) is. A value that is not a four-field envelope of
+text members (null, `false`, `""`, `[]`, `{}`, a partial envelope) is no co-signature, wherever it sits. One inside the
+envelope and a different one beside it are two: the gate refuses them `cosignature_invalid` (the CLIs as their help
+says); the same one in both places is one.
 
 `bin/verify_offline.py` exits 0 PASS when every key that signed is a lab KMS key, and 8 for the same pass under a
 key that is not (a LAB PASS, ending `verdict_code: lab_dev_key`, the status bin/lab-verify gives its own: a
@@ -150,7 +163,10 @@ Preconditions, on the Requisition server the demo talks to (`REQUISITION_URL`):
 1. `payments.refund_send` is registered from Requisition's demo seed file, the set `aws_demo` (this repository's
    copy of it is `tests/fixtures/seed/aws_demo.v1.json`).
 2. A caller grant covers that act type at class `high` or above, with scope `propose_execute`.
-3. You have that grant's credential and principal.
+3. You have that grant's credential and principal. The credential is read in Requisition's form only
+   (`rqc_<16 hex>_<64 hex>_<8 hex>`, lower-case hex, nothing before or after it, a trailing newline included): the
+   `Client` refuses any other value when it is built or its credential replaced, the interceptor's re-read and the
+   Lambda entry refuse it too, and every such refusal names the form, never the value.
 
 ```sh
 cd requisition-aws
@@ -250,7 +266,7 @@ The tool runs **only** on a checked allow, before its `exec_not_after`, and **at
 | `REQUISITION_TARGET_CALLER_HEADER` | Default `X-Requisition-Caller`, an HTTP header name. An allowed `tools/call` passed on carries this header set to the interceptor's caller key (overwriting any value the client sent; a client value is never passed on), for the target's `REQUISITION_CALLER_HEADER`. The target does not verify it: it can trust it only when it accepts traffic solely from the gateway and the gateway's interceptor sets it. Neither is measured live. |
 | `REQUISITION_ALLOW_LEGACY_SESSION_CALLER` | `1` or `0`; unset means `0`. **Required to start with `legacy_session`** (and, on the target, to start without `REQUISITION_CALLER_HEADER`). The `Mcp-Session-Id` text is not a caller identity: a second caller sending the first caller's text spends the first caller's approval. With `1` it starts and logs `UNVERIFIED CALLER` at WARNING on every start. |
 | `REQUISITION_SEED` | The lab seed file holding each act type's `display_schema`. |
-| `REQUISITION_STORE` | The idempotency store path. |
+| `REQUISITION_STORE` | The idempotency store path, in a folder of this account that no other account may write (refused otherwise). |
 | `REQUISITION_ALLOW_SINGLE_INSTANCE_STORE` | **Required to start today, on the interceptor and on the target**: exactly `1`. The store is one local file, seen by one instance (a Lambda execution environment, a Runtime microVM), and this package has no shared conditional-write store. Unset or `0`, the entry point refuses to start (the Lambda refuses every call). `1` is for a local run or a demo, where one instance runs; it is logged at WARNING on every start. With several instances an approval still runs the tool at most once, but a retry that reaches another instance is refused there and needs a new approval, and the rollback memory (F1) is per instance. |
 | `REQUISITION_STORE_BACKEND` | The store's kind. `file` is the default and the only one built; any other value refuses to start. A shared backend would be added here (`requisition_aws/store.py`, `BACKENDS`) and would start without the opt-in above. |
 | `REQUISITION_AGENT` | The `agent` member of the arguments object. |
@@ -258,7 +274,8 @@ The tool runs **only** on a checked allow, before its `exec_not_after`, and **at
 | `REQUISITION_KEYS_FILE` | **Required.** The pinned lab key file. Without it the handler refuses every call. Every statement and decision signature is checked against it, and an allow whose signature was not checked is never passed through. |
 | `REQUISITION_REQUIRE_PQ` | Default `1`: every record must carry an ML-DSA-87 signature checked here (the record's own, or its co-signature). Set `0` only against a server without co-signatures. |
 | `REQUISITION_ALLOW_CLASSICAL_ONLY` | `1` or `0`; unset means `0`. `1` lifts the post-quantum policy of the evaluation environment's pinned key file. |
-| `REQUISITION_ALLOW_PLAINTEXT_PRIVATE` | `1` or `0`; unset means `0`. `1` allows `http://` to a private or link-local IP literal (the VPC case). Otherwise `REQUISITION_URL` must be `https`, unless the host is loopback. |
+| `REQUISITION_ALLOW_PLAINTEXT_PRIVATE` | `1` or `0`; unset means `0`. `1` allows `http://` to an IP literal in 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, fc00::/7 or fe80::/10 (the VPC case). Otherwise `REQUISITION_URL` must be `https`, unless the host is loopback (`localhost`, 127.0.0.0/8, `::1`). Every other address is refused, with or without the switch: a host name other than `localhost`, `0.0.0.0` and `::`, IPv4-mapped IPv6, the NAT64 prefixes, and the shared, documentation, reserved and multicast ranges. The list is requisition-ts's too (`tests/vectors/plaintext_hosts_vectors.v1.json`, the same file in both). |
+| `REQUISITION_CA_FILE` | Optional: a PEM file, the only trust anchors of an `https` `REQUISITION_URL`. Unset, the client trusts the system store at the paths this Python's OpenSSL was built with (the OpenSSL CA file and CA directory that `ssl.get_default_verify_paths()` reports; the Windows store on Windows). `SSL_CERT_FILE` and `SSL_CERT_DIR` change nothing, and neither does `PYTHONHTTPSVERIFY`. Set and empty, or naming a file that cannot be read, refuses to start. |
 | `REQUISITION_TIMEOUT`, `REQUISITION_KEYS_MAX_AGE_SECONDS`, `REQUISITION_CRED_REREAD_SECONDS` | Seconds, written in decimal digits with an optional fraction (`5`, `0.5`), above zero and at most 86400 (one day). Unset means 5, 300 and 60. |
 | `REQUISITION_PRINCIPAL_EXPECTED` | **Required by the deployed Lambda entry** (`deploy/lambda/interceptor_entry.py`): the principal id the caller secret must name, `rqp_` and 32 lower-case hex digits. Unset, empty or in any other form, every request is refused before the secret is read. A stack template must pass a principal id here: an empty default refuses every call. |
 
@@ -297,9 +314,21 @@ deployment on the default (`sigv4`) may refuse every `tools/call` with `caller_i
 safety). The 0.2.0 default `legacy_session` let one caller spend another's approval and now starts only
 acknowledged.
 
-Methods are denied by default. Only `initialize`, `ping`, `notifications/*`, `tools/list` and
-`server/discover` pass through. Every other method gets JSON-RPC -32601, including `resources/*`, `prompts/*`,
-`completion/complete`, `subscriptions/listen` and `logging/setLevel`.
+Methods are denied by default. Of the requests (a message with an `id`, whatever its method name), only
+`initialize`, `ping`, `tools/list` and `server/discover` pass. Every other request gets JSON-RPC -32601, including
+`resources/*`, `prompts/*`, `completion/complete`, `subscriptions/listen`, `logging/setLevel` and a request named
+`notifications/...`; an id that is not a string or an integer gets -32600. Of the notifications (no `id`), only
+`notifications/initialized` passes; every other one is dropped (answered 202 with no body, nothing proposed): a
+`tools/call` without an id, and `notifications/cancelled`, whatever `requestId` it names (the interceptor holds no
+call in flight, one invocation being one message, so no cancellation names a call of the caller's own;
+requisition-ts's proxy passes a cancellation only for a call the client has in flight through it). What passes is built by the interceptor from the
+parsed message, never the message as sent: `initialize` carries the interceptor's own `clientInfo`, no capabilities
+and a protocol version from its own list (the one asked for when listed, else `2025-11-25`); `ping` no params;
+`tools/list` a `cursor` that is a string of at most 1,024 UTF-8 bytes; `server/discover` nothing of the caller's;
+`tools/list` and `server/discover` carry the protocol version `_meta` member from the declared
+`MCP-Protocol-Version` header (as an approved call does). No other
+member, `params` entry or `_meta` key of the caller reaches the Gateway. Whether the Gateway answers its client 202
+for a dropped notification, as the interceptor's answer says, is not measured.
 
 Each method on it is one an agent needs in order to call a
 gated tool, and none of them reaches an effect. The cost: a 2026-07-28 client cannot subscribe to `list_changed`

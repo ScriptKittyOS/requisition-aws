@@ -6,10 +6,13 @@
     python3 conformance_run.py --corpus DIR --out DIR [--class C1[,C4...]]
         [--receipt VERIFY_RECEIPT_PY] [--lab LAB_VERIFY [--lab-helper RELPATH]]
         [--offline VERIFY_OFFLINE_PY --offline-lab LAB_VERIFY] [--chain VERIFY_CHAIN_PY] [--record-aws AWS_ROOT]
-        [--kit KIT_DIR]
+        [--kit KIT_DIR] [--without mldsa87]
 
 A --receipt that is not a .py file is run as a program itself (the Hex package's escript). --kit runs the `kit` rows:
 the kit's script named by the row, in a copy of the kit's files with the row's change made (pass: exit 0).
+--without mldsa87 says the --receipt verifier's runtime cannot check an ML-DSA-87 signature (an Erlang/OTP without it):
+a row that names mldsa87 in `needs` must then answer usage, mldsa87_unavailable_in_runtime (nothing judged), and every
+other row as cases.json says. Without it, every row answers as cases.json says.
 
 The corpus is the folder of cases.json, MANIFEST.sha256 and cases/ (its README states the format). Each surface given
 runs EVERY row of that surface (only the rows of the classes named, with --class); a surface not given runs none.
@@ -40,7 +43,9 @@ PY = sys.executable
 # the one exit table (verify_receipt, lab-verify, verify_offline, verify_chain)
 LAB_PASS = {"lab_dev_key": 8, "lab_kms_key": 8, "lab_recorded_no_authority": 0}
 ACCUSE = {"signature_malformed", "signature_invalid", "signature_non_canonical", "receipt_hash_missing",
-          "receipt_hash_mismatch", "displayed_field_mismatch", "receipt_malformed", "key_id_mismatch"}
+          "receipt_hash_mismatch", "displayed_field_mismatch", "receipt_malformed", "key_id_mismatch",
+          # a record of version 1 (VERDICTS.md)
+          "envelope_malformed", "line_algorithm_mismatch", "signed_bytes_over_bound"}
 LAB_TRUST = {"lab_helper_hash_mismatch", "lab_record_family_unsupported", "lab_key_revoked",
              "lab_key_status_not_active", "lab_key_window_unreadable", "lab_signed_instant_unreadable",
              "lab_key_not_valid_at_signing", "lab_signer_not_accepted", "lab_key_not_prime_order",
@@ -265,10 +270,12 @@ def run_cli(argv):
 
 
 def record_judge(aws_root, corpus, row):
-    """The requisition-aws gate's record path over one `record` row: (answer, code, detail). The record file and
-    the key file are read as the gate reads a /v1 answer and its pinned key file (client.loads_strict,
-    KeyRegistry.from_bytes); the record checks are the gate's own (gate._signed, the binding of _check_decision,
-    KeyRegistry.check, Gate._cosigned)."""
+    """The requisition-aws gate's record path over one `record` row: (answer, code, detail). The record file's BYTES
+    go to the library's own reader (gate.read_record_file: the reading rule, the record and its one co-signature by ONE
+    RECORD, ONE ANSWER); this runner reads no member of the record file, so a library without a rule of the corpus
+    fails its rows, and a library without the reader answers every record row usage. The key file is read as the gate
+    reads its pinned key file (KeyRegistry.from_bytes); the record checks are the gate's own (gate._signed, the binding
+    of _check_decision, KeyRegistry.check, Gate._cosigned)."""
     if aws_root not in sys.path:
         sys.path.insert(0, aws_root)
     from requisition_aws import canonical, gate
@@ -278,12 +285,19 @@ def record_judge(aws_root, corpus, row):
     i, opts = row["inputs"], row.get("options") or {}
     try:
         with open(corpus.path(row, i["record"]), "rb") as handle:
-            record = loads_strict(handle.read())
+            record_bytes = handle.read()
         with open(os.path.join(corpus.root, "cases", "args.json"), "rb") as handle:
             args = loads_strict(handle.read())
         with open(corpus.path(row, i["keys"]), "rb") as handle:
             key_bytes = handle.read()
     except (OSError, ValueError) as error:
+        return "usage", None, "input not read: %s" % error
+    reader = getattr(gate, "read_record_file", None)
+    if reader is None:
+        return "usage", None, "the library has no record file reader (requisition_aws.gate.read_record_file)"
+    try:
+        envelope, cosignature = reader(record_bytes)
+    except ValueError as error:  # the reading rule, or two co-signatures for one record
         return "usage", None, "input not read: %s" % error
     # the row's accepted signers: absent, the constructor's default (kms alone); "any", every signer; else the labels
     accept = opts.get("acceptSigners")
@@ -292,10 +306,7 @@ def record_judge(aws_root, corpus, row):
                 else KeyRegistry.from_bytes(key_bytes, accept_signers=None if accept == "any" else accept))
     except KeyError_ as error:
         return "usage", getattr(error, "code", None), "key file not read: %s" % error
-    if isinstance(record, dict) and "decision" in record:
-        envelope, answer = record["decision"], {"cosignature": record.get("cosignature")}
-    else:
-        envelope, answer = record, {}
+    answer = {} if cosignature is None else {"cosignature": cosignature}
     act_type = row.get("expect_act_type", "payments.refund_send")
     try:
         want = canonical.act_hash(act_type, args)
@@ -327,7 +338,7 @@ def record_judge(aws_root, corpus, row):
 def main(argv):
     opts, given, index = {"lab-helper": "../bench/holytrinity-v2/verifier/verify_receipt.py"}, set(), 0
     names = ("--corpus", "--out", "--class", "--receipt", "--lab", "--lab-helper", "--offline", "--offline-lab",
-             "--chain", "--record-aws", "--kit")
+             "--chain", "--record-aws", "--kit", "--without")
     while index < len(argv):
         if argv[index] in names and index + 1 < len(argv) and argv[index] not in given:
             given.add(argv[index])
@@ -342,6 +353,9 @@ def main(argv):
         return 2
     surfaces = [s for s, flag in (("receipt", "receipt"), ("lab", "lab"), ("offline", "offline"), ("chain", "chain"),
                                   ("record", "record-aws"), ("kit", "kit")) if flag in opts]
+    if opts.get("without", "mldsa87") != "mldsa87":
+        print("usage: --without names mldsa87, the one primitive a runtime may lack", file=sys.stderr)
+        return 2
     classes = set(opts["class"].split(",")) if "class" in opts else None
     corpus = Corpus(opts["corpus"])
     bad = corpus.check_manifest()
@@ -383,6 +397,8 @@ def main(argv):
                     got = json.load(handle)
             held = "ok" if got == row["held_after"] else "WRONG(%s)" % json.dumps(got, sort_keys=True)
         want = row["expect"]
+        if "without" in opts and row["surface"] == "receipt" and "mldsa87" in row.get("needs", ()):
+            want = {"answer": "usage", "code": "mldsa87_unavailable_in_runtime"}
         green = (answer == want["answer"] and exit_ok and held in ("-", "ok")
                  and (answer not in ("refuse", "usage") or same_code(table, row["surface"], answer, want["code"], code))
                  and (want["code"] is None or same_code(table, row["surface"], answer, want["code"], code))

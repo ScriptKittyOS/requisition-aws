@@ -63,6 +63,13 @@ What is checked, against Requisition's own record shapes:
   that key's mldsa87 entry. A record whose signed ``cosign.status`` is ``signed`` but which arrives
   without the co-signature was stripped: refused. With ``require_pq`` a record with no checked
   ML-DSA-87 signature (``cosign`` absent, ``seat_absent`` or ``signed_bytes_over_bound``) is refused.
+  ONE RECORD, ONE ANSWER (``cosignature_of``, the one reading of a record's co-signature here, in
+  ``read_record_file`` and in bin/verify_offline.py and bin/verify_chain.py): a member ``cosignature`` beside the
+  four fields of the record's own envelope is the record's co-signature when it is a four-field envelope itself;
+  otherwise the answer's member beside the record is. A value that is not a four-field envelope of text members
+  (None, False, "", [], {}, a partial envelope) is no co-signature, wherever it sits. One inside the envelope and a
+  DIFFERENT one beside it are two: which is meant is not read (refused ``cosignature_invalid``); the same one in
+  both places is one.
 
 THE CALLER: the proposal store is keyed on (the caller, ``act_hash``), never on ``act_hash``
 alone (``proposal_key``). Every form passes the caller it verified (the interceptor its caller key, the target its
@@ -197,6 +204,7 @@ class Decision:
     signature_checked: bool
     metadata: dict = field(default_factory=dict)
     pq_checked: bool = False  # an ML-DSA-87 signature (primary or co-signature) checked here
+    cosignature: dict | None = None  # the decision's one co-signature (ONE RECORD, ONE ANSWER: ``cosignature_of``)
     # the server's release of this answer (its release members). For an allow both were validated: release_id is
     # the signed subject_id, first_release is the answer's ``replayed`` being exactly ``false``. Neither is what
     # lets a form act: ``Gate.claim`` asks the STORE whether it holds the release (``Gate.release_held``).
@@ -295,6 +303,49 @@ def _tagged(value: Any):
     if isinstance(value, dict):
         return ("object", sorted((k, _tagged(v)) for k, v in value.items()))
     return ("other", repr(value))
+
+
+def _is_envelope(value: Any) -> bool:
+    return isinstance(value, dict) and all(isinstance(value.get(k), str) for k in ENVELOPE)
+
+
+class CosignatureAmbiguous(ValueError):
+    """Two different co-signatures for one record (ONE RECORD, ONE ANSWER, the module docstring): which one is meant
+    is not read."""
+
+
+def cosignature_of(record: Any, beside: Any = None) -> dict | None:
+    """ONE RECORD, ONE ANSWER (the module docstring): the one co-signature of ``record`` (whatever it is) given
+    ``beside``, the value that came beside it; None when there is none. Raises CosignatureAmbiguous for two
+    different ones (the same one in both places, by type and value, is one)."""
+    inside = record.get("cosignature") if isinstance(record, dict) and _is_envelope(record.get("cosignature")) else None
+    other = beside if _is_envelope(beside) else None
+    if inside is None:
+        return other
+    if other is None or _tagged(other) == _tagged(inside):
+        return inside
+    raise CosignatureAmbiguous("the record carries a co-signature inside its own four fields and two co-signatures in "
+                               "all: which one is meant is not read")
+
+
+def read_record_file(data: bytes) -> tuple[Any, dict | None]:
+    """A record file's bytes, read by the reading rule (``client.loads_strict``): the bare record, or the
+    ``{"decision": record, "cosignature": ...}`` form of a /v1 answer. Returns (the record, its one co-signature by
+    ``cosignature_of``). Raises ValueError (the reading rule) and CosignatureAmbiguous (a ValueError)."""
+    file = loads_strict(data)
+    wrapped = isinstance(file, dict) and "decision" in file
+    record = file["decision"] if wrapped else file
+    return record, cosignature_of(record, file.get("cosignature") if wrapped else None)
+
+
+def _answer_cosignature(answer: dict, envelope: Any) -> dict | None:
+    """``cosignature_of`` for a /v1 answer and the record it wraps; two different ones are refused (RecordInvalid,
+    ``cosignature_invalid``)."""
+    try:
+        return cosignature_of(envelope, answer.get("cosignature"))
+    except CosignatureAmbiguous:
+        raise RecordInvalid("the answer carries two co-signatures for one record (one inside its four fields, another "
+                            "beside it): which one is meant is not read", "cosignature_invalid") from None
 
 
 def _signed(envelope: Any) -> dict:
@@ -480,7 +531,7 @@ class Gate:
             pq_checked = self._cosigned(answer, envelope, md)
             self._remember(envelope)
             sanction.lab = self._lab(answer, envelope, pq_checked)
-            sanction.cosignature = answer.get("cosignature")
+            sanction.cosignature = _answer_cosignature(answer, envelope)
             sanction.statement_id = envelope["receipt_hash"]
             sanction.statement = envelope
             sanction.approval_id = md.get("approval_request_id")
@@ -584,6 +635,7 @@ class Gate:
             signature_checked=checked,
             metadata=md,
             pq_checked=pq_checked,
+            cosignature=_answer_cosignature(response, envelope),
             release_id=release_id,
             first_release=first_release,
             lab=checked and self._lab(response, envelope, pq_checked),
@@ -663,7 +715,11 @@ class Gate:
             return "not recorded: the outcome record carries no chain position"
         if not admission.admitted:
             return f"not recorded: {admission.code} (evidence kept)"
-        self.outcome_records.append({"record": record, "cosignature": answer.get("cosignature"),
+        try:
+            cosignature = cosignature_of(record, answer.get("cosignature"))
+        except CosignatureAmbiguous:
+            return "not recorded: the answer carries two co-signatures for the outcome record"
+        self.outcome_records.append({"record": record, "cosignature": cosignature,
                                      "statement_id": decision.statement_id})
         return "recorded"
 
@@ -672,22 +728,20 @@ class Gate:
         own, or its co-signature). Raises RecordInvalid on any co-signature defect, a stripped
         co-signature, or (``require_pq``) no ML-DSA-87 signature at all."""
         primary_pq = self.keys is not None and self.keys.algorithm(envelope["key_id"]) == "mldsa87"
-        cos = answer.get("cosignature")
+        # ONE RECORD, ONE ANSWER (cosignature_of): a value that is not a four-field envelope of text members (null,
+        # empty, another type) is none, so the record that says it is co-signed and carries such a value was stripped
+        cos = _answer_cosignature(answer, envelope)
         cosign = md.get("cosign")
         status = cosign.get("status") if isinstance(cosign, dict) else None
-        # a co-signature that is not a four-field envelope of text members (null, empty, another type) is none: the record
-        # that says it is co-signed and carries such a value was stripped, as one that carries no member
-        if status == "signed" and not (isinstance(cos, dict) and all(isinstance(cos.get(k), str) for k in ENVELOPE)):
-            raise RecordInvalid("the record says it is co-signed (cosign.status signed) but no co-signature came: stripped",
-                                "cosignature_stripped")
         if cos is None:
+            if status == "signed":
+                raise RecordInvalid("the record says it is co-signed (cosign.status signed) but no co-signature came: "
+                                    "stripped", "cosignature_stripped")
             if not primary_pq and (self.require_pq or self._pq_by_policy(envelope)):
                 raise RecordInvalid(f"no ML-DSA-87 signature: cosign.status is {status or 'absent'} (post-quantum required"
                                     + ("" if self.require_pq else " by the pinned key file: it holds an ML-DSA-87 key of this signer") + ")",
                                     "pq_missing")
             return primary_pq
-        if not isinstance(cos, dict) or not all(isinstance(cos.get(k), str) for k in ENVELOPE):
-            raise RecordInvalid("the co-signature is not a four-field envelope", "cosignature_malformed")
         if cos["signed_payload"] != envelope["signed_payload"] or cos["receipt_hash"] != envelope["receipt_hash"]:
             raise RecordInvalid("the co-signature does not cover the record's own bytes", "cosignature_invalid")
         if status != "signed" or cos["key_id"] != cosign.get("key_id"):
@@ -708,8 +762,8 @@ class Gate:
         says signer kms. A lab pass is never a trust root."""
         if self.keys is None:
             return False
-        cos = answer.get("cosignature")
-        cosigned = pq_checked and isinstance(cos, dict) and self.keys.algorithm(envelope["key_id"]) != "mldsa87"
+        cos = _answer_cosignature(answer, envelope)
+        cosigned = pq_checked and cos is not None and self.keys.algorithm(envelope["key_id"]) != "mldsa87"
         return self.keys.is_lab_record(envelope) or (cosigned and self.keys.is_lab_key(cos["key_id"]))
 
     def _pq_by_policy(self, envelope: dict) -> bool:

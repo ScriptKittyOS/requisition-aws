@@ -1,0 +1,9 @@
+{
+  "format": "requisition-release-tag/v1",
+  "tag": "v1.0.0",
+  "tag_object": "0000000000000000000000000000000000000000",
+  "tag_object_sha384": "d87df652421d2adceaa18ee16585e97f8f2e0e055e8f27a6035fdcb34df63477142c05b050aebf2b1b464bf110ebab18",
+  "commit": "8abe87179887b8ec00b338510ca6e39cc2c7009e",
+  "tree": "39e375a2f210a963866089f50ec88b6a721e604d",
+  "tree_sha384": "58d65887ea154ae881333492edaaf26000cfcc138812c5a1ba3e54a31316459d7633acffe3de45dc46cd15522faaa036"
+}

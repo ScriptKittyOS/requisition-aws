@@ -22,6 +22,18 @@ not checked. In short:
 2. a checkpoint larger than the tree size you hold is consistent with your tree (an RFC 9162 consistency proof);
 3. a checkpoint smaller than the tree size you hold, or of that size with another root, is refused.
 
+In the evaluation environment a checkpoint of log version 1 (ML-DSA-87 over the root of the SHA-384 tree) is judged
+under your policy's log keys of its own version, so a policy that names both the log's Ed25519 key and its key of
+version 1 passes a checkpoint of version 0 of the evaluation environment that the Ed25519 key alone signed; to have
+the ML-DSA-87 line decide, name the key of version 1 alone. `verify_receipt.py` checks the ML-DSA-87 line of a
+checkpoint of the evaluation environment with the file it vendors beside it (`vendor/mldsa.py`), so give
+`--lab-verify` a `lab-verify` whose tree carries that file: Requisition's `bin/lab-verify`, or the offline-verifier
+kit's `verifier/lab-verify`.
+Without that file a checkpoint of version 1 of the evaluation environment is not judged: `verify_receipt.py` answers
+a usage error, exit 2, `mldsa87_unavailable_in_runtime`. The copy of `verify_receipt.py` under
+`tests/fixtures/requisition/` carries no `vendor/mldsa.py`, and the tests here judge no checkpoint of version 1 of the
+evaluation environment.
+
 After a key change of the evaluation environment's log (`--key-transition`), when the tree size you hold is below the
 point at which the old key endorsed the new one, two consistency proofs are needed in the evaluation environment:
 `--held-to-transition-proof`, from your tree to the endorsed tree, and `--consistency-proof`, from the endorsed tree to

@@ -206,7 +206,7 @@ class RequisitionHook(HookProvider):
         except RequisitionError as error:
             self._cancel(event, f"{error}; the tool did not run (fail closed)")
         except Exception as error:  # noqa: BLE001 - anything unexpected fails closed
-            log.exception("requisition hook failed closed")
+            log.error("requisition hook failed closed: %s", type(error).__name__)  # the type only: a message may carry a secret
             self._cancel(event, f"internal error ({type(error).__name__}); the tool did not run (fail closed)")
 
     def _install(self, agent: Any) -> None:
@@ -349,7 +349,7 @@ class RequisitionHook(HookProvider):
     def _record_decision(self, args: dict, act_type: str, decision: Decision) -> None:
         self.records.append({"kind": "decision", "arguments": args, "act_type": act_type,
                              "record": decision.decision, "verdict": decision.verdict, "code": decision.code,
-                             "cosignature": decision.response.get("cosignature")})
+                             "cosignature": decision.cosignature})
 
     def _admit(self, event: BeforeToolCallEvent, statement_id: str, decision: Decision) -> None:
         if not decision.allowed:

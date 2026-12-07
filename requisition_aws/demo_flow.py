@@ -147,7 +147,7 @@ def replay_attempt(gate: Gate, hook: RequisitionHook, t: Transcript) -> dict | N
     decision = gate.execute_fresh(sanction, args, nonce)
     t.say(f"  signed verdict: {decision.verdict} {decision.code or ''} (signature checked here: {decision.signature_checked})")
     record = {"kind": "decision", "arguments": args, "act_type": act_type, "record": decision.decision,
-              "verdict": decision.verdict, "code": decision.code, "cosignature": decision.response.get("cosignature")}
+              "verdict": decision.verdict, "code": decision.code, "cosignature": decision.cosignature}
     hook.records.append(record)
     return record
 

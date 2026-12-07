@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "requisition-aws"
-version = "0.3.0"
+version = "0.4.0"
 description = "AWS demo adapters for Requisition (Strands hook, AgentCore Gateway REQUEST interceptor, offline check)."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -38,7 +38,7 @@ exclude = ["**/__pycache__"]
 
 [tool.hatch.build.targets.sdist]
 only-include = ["requisition_aws", "bin", "demo", "deploy", "tests", "pyproject.toml", "uv.lock", "README.md",
-                "LICENSE", "NOTICE", "THIRD-PARTY.md", "CHANGELOG.md", "CHECKPOINTS.md"]
+                "LICENSE", "NOTICE", "THIRD-PARTY.md", "CHANGELOG.md", "CHECKPOINTS.md", "LOCK-NOTES.md"]
 exclude = ["**/__pycache__"]
 
 [dependency-groups]

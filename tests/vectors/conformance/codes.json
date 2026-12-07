@@ -224,6 +224,14 @@
    "same_as": null
   },
   {
+   "code": "envelope_malformed",
+   "meaning": "a record of version 1 whose envelope is not of its form (signed_payload text, receipt_hash text, signatures a list of lines each with a text key_id, algorithm and signature; no member signature or key_id beside them)",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
    "code": "equivocation",
    "meaning": "two valid signed records at one position",
    "printed_by": [
@@ -252,6 +260,22 @@
    "meaning": "the export ends before a held record's sequence",
    "printed_by": [
     "chain"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "floor_missing",
+   "meaning": "usage: a record of version 1 given with no --floor: nothing was judged",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "floor_unknown",
+   "meaning": "usage: the --floor given is neither nss nor commercial: nothing was judged",
+   "printed_by": [
+    "receipt"
    ],
    "same_as": null
   },
@@ -290,6 +314,14 @@
    "meaning": "lab-verify answered a pass code with another exit status, or with no code",
    "printed_by": [
     "offline"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "key_algorithm_not_v1",
+   "meaning": "a signature line names an Ed25519 key: no Ed25519 key signs a record of version 1",
+   "printed_by": [
+    "receipt"
    ],
    "same_as": null
   },
@@ -344,7 +376,7 @@
   },
   {
    "code": "key_fingerprint_mismatch",
-   "meaning": "the entry's public_key_fingerprint is absent or not the SHA-256 of its canonical public_key bytes",
+   "meaning": "the entry's public_key_fingerprint is absent or not the SHA-256 of its canonical public_key bytes (a key of a record of version 1: not the SHA-384)",
    "printed_by": [
     "aws_lib",
     "chain",
@@ -390,6 +422,7 @@
     "aws_lib",
     "chain",
     "offline",
+    "receipt",
     "ts_lib"
    ],
    "same_as": null
@@ -412,6 +445,7 @@
     "aws_lib",
     "chain",
     "offline",
+    "receipt",
     "ts_lib"
    ],
    "same_as": null
@@ -431,6 +465,7 @@
     "aws_lib",
     "chain",
     "offline",
+    "receipt",
     "ts_lib"
    ],
    "same_as": null
@@ -452,12 +487,21 @@
    "same_as": null
   },
   {
+   "code": "key_verification_ended",
+   "meaning": "the key rule of version 1: the instant of verification is at or after the key's verify_until",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
    "code": "key_window_unreadable",
    "meaning": "the key rule: the entry's window is not read",
    "printed_by": [
     "aws_lib",
     "chain",
     "offline",
+    "receipt",
     "ts_lib"
    ],
    "same_as": null
@@ -777,10 +821,34 @@
    "same_as": "verifier_unavailable"
   },
   {
+   "code": "line_algorithm_mismatch",
+   "meaning": "a signature line's algorithm is not the algorithm of the key it names",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "line_algorithm_unknown",
+   "meaning": "a signature line under a key the key file names carries an algorithm the verifier does not know",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
    "code": "link_broken",
    "meaning": "a row's signed previous_hash is not the SHA-256 of the row before it",
    "printed_by": [
     "chain"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "mldsa87_unavailable_in_runtime",
+   "meaning": "usage: the verdict needs an ML-DSA-87 signature checked and this runtime cannot check one (the Elixir receipt verifier on an Erlang/OTP without ML-DSA-87; the Python one when its pinned ML-DSA file is absent or changed): nothing was judged",
+   "printed_by": [
+    "receipt"
    ],
    "same_as": null
   },
@@ -797,8 +865,16 @@
    "same_as": null
   },
   {
+   "code": "public_key_malformed",
+   "meaning": "a key of version 1 is not of its algorithm's form (ML-DSA-87: 2,592 bytes; ECDSA P-384: the 97 bytes 0x04 || X || Y of a point on the curve)",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
    "code": "receipt_hash_mismatch",
-   "meaning": "receipt_hash is not the SHA-256 of signed_payload",
+   "meaning": "receipt_hash is not the SHA-256 of signed_payload (a record of version 1: not the SHA-384)",
    "printed_by": [
     "aws_lib",
     "offline",
@@ -878,6 +954,14 @@
    "same_as": null
   },
   {
+   "code": "required_line_missing",
+   "meaning": "the floor's required lines are not all present and valid (nss: ML-DSA-87; commercial: ML-DSA-87 and ECDSA P-384)",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
    "code": "sequence_duplicate",
    "meaning": "two rows at one sequence",
    "printed_by": [
@@ -918,12 +1002,21 @@
    "same_as": null
   },
   {
+   "code": "signed_bytes_over_bound",
+   "meaning": "the signed bytes of a record of version 1 are over 4,096 bytes",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
    "code": "signed_instant_unreadable",
    "meaning": "the key rule: the signed occurred_at is absent or not of instant form",
    "printed_by": [
     "aws_lib",
     "chain",
     "offline",
+    "receipt",
     "ts_lib"
    ],
    "same_as": null

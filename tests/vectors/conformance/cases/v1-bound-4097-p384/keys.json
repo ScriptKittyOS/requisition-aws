@@ -1,0 +1,16 @@
+{
+ "entries": [
+  {
+   "algorithm": "ecdsa_p384",
+   "key_id": "corpus_v1_p384_1",
+   "public_key": "BFIFNPU2vx7M55f0Q/+4CLp7w+eFtU6BmjUMZg4HwXEY+BiHAbhXYhBAlrDkpugu3S++dHTU/R9TXkyxaSE4FVsWlG+ChQuvYE8XWJmAaCUCOn//FJDN0UhV0RHshsEO7g==",
+   "public_key_fingerprint": "08f75157baff93f6486cdadde7961c35ed352d6d0b449427c194df5b9bc4ae802870fe9b8b88e370d32960c40344d083",
+   "sign_until": null,
+   "signer": "dev",
+   "status": "active",
+   "status_changed_at": "2026-11-01T00:00:00Z",
+   "valid_from": "2026-11-01T00:00:00Z",
+   "verify_until": null
+  }
+ ]
+}

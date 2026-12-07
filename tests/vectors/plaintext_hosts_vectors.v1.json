@@ -1,0 +1,247 @@
+{
+ "schema": "requisition_plaintext_hosts_vectors.v1",
+ "rule": "Where a connector may send the bearer credential over plain http: loopback (the name localhost, 127.0.0.0/8, ::1) always; with the private opt-in also 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, fc00::/7 and fe80::/10, as IP literals only. Everything else is refused: any other name (a name can resolve anywhere), the unspecified addresses, IPv4-mapped IPv6, NAT64 prefixes (64:ff9b::/96, 64:ff9b:1::/48), and every documentation, shared, reserved, multicast or public range.",
+ "note": "ONE vector file for both connectors, requisition-aws and requisition-ts each carry these same bytes in their test vectors folder. host is a URL host name as the connector reads it (no brackets); plain is the answer without the opt-in, private the answer with it.",
+ "cases": [
+  {
+   "host": "localhost",
+   "plain": true,
+   "private": true
+  },
+  {
+   "host": "127.0.0.1",
+   "plain": true,
+   "private": true
+  },
+  {
+   "host": "127.255.255.254",
+   "plain": true,
+   "private": true
+  },
+  {
+   "host": "::1",
+   "plain": true,
+   "private": true
+  },
+  {
+   "host": "0:0:0:0:0:0:0:1",
+   "plain": true,
+   "private": true
+  },
+  {
+   "host": "10.1.2.3",
+   "plain": false,
+   "private": true
+  },
+  {
+   "host": "172.16.0.1",
+   "plain": false,
+   "private": true
+  },
+  {
+   "host": "172.31.255.255",
+   "plain": false,
+   "private": true
+  },
+  {
+   "host": "192.168.1.1",
+   "plain": false,
+   "private": true
+  },
+  {
+   "host": "169.254.169.254",
+   "plain": false,
+   "private": true
+  },
+  {
+   "host": "fc00::1",
+   "plain": false,
+   "private": true
+  },
+  {
+   "host": "fd00::1",
+   "plain": false,
+   "private": true
+  },
+  {
+   "host": "FD12:3456::1",
+   "plain": false,
+   "private": true
+  },
+  {
+   "host": "fe80::1",
+   "plain": false,
+   "private": true
+  },
+  {
+   "host": "febf::1",
+   "plain": false,
+   "private": true
+  },
+  {
+   "host": "172.32.0.1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "172.15.255.255",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "fec0::1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "fc::1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "fe8::1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "0.0.0.0",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "::",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "::ffff:127.0.0.1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "::ffff:10.0.0.1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "::ffff:192.168.1.1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "64:ff9b::808:808",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "64:ff9b::a00:1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "64:ff9b:1::808:808",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "64:ff9b:1::a00:1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "100.64.0.1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "192.0.0.1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "192.0.2.1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "198.18.0.1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "198.51.100.1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "203.0.113.1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "224.0.0.1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "240.0.0.1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "255.255.255.255",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "2001:db8::1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "2002::1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "100::1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "ff02::1",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "8.8.8.8",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "2606:4700:4700::1111",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "localhost.",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "example.internal",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "metadata.google.internal",
+   "plain": false,
+   "private": false
+  },
+  {
+   "host": "127.0.0.1.nip.io",
+   "plain": false,
+   "private": false
+  }
+ ]
+}

@@ -3,7 +3,7 @@
   "generator": "tools/gen_python_vectors.py",
   "python": "3.12.3",
   "reference": "requisition-aws",
-  "requisition_aws_tree": "addb5b6ca3c7a2e0c8b3ee6137dc6823028f2cc2",
+  "requisition_aws_tree": "4987b7c9b43d88c7e4c231029ce75f99be3fdbb4",
   "seed": 20261110,
   "unicodedata": "15.0.0"
  },

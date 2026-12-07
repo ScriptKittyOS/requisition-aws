@@ -31,11 +31,12 @@ from requisition_aws.interceptor import Interceptor
 from requisition_aws.registry import ToolRegistry
 
 from .conftest import ACT_TYPE
+from .fake_requisition import synthetic_credential
 from .test_canonical import SEED_SCHEMA
 from .test_interceptor import GATEWAY_TOOL, body_of, event, posts, with_id
 
 EXPIRED, REVOKED, UNAUTH = "caller_credential_expired", "caller_credential_revoked", "caller_unauthenticated"
-FRESH = "rqc_fresh_credential_after_remint"
+FRESH = synthetic_credential("fresh-after-remint")
 
 
 class Secret:
@@ -138,7 +139,7 @@ def test_b_a_refused_fresh_credential_fails_closed_without_a_second_retry(ric, f
     if fresh_state == "unchanged":
         secret.credential = old  # the secret was not re-minted: re-reading gives the same credential
     elif fresh_state == UNAUTH:
-        secret.credential = "rqc_unknown_to_requisition"
+        secret.credential = synthetic_credential("unknown-to-requisition")
     else:
         secret.credential = FRESH
         fake.credential_states[FRESH] = fresh_state

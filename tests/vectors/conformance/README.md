@@ -17,9 +17,10 @@ Every key in this corpus is synthetic. Each private key is derived from a public
   objects shared by many rows.
 - `codes.json`: the one table of every code these verifiers print (below).
 - `MANIFEST.sha256`: the SHA-256 of every file above. A runner refuses to give a verdict when one differs.
-- `tools/build.py` and `tools/mldsa87-sign.mjs`: the generator. `python3 -I tools/build.py --noble-dir DIR` writes
-  every file; `--check` compares and exits 1 on any difference. DIR holds `node_modules/@noble/post-quantum`
-  (version 0.7.1), used only to make the ML-DSA-87 keys and signatures; running the corpus needs neither.
+- `tools/build.py`, `tools/mldsa87-sign.mjs` and `tools/p384-sign.mjs`: the generator. `python3 -I tools/build.py
+  --noble-dir DIR` writes every file; `--check` compares and exits 1 on any difference. DIR holds
+  `node_modules/@noble/post-quantum` (version 0.7.1) and `node_modules/@noble/curves` (version 2.4.0), used only to
+  make the ML-DSA-87 and the ECDSA P-384 keys and signatures (both deterministic); running the corpus needs neither.
 
 ## A row
 
@@ -35,6 +36,7 @@ Every key in this corpus is synthetic. Each private key is derived from a public
 | `expect` | `{"answer": "pass" or "refuse" or "usage", "code": the refusal code or null}` |
 | `held_after` | where present: the held-state file's content after the run, or null for "no file" |
 | `files_of` | where present: the folder that holds the row's files, when it is not the row's id |
+| `needs` | where present: `["mldsa87"]`, the row's verdict rests on an ML-DSA-87 signature checked (below) |
 | `note` | what the row changes, in one sentence |
 
 `answer` is the verdict class: `pass`, `refuse`, `usage`, or `unchecked` (lab-verify's exit 7: an ML-DSA-87
@@ -73,12 +75,14 @@ test, and no other document defines it. The labels C9 and C12 are not used: no r
 | `C11` | a helper run without its SHA-256 checked: a verify_receipt.py planted beside lab-verify is never run |
 | `C13` | a check that cannot fail: the kit's interop script given a cases file of one line fails |
 | `C14` | an empty act type, given as the expected act or signed into the record |
+| `CUT` | the relying party's cutover instant (`--pq-required-from`): a record of version 0 signed at or after it passes only with an ML-DSA-87 co-signature that covers its signed bytes and verifies under a usable key of the key file, and `--allow-classical-only` does not lift that; one signed before it is judged as before; an instant that names no real date and time is a usage error |
 | `D` | a development key's pass: a lab pass (verify_offline exit 8, `lab_dev_key`), and a lab KMS key's pass as the control; a pass is a KMS pass only when the signed signer and every key file entry of its public key say `kms` |
 | `F` | a record of a family the lab verifiers do not read (another profile, a later receipt type): not judged, never accused |
 | `hands` | the signed hands label in its current spelling passes |
 | `K` | the envelope's key_id bound to the signed one; a key's standing judged by its public key (one public key under two ids takes the strictest standing); a key file with an entry that fails its own form refused as a whole |
-| `Q` | the post-quantum expectation and a stripped co-signature on every surface (a member `cosignature` that is not a co-signature is none), and no flag of a public verifier lifting either (`--cosignature-checked-by-caller` is no argument: usage); the stripped refusal is the last before the post-quantum expectation, so a stripped record that also fails an earlier check (its signature, its key's standing or window, the key_id binding, the reading rule, the key file's form) answers that check's code, never `cosignature_stripped` (the `q-order-` rows, each beside a control that announces no co-signature) |
+| `Q` | the post-quantum expectation and a stripped co-signature on every surface (a member `cosignature` that is not a co-signature is none); a co-signature beside the four fields of the record's own envelope, bare or inside an answer's `{decision}` form, judged as one beside the wrapped record (the `q-member-` rows), and one inside the wrapped envelope with a different one beside the wrapper refused as two (usage where a record file is read, `cosignature_invalid` on the chain); and no flag of a public verifier lifting either (`--cosignature-checked-by-caller` is no argument: usage); the stripped refusal is the last before the post-quantum expectation, so a stripped record that also fails an earlier check (its signature, its key's standing or window, the key_id binding, the reading rule, the key file's form) answers that check's code, never `cosignature_stripped` (the `q-order-` rows, each beside a control that announces no co-signature) |
 | `R` | one reading rule and one key rule on every surface: integers within +-(2^53-1), a retired key with no `valid_to`, an algorithm that is absent or not exactly `ed25519` or `mldsa87`, signed metadata that is not an object, an absent `receipt_hash` |
+| `V1` | a record of version 1 (signature lines under a floor the relying party names with `--floor`): on `nss` one ML-DSA-87 line decides alone and an ECDSA P-384 line is never looked at; on `commercial` both lines are required and both must verify; a line under a key the key file does not name is not looked at, one of an unknown algorithm under a key it names is refused; the envelope's form, its SHA-384 receipt hash, the key rule of version 1 (`sign_until`, `verify_until`, the instant of verification `--at`), the forms of each key and signature, the bound of 4,096 signed bytes; no floor, or an unknown one, is a usage error. A row that names `mldsa87` in `needs` rests on an ML-DSA-87 signature checked: a receipt verifier whose runtime cannot check one answers it usage, `mldsa87_unavailable_in_runtime` |
 | `W` | an instant that names no real date or time (in a signed `occurred_at` or a key window) is not an instant |
 
 ## Running it
@@ -108,4 +112,8 @@ A usage error that names the form of an input it read (the key file, the record 
 (`key_algorithm_unknown`, `registry_duplicate_key`, `key_config_invalid`, `key_not_prime_order`,
 `record_form_ambiguous`); an input that is not read, and a malformed call, carry no code (the rows say `null`). The Elixir receipt verifier ends its usage answer with `ed25519_unavailable_in_runtime` when its runtime refuses
 Ed25519 (an Erlang/OTP whose OpenSSL runs in FIPS mode): nothing was judged, and the Python receipt verifier, which
-needs no such runtime, never answers it. No row runs it: a runner's runtime is not an input of a row.
+needs no such runtime, never answers it. No row runs it: a runner's runtime is not an input of a row. In the same
+way a receipt verifier whose runtime cannot check an ML-DSA-87 signature (the Elixir one on an Erlang/OTP whose crypto
+has no ML-DSA-87; the Python one when its pinned `vendor/mldsa.py` is absent or changed) answers a row that names
+`mldsa87` in `needs` with usage, `mldsa87_unavailable_in_runtime` (nothing judged), and every other row as the row
+says: a runner told the runtime lacks it (`--without mldsa87`) expects that answer on those rows, and only there.

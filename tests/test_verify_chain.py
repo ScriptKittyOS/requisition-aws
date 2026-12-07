@@ -493,3 +493,176 @@ def test_export_script_refuses_a_non_account_scope_before_psql(tmp_path):
                               timeout=30)
         assert proc.returncode == 2
     assert not log.exists()
+
+
+# --- a co-signature beside a record is judged on every row form ----------------------------------------------------
+# A co-signature-shaped member (a four-field envelope of text members) beside a row's record is judged whatever the
+# form of the row (the bare envelope, the wrapped record, the CSV columns) and whatever is expected: it must cover the
+# record's bytes, the signed cosign.status must be signed and name its key, and its ML-DSA-87 signature must verify,
+# else cosignature_invalid (or cosignature_malformed), as bin/verify_offline.py and the gate answer it. A member that is
+# not a four-field envelope is no co-signature, as every reader of these records reads it (the corpus's Q rows).
+
+RIDER = {"signature": base64.b64encode(b"\0" * 16).decode(), "key_id": "nobody", "signed_payload": "not the record",
+         "receipt_hash": "0" * 64}
+
+
+def _with_rider(rows, receipt_hash, form, rider):
+    rows = [dict(r) for r in rows]
+    i = next(k for k, r in enumerate(rows) if r["record"]["receipt_hash"] == receipt_hash)
+    if form == "bare":
+        rows[i] = dict(rows[i]["record"], cosignature=rider)
+    else:
+        rows[i] = {"record": rows[i]["record"], "cosignature": rider}
+    return rows
+
+
+@pytest.mark.parametrize("cosign", [None, "seat_absent"])
+@pytest.mark.parametrize("form", ["wrapped", "bare", "csv"])
+@pytest.mark.parametrize("flags", [(), ("--allow-classical-only",), ("--require-pq",)])
+def test_a_cosignature_the_signed_bytes_do_not_announce_is_refused_on_every_row_form(clock, tmp_path, cosign, form,
+                                                                                      flags):
+    c = Chain(clock, tmp_path, cosign=cosign)
+    try:
+        rider = dict(RIDER, signed_payload=c.D["signed_payload"], receipt_hash=c.D["receipt_hash"]) \
+            if form == "csv" else RIDER
+        rows = _with_rider(rows_of(c.export), c.D["receipt_hash"], "wrapped" if form == "csv" else form, rider)
+        if form == "csv":
+            export = tmp_path / "e.csv"
+            export.write_text(to_csv(rows))
+        else:
+            export = write(tmp_path, "e.json", export_of(rows))
+        proc, report = run(tmp_path, c.fake.registry, export, [], *flags)
+        assert proc.returncode == 1 and "cosignature_invalid" in codes(report), report
+        failed = [f for f in report["failures"] if f["code"] == "cosignature_invalid"]
+        assert [f["sequence"] for f in failed] == [seq(c.D)], report
+    finally:
+        c.stop()
+
+
+def test_a_held_record_with_a_cosignature_its_signed_bytes_do_not_announce_is_refused(chain, tmp_path):
+    held = write(tmp_path, "held.json", {"decision": chain.D, "cosignature": RIDER})
+    proc, report = run(tmp_path, chain.fake.registry, write(tmp_path, "e.json", chain.export), [held],
+                       "--allow-classical-only")
+    assert proc.returncode == 1 and codes(report) == {"cosignature_invalid"}, report
+
+
+@pytest.mark.parametrize("mutate, code", [
+    (lambda cos: dict(cos, signed_payload="not the record"), "cosignature_invalid"),
+    (lambda cos: dict(cos, key_id="nobody"), "cosignature_invalid"),
+    (lambda cos: dict(cos, signature=base64.b64encode(b"\0" * 4627).decode()), "cosignature_invalid"),
+    (lambda cos: dict(cos, signature=base64.b64encode(b"\0" * 16).decode()), "cosignature_malformed"),
+])
+@pytest.mark.parametrize("flags", [(), ("--allow-classical-only",)])
+def test_a_cosignature_beside_a_bare_envelope_row_is_judged_as_beside_a_wrapped_one(clock, tmp_path, mutate, code, flags):
+    c = Chain(clock, tmp_path, cosign="signed")
+    try:
+        genuine = next(r["cosignature"] for r in rows_of(c.export) if r["record"]["receipt_hash"] == c.D["receipt_hash"])
+        good = _with_rider(rows_of(c.export), c.D["receipt_hash"], "bare", genuine)
+        proc, report = run(tmp_path, c.fake.registry, write(tmp_path, "good.json", export_of(good)), [], "--require-pq")
+        assert proc.returncode == LAB_PASS and report["result"] == "ok", report
+        for form in ("wrapped", "bare"):
+            rows = _with_rider(rows_of(c.export), c.D["receipt_hash"], form, mutate(genuine))
+            proc, report = run(tmp_path, c.fake.registry, write(tmp_path, "e.json", export_of(rows)), [], *flags)
+            assert proc.returncode == 1 and codes(report) == {code}, (form, report)
+    finally:
+        c.stop()
+
+
+@pytest.mark.parametrize("value", [None, 5, {}, "text", [], dict(RIDER, key_id=1)])
+@pytest.mark.parametrize("form", ["wrapped", "bare"])
+def test_a_member_that_is_not_a_cosignature_is_no_cosignature_on_every_row_form(chain, tmp_path, value, form):
+    """As every reader of these records reads it: the row's answer is the answer without the member."""
+    plain = run(tmp_path, chain.fake.registry, write(tmp_path, "plain.json", chain.export), [], "--allow-classical-only")
+    rows = _with_rider(rows_of(chain.export), chain.D["receipt_hash"], form, value)
+    proc, report = run(tmp_path, chain.fake.registry, write(tmp_path, "e.json", export_of(rows)), [],
+                       "--allow-classical-only")
+    assert (proc.returncode, report["result"]) == (plain[0].returncode, plain[1]["result"]), report
+
+
+# --- a co-signature inside a wrapped row's record is judged as beside it ------------------------------------------
+# ONE RECORD, ONE ANSWER: the member "cosignature" beside the four fields of the record a row wraps is read as the
+# bare envelope's member is read (a four-field envelope is the row's co-signature; anything else is none). With a
+# co-signature beside the wrapper too, two different ones are refused (which one is meant is not read); the same bytes
+# twice are one co-signature.
+
+
+def _inner(rows, receipt_hash, inner, outer=None):
+    rows = [dict(r) for r in rows]
+    i = next(k for k, r in enumerate(rows) if r["record"]["receipt_hash"] == receipt_hash)
+    rows[i] = {"record": dict(rows[i]["record"], cosignature=inner)}
+    if outer is not None:
+        rows[i]["cosignature"] = outer
+    return rows
+
+
+@pytest.mark.parametrize("cosign", [None, "seat_absent"])
+@pytest.mark.parametrize("flags", [(), ("--allow-classical-only",), ("--require-pq",)])
+def test_a_rider_inside_a_wrapped_rows_record_the_signed_bytes_do_not_announce_is_refused(clock, tmp_path, cosign,
+                                                                                         flags):
+    c = Chain(clock, tmp_path, cosign=cosign)
+    try:
+        rows = _inner(rows_of(c.export), c.D["receipt_hash"], RIDER)
+        proc, report = run(tmp_path, c.fake.registry, write(tmp_path, "e.json", export_of(rows)), [], *flags)
+        assert proc.returncode == 1 and "cosignature_invalid" in codes(report), report
+        assert [f["sequence"] for f in report["failures"] if f["code"] == "cosignature_invalid"] == [seq(c.D)], report
+    finally:
+        c.stop()
+
+
+@pytest.mark.parametrize("mutate, code", [
+    (lambda cos: dict(cos, signed_payload="not the record"), "cosignature_invalid"),
+    (lambda cos: dict(cos, key_id="nobody"), "cosignature_invalid"),
+    (lambda cos: dict(cos, signature=base64.b64encode(b"\0" * 4627).decode()), "cosignature_invalid"),
+    (lambda cos: dict(cos, signature=base64.b64encode(b"\0" * 16).decode()), "cosignature_malformed"),
+])
+def test_a_cosignature_inside_a_wrapped_rows_record_is_judged_as_beside_it(clock, tmp_path, mutate, code):
+    c = Chain(clock, tmp_path, cosign="signed")
+    try:
+        genuine = next(r["cosignature"] for r in rows_of(c.export) if r["record"]["receipt_hash"] == c.D["receipt_hash"])
+        for name, rows in (("inner", _inner(rows_of(c.export), c.D["receipt_hash"], genuine)),
+                           ("inner and outer alike", _inner(rows_of(c.export), c.D["receipt_hash"], genuine, genuine))):
+            proc, report = run(tmp_path, c.fake.registry, write(tmp_path, "good.json", export_of(rows)), [],
+                               "--require-pq")
+            assert proc.returncode == LAB_PASS and report["result"] == "ok", (name, report)
+        rows = _inner(rows_of(c.export), c.D["receipt_hash"], mutate(genuine))
+        proc, report = run(tmp_path, c.fake.registry, write(tmp_path, "e.json", export_of(rows)), [])
+        assert proc.returncode == 1 and codes(report) == {code}, report
+    finally:
+        c.stop()
+
+
+def test_two_different_cosignatures_inside_and_beside_a_rows_record_are_refused(clock, tmp_path):
+    """The forged one inside, the genuine one beside (and the reverse): never one of them judged in silence."""
+    c = Chain(clock, tmp_path, cosign="signed")
+    try:
+        genuine = next(r["cosignature"] for r in rows_of(c.export) if r["record"]["receipt_hash"] == c.D["receipt_hash"])
+        forged = dict(genuine, signature=base64.b64encode(b"\0" * 4627).decode())
+        for inner, outer in ((forged, genuine), (genuine, forged)):
+            rows = _inner(rows_of(c.export), c.D["receipt_hash"], inner, outer)
+            for flags in ((), ("--require-pq",), ("--allow-classical-only",)):
+                proc, report = run(tmp_path, c.fake.registry, write(tmp_path, "e.json", export_of(rows)), [], *flags)
+                assert proc.returncode == 1 and codes(report) == {"cosignature_invalid"}, (flags, report)
+                assert "two co-signatures" in json.dumps(report), report
+    finally:
+        c.stop()
+
+
+def test_a_member_beside_the_wrapper_that_is_not_a_cosignature_leaves_the_one_inside_its_envelope(clock, tmp_path):
+    c = Chain(clock, tmp_path, cosign="signed")
+    try:
+        genuine = next(r["cosignature"] for r in rows_of(c.export) if r["record"]["receipt_hash"] == c.D["receipt_hash"])
+        for value in (5, {}, "text", dict(RIDER, key_id=1)):
+            rows = _inner(rows_of(c.export), c.D["receipt_hash"], genuine, value)
+            proc, report = run(tmp_path, c.fake.registry, write(tmp_path, "e.json", export_of(rows)), [], "--require-pq")
+            assert proc.returncode == LAB_PASS and report["result"] == "ok", (value, report)
+    finally:
+        c.stop()
+
+
+@pytest.mark.parametrize("value", [None, 5, {}, "text", [], dict(RIDER, key_id=1)])
+def test_a_member_inside_a_wrapped_rows_record_that_is_not_a_cosignature_is_none(chain, tmp_path, value):
+    plain = run(tmp_path, chain.fake.registry, write(tmp_path, "plain.json", chain.export), [], "--allow-classical-only")
+    rows = _inner(rows_of(chain.export), chain.D["receipt_hash"], value)
+    proc, report = run(tmp_path, chain.fake.registry, write(tmp_path, "e.json", export_of(rows)), [],
+                       "--allow-classical-only")
+    assert (proc.returncode, report["result"]) == (plain[0].returncode, plain[1]["result"]), report

@@ -21,9 +21,17 @@ never against a live Gateway):
 
 Behaviour:
 
-* deny by default: ``initialize``, ``ping`` and ``notifications/*`` (the legacy
-  handshake; 2026-07-28 removes them), ``tools/list`` (the catalog) and ``server/discover`` (a MUST in
-  2026-07-28) pass through untouched; any other non-``tools/call`` method is JSON-RPC -32601.
+* deny by default, and every message passed on outside an approved call BUILT here from its parsed form, never the
+  request as sent (requisition-ts's proxy builds them so: builtRequest): a message with an ``id`` is a request
+  whatever its method name; ``initialize`` (this function's own ``clientInfo``, no capabilities, a protocol version
+  from ``INITIALIZE_VERSIONS``: the one asked for when listed, else the newest), ``ping`` (no params), ``tools/list``
+  (a ``cursor`` that is a string of at most ``MAX_CURSOR_BYTES`` UTF-8 bytes) and ``server/discover`` pass, with the
+  protocol version ``_meta`` member set from the declared header (as on an allow), nothing else of the caller's; any
+  other request (``notifications/tools/call`` included) is JSON-RPC -32601; an id that is not a string or an
+  integer is -32600. A message without an ``id`` is a notification: ``notifications/initialized`` (no params) passes;
+  every other one is dropped, answered 202 with no body, nothing proposed: a ``tools/call`` without an id, and
+  ``notifications/cancelled`` (this function holds no call in flight, so no cancellation names one of the caller's
+  own; requisition-ts's proxy passes a cancellation only for a call the client has in flight through it).
 * a header that contradicts the body (``Mcp-Method``; ``Mcp-Name`` after the ``=?base64?…?=``
   sentinel is decoded) is 400 ``-32020`` HeaderMismatch (transports/streamable-http#server-validation).
 * ``tools/call`` of an unregistered tool: a ``CallToolResult`` with ``isError: true`` (denied).
@@ -140,7 +148,8 @@ LIMITS (stated, not hidden):
   the other ``io.modelcontextprotocol/*`` keys (``clientInfo``, ``clientCapabilities``) and ``requisition/session``
   do not reach the target. Whether the Gateway forwards the transformed ``_meta`` unchanged to the target is not
   measured; our own target needs only the protocol version.
-* ``notifications/*`` pass unchanged (they cannot call a tool; 2026-07-28 removes them).
+* Of the notifications only ``notifications/initialized`` passes, built here; whether
+  the Gateway answers its client 202 for a dropped one as this function's answer says is not measured.
 * The caller key under ``sigv4`` is what the Gateway authenticated, not anything this function can
   check: any principal in the account holding ``lambda:InvokeFunction`` on this function can invoke
   it directly with a forged header. The change set adds a Lambda permission scoped to the Gateway
@@ -168,7 +177,8 @@ from typing import Any, Callable
 from . import canonical, catalog, fence, settings
 from .caller import (CALLER_HEADER_FORM, LEGACY_SESSION_ACK, UNVERIFIED_CALLER_NOTICE, JwtCaller, LegacySessionCaller,
                      SigV4Caller, caller_session, header, header_values)
-from .client import Client, RequisitionError, RequisitionRefused, RequisitionUnavailable, loads_strict, loads_tool_call
+from .client import (Client, RequisitionError, RequisitionRefused, RequisitionUnavailable, credential_well_formed, loads_strict,
+                     loads_tool_call)
 from .gate import Gate, StaleExecute, ToolMismatch, arguments_object
 from .keys import KeyRegistry
 from .registry import ToolRegistry
@@ -183,8 +193,14 @@ log.setLevel(logging.INFO)
 
 VERSION = "1.0"
 # deny by default: each justified from the spec (MCP 2025-11-25 lifecycle for initialize/ping/
-# notifications; 2026-07-28 changelog 3 for server/discover); none reaches a tool's effect
-PASS_METHODS = {"initialize", "ping", "tools/list", "server/discover"}
+# notifications; 2026-07-28 changelog 3 for server/discover); none reaches a tool's effect. Each request passed on is
+# built here (built_request), never the caller's message.
+PASS_METHODS = ("initialize", "ping", "tools/list", "server/discover")
+# the notifications (a message without an id) passed on, each built here (built_notification); every other is dropped
+PASS_NOTIFICATIONS = ("notifications/initialized",)
+INITIALIZE_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")  # newest first: the one sent when another is asked
+CLIENT_INFO = {"name": "requisition-aws-interceptor", "version": "0.0.0"}
+MAX_CURSOR_BYTES = 1024  # the longest tools/list cursor passed on, in UTF-8 bytes (requisition-ts's MAX_CURSOR_BYTES)
 SESSION_HEADER = "mcp-session-id"
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
 CLIENT_SESSION_META = "requisition/session"
@@ -218,6 +234,55 @@ INVALID_PARAMS = -32602
 HEADER_MISMATCH = -32020
 FAIL_CLOSED = -31000  # outside -32768..-32000 (MCP 2026-07-28 basic/#error-codes)
 UNAVAILABLE = FAIL_CLOSED  # the old name, kept for the code paths that used it
+
+
+def rpc_id_ok(value: Any) -> bool:
+    """A JSON-RPC id this function reads: a string, or an integer (not a boolean) in the JSON safe-integer range."""
+    return isinstance(value, str) or (isinstance(value, int) and not isinstance(value, bool)
+                                      and -canonical.MAX_INTEGER <= value <= canonical.MAX_INTEGER)
+
+
+def _bounded_text(value: Any, limit: int) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        return len(value.encode("utf-8")) <= limit
+    except UnicodeEncodeError:
+        return False
+
+
+def built_request(body: dict, declared_version: str | None) -> dict:
+    """A request of ``PASS_METHODS`` as passed on, built from its parsed form: the caller's id and method, and of its
+    params only what the method needs (no extra member, no caller ``_meta``): ``initialize`` this function's own client
+    info, no capabilities and a version from ``INITIALIZE_VERSIONS``; ``ping`` nothing; ``tools/list`` a bounded string
+    cursor; ``server/discover`` nothing; the protocol version ``_meta`` member from the declared header when it is one
+    of ``META_VERSIONS``."""
+    method = body["method"]
+    params = body.get("params") if isinstance(body.get("params"), dict) else {}
+    out: dict = {"jsonrpc": "2.0", "id": body["id"], "method": method}
+    own_meta = {META_VERSION: declared_version} if declared_version in META_VERSIONS else {}
+    if method == "initialize":
+        asked = params.get("protocolVersion")
+        out["params"] = {"protocolVersion": asked if isinstance(asked, str) and asked in INITIALIZE_VERSIONS
+                         else INITIALIZE_VERSIONS[0], "capabilities": {}, "clientInfo": dict(CLIENT_INFO)}
+    elif method in ("tools/list", "server/discover"):
+        built: dict = {"_meta": own_meta} if own_meta else {}
+        if method == "tools/list" and _bounded_text(params.get("cursor"), MAX_CURSOR_BYTES):
+            built["cursor"] = params["cursor"]
+        if built:
+            out["params"] = built
+    return out
+
+
+def built_notification(body: dict) -> dict | None:
+    """A notification of ``PASS_NOTIFICATIONS`` as passed on, built from its parsed form, or None (dropped):
+    ``notifications/initialized`` with no params. A ``notifications/cancelled`` is dropped whatever ``requestId`` it
+    names: one invocation is one message, so this function holds no call in flight that a cancellation could name
+    (requisition-ts's proxy, which holds them, passes a cancellation only for a call the client has in flight through
+    it, under its own upstream id), and a cancellation passed on would name a request of the caller's choosing."""
+    if body["method"] == "notifications/initialized":
+        return {"jsonrpc": "2.0", "method": "notifications/initialized"}
+    return None
 
 
 def _out_request(body: Any, headers: dict | None = None) -> dict:
@@ -341,8 +406,14 @@ class Interceptor:
             mismatch = self._header_mismatch(request, body)
             if mismatch:
                 return rpc_error(rpc_id, HEADER_MISMATCH, f"Header mismatch: {mismatch}", status=400)
-            if method in PASS_METHODS or method.startswith("notifications/"):
-                return _out_request(body)
+            if "id" not in body:  # a notification: a listed one built and passed on, every other one dropped
+                built = built_notification(body)
+                return _out_request(built) if built is not None else _out_response(None, 202)
+            if not rpc_id_ok(rpc_id):
+                return rpc_error(None, INVALID_REQUEST, "a request needs a string or integer id")  # it enters the call key
+            if method in PASS_METHODS:
+                headers = request.get("headers") if isinstance(request, dict) else None
+                return _out_request(built_request(body, header(headers, VERSION_HEADER)))
             if method != "tools/call":
                 return rpc_error(rpc_id, METHOD_NOT_FOUND, f"method {method!r} is not permitted by the Requisition interceptor")
             return self._tools_call(request, body, rpc_id)
@@ -532,6 +603,8 @@ class Interceptor:
             return "the credential re-read failed"
         if not isinstance(fresh, str) or not fresh:
             return "the re-read credential is empty"
+        if not credential_well_formed(fresh):
+            return "the re-read credential is not in Requisition's form"
         if fresh == self.gate.client.credential:
             return "the re-read credential is unchanged"
         self.gate.client.credential = fresh  # later calls in this environment use it (the cache replaced)
@@ -666,7 +739,8 @@ def from_env(env: dict | None = None, credential_source: Callable[[], str] | Non
     REQUISITION_ALLOW_LEGACY_SESSION_CALLER  "1" is REQUIRED to start with legacy_session (an unverified caller; it
                           warns at every start). Unset or "0" with legacy_session refuses to start
     REQUISITION_SEED      path to the lab seed file with each act type's display_schema
-    REQUISITION_STORE     path of the idempotency store (default /tmp/requisition-aws/store.json)
+    REQUISITION_STORE     path of the idempotency store (default /tmp/requisition-aws/store.json), in a folder of
+                          this account that no other account may write (refused otherwise: store.py, safefile.py)
     REQUISITION_ALLOW_SINGLE_INSTANCE_STORE  "1" is REQUIRED to start on that file (it is per Lambda environment;
                           no shared store is built here): store.py from_env. Unset or "0" refuses every call
     REQUISITION_STORE_BACKEND   default (and today only) "file"
@@ -678,6 +752,9 @@ def from_env(env: dict | None = None, credential_source: Callable[[], str] | Non
     REQUISITION_ALLOW_CLASSICAL_ONLY  "1": lift the key file's post-quantum policy (explicit; default "0")
     REQUISITION_REQUIRE_PQ      default "1": every record must carry a checked ML-DSA-87 signature
     REQUISITION_ALLOW_PLAINTEXT_PRIVATE  "1": plain http to a private IP literal (the VPC case)
+    REQUISITION_CA_FILE         optional: a PEM file, the only trust anchors of an https REQUISITION_URL (absent: the
+                                system store at the paths this Python's OpenSSL was built with; SSL_CERT_FILE and
+                                SSL_CERT_DIR change nothing)
     REQUISITION_TIMEOUT         default 5: seconds per /v1 call
     REQUISITION_CRED_REREAD_SECONDS  default 60: at most one credential re-read per this many seconds
     ``credential_source``: re-reads the caller credential on caller_credential_expired (the deployed entry's)
@@ -697,7 +774,8 @@ def from_env(env: dict | None = None, credential_source: Callable[[], str] | Non
     gateway_id = settings.identifier(env, "REQUISITION_GATEWAY_ID")  # part of every call key and catalog mark
     caller = caller_from_env(env)
     client = Client(env["REQUISITION_URL"], env["REQUISITION_CRED"], env["REQUISITION_PRINCIPAL"],
-                    timeout=timeout, allow_plaintext_private=allow_plaintext_private)
+                    timeout=timeout, allow_plaintext_private=allow_plaintext_private,
+                    ca_file=env.get("REQUISITION_CA_FILE"))
     keys = KeyRegistry.from_env(env)  # required: KeyError refuses to start; re-read on change; signer kms by default
     store = store_from_env(env, "/tmp/requisition-aws/store.json")  # refuses a per-instance store without the opt-in
     gate = Gate(client, store, approval_base_url=env.get("REQUISITION_APPROVAL_BASE", env["REQUISITION_URL"]), keys=keys,
