@@ -1,12 +1,12 @@
 {
  "schema": "requisition_plaintext_hosts_vectors.v1",
- "rule": "Where a connector may send the bearer credential over plain http: loopback (the name localhost, 127.0.0.0/8, ::1) always; with the private opt-in also 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, fc00::/7 and fe80::/10, as IP literals only. Everything else is refused: any other name (a name can resolve anywhere), the unspecified addresses, IPv4-mapped IPv6, NAT64 prefixes (64:ff9b::/96, 64:ff9b:1::/48), and every documentation, shared, reserved, multicast or public range.",
+ "rule": "Where a connector may send the bearer credential over plain http: loopback (127.0.0.0/8, ::1, as IP literals) always; with the private opt-in also 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, fc00::/7 and fe80::/10, as IP literals only. Everything else is refused: every name, localhost included (a name resolves where a resolver or a hosts file says), the unspecified addresses, IPv4-mapped IPv6, NAT64 prefixes (64:ff9b::/96, 64:ff9b:1::/48), and every documentation, shared, reserved, multicast or public range.",
  "note": "ONE vector file for both connectors, requisition-aws and requisition-ts each carry these same bytes in their test vectors folder. host is a URL host name as the connector reads it (no brackets); plain is the answer without the opt-in, private the answer with it.",
  "cases": [
   {
    "host": "localhost",
-   "plain": true,
-   "private": true
+   "plain": false,
+   "private": false
   },
   {
    "host": "127.0.0.1",

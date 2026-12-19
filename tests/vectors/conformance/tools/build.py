@@ -32,6 +32,10 @@ SEED = "requisition-conformance-corpus/v1:"
 
 # ------------------------------------------------------------------------------------------- keys
 
+# The names of the keys the corpus's key files may hold: each key is derived from SEED and its name (ed_key, mldsa_seed),
+# so its private half is public. tools/check_lab_keys.py reads every lab-keys*.json under cases/ against these.
+LAB_KEY_NAMES = {"ed25519": ("lab-dev-ed25519",), "mldsa87": ("lab-dev-mldsa87",)}
+
 
 def ed_key(name):
     private = Ed25519PrivateKey.from_private_bytes(hashlib.sha256((SEED + name).encode()).digest())
@@ -263,6 +267,11 @@ def cosig_line(text, witness, label_name=None, label_key=None, time=1763640000, 
 def witness_vkey(witness, name=None):
     _, public = ed_key("witness-" + witness)
     return vkey(name or WITNESSES[witness], b"\x04", public)
+
+
+def log_key_digest():
+    """What a held-state file names of the log key that signed: the SHA-384 (hex) of its public key."""
+    return hashlib.sha384(ed_key("log-1")[1]).hexdigest()
 
 
 def log_vkey():
@@ -981,7 +990,7 @@ def build(noble_dir):
                note=note)
 
     held_case("c10-receipt-pass-writes", "receipt", {"receipt": "record.json", "registry": "keys.json"}, [], "pass",
-              None, {"origin": ORIGIN, "size": 3, "root": b64(root)},
+              None, {"log_keys": [log_key_digest()], "origin": ORIGIN, "size": 3, "root": b64(root)},
               "control: a pass with no held file writes the checkpoint's size")
     held_case("c10-lab-refusal-writes-nothing", "lab",
               {"receipt": "record.json", "registry": "keys.json", "act_hash": "00" * 48}, [], "refuse",
@@ -992,7 +1001,7 @@ def build(noble_dir):
               "verify_offline refuses the binding after the checkpoint held: no write")
     held_case("c10-offline-pass-writes", "offline",
               {"record": "record.json", "registry": "keys.json", "arguments": "@args", "act_type": ACT_TYPE},
-              ["--allow-classical-only"], "pass", None, {"origin": ORIGIN, "size": 3, "root": b64(root)},
+              ["--allow-classical-only"], "pass", None, {"log_keys": [log_key_digest()], "origin": ORIGIN, "size": 3, "root": b64(root)},
               "control: a verify_offline pass writes the checkpoint's size")
 
     # =================================================================== C11: a helper run without a hash pin
@@ -1611,8 +1620,10 @@ def build(noble_dir):
     ec1_ix, ec2_ix = p384.ask("v1-p384-1", None), p384.ask("v1-p384-2", None)
 
     def v1_text(occurred=OCCURRED, size=None):
+        # a receipt_type of this corpus's own namespace: not a kind of the requisition. namespace, so the receipt
+        # verifiers judge its signatures alone (the family and the authority group are class V1F's)
         obj = {"metadata": {"note": "a record of version 1 of the conformance corpus"}, "occurred_at": occurred,
-               "record_version": 1}
+               "receipt_type": "conformance.record.v1", "record_version": 1}
         if size is not None:
             obj["padding"] = ""
             obj["padding"] = "x" * (size - len(text_of(obj).encode("utf-8")))
@@ -1840,7 +1851,7 @@ def build(noble_dir):
         assert repeated.count('"status"') == 2
         v1("v1-key-file-repeated-member", "usage", None, v1_record(base, [M["base"]]), repeated,
            note="a key file with a member named twice in one object (status revoked, then active): not read")
-        # the key file as a whole (added 2026-12-03, round 2): once the line's own entry has passed its checks, every
+        # the key file as a whole (added 2026-12-03): once the line's own entry has passed its checks, every
         # other entry is read (an object; key_id, algorithm and public_key_fingerprint text; public_key canonical
         # base64 whose SHA-384 is the fingerprint), else the key file is refused as a whole: no entry is dropped in
         # silence, so a compromised entry written in a form the verifier does not read never leaves its key's standing
@@ -1860,7 +1871,7 @@ def build(noble_dir):
                  "an entry of another key whose fingerprint is not the SHA-384 of its public_key")):
             v1(case, "refuse", "key_file_malformed", v1_record(base, [M["base"]]), keys_file(e_ml1, other),
                note=note + ": the key file is refused as a whole")
-        # round 3: the raw form of the entry's algorithm is part of its form (ML-DSA-87: 2,592 bytes; ECDSA P-384:
+        # the raw form of the entry's algorithm is part of its form (ML-DSA-87: 2,592 bytes; ECDSA P-384:
         # 0x04 || X || Y of a point of the curve; Ed25519: 32 bytes); an entry of an algorithm the verifier does not
         # know is read no further. The same key in another encoding is not a form the verifier reads.
         ec1_compressed = p384.public(ec1_ix, compressed=True)
@@ -2110,7 +2121,11 @@ def build(noble_dir):
 # check's reason), ts_lib (requisition-ts verifyRecord codes, KeyFileError.code, the key check's reason).
 # THE lab_ RULE. A code that starts with lab_ is lab-verify's own and no other checker names one, except
 # verify_offline, which passes lab-verify's answer on as lab-verify printed it (and names lab-verify's pass codes to
-# accept them), and lab_dev_key, the one code of a lab pass, which verify_offline and verify_chain print for their own. lab_X means the same as the row X (`same_as`), except where chapter 4 of the specification fixed
+# accept them), lab_dev_key, the one code of a lab pass, which verify_offline and verify_chain print for their own, and
+# the two rules every reader of a record of version 1 holds alike (lab_record_family_unsupported: of a kind, schema or
+# profile the reader does not read; lab_authority_group_inconsistent: the authority group the record states is not the
+# record format's), which the receipt verifiers, verify_chain and requisition-ts print under lab-verify's name, so one
+# record gets one code from every reader. lab_X means the same as the row X (`same_as`), except where chapter 4 of the specification fixed
 # another name (`same_as` says which row, `note` why). A lab_ code with `same_as` null is lab-verify's alone.
 # lab-verify passes verify_receipt's refusals on unprefixed (the Ed25519 path, and a key id the key file does not
 # name once). `pass`: the code is an answer that is not a refusal.
@@ -2123,7 +2138,7 @@ R, L, O, CH, A, T = "receipt", "lab", "offline", "chain", "aws_lib", "ts_lib"
 CODES = [
     # (code, printed_by, same_as, meaning)
     ("registry_not_supplied", [R], None, "no key registry was supplied"),
-    ("registry_missing_key", [R, A, T], None, "the key file does not name the record's key_id"),
+    ("registry_missing_key", [R, CH, A, T], None, "the key file does not name the record's key_id"),
     ("registry_duplicate_key", [R, CH, A, T], None, "the key file names the key_id more than once"),
     ("key_status_not_active", [R], None,
      "the registry entry's status is not active or retired, or is retired with no valid_to (chapter 10)"),
@@ -2156,15 +2171,18 @@ CODES = [
     ("receipt_hash_missing", [R, O], None, "the record has no receipt_hash, or one that is not text"),
     ("key_id_mismatch", [R, CH, A, T], None,
      "the envelope's key_id is not the key_id the signed metadata names"),
-    ("receipt_hash_mismatch", [R, O, A, T], None,
+    ("receipt_hash_mismatch", [R, O, CH, A, T], None,
      "receipt_hash is not the SHA-256 of signed_payload (a record of version 1: not the SHA-384)"),
     ("displayed_field_mismatch", [R, CH, A, T], None, "a displayed member differs from the signed member of its name"),
     ("signature_malformed", [R, O, CH, A, T], None, "the signature is not canonical base64 of the algorithm's length"),
     ("signature_invalid", [R, O, CH, A, T], None, "the signature does not verify under the key"),
-    ("signed_payload_unreadable", [O, CH, A, T], None, "the signed bytes are not read by the reading rule as a JSON object"),
+    ("signed_payload_unreadable", [O, CH, A, T], None,
+     "the signed bytes are not read by the reading rule as a JSON object (the chain check reads a row's signed bytes "
+     "before its signatures, to place it: a row of version 1 whose bytes the reading rule refuses answers this, where "
+     "the receipt verifiers and lab-verify, which judge the signatures first, answer signed_instant_unreadable)"),
     ("signed_metadata_missing", [R, CH, A, T], None, "the signed bytes carry no metadata object"),
     ("record_malformed", [A, T], None, "the record is not a four-field envelope"),
-    ("record_form_ambiguous", [O], None, "the record file holds more than one record form (usage)"),
+    ("record_form_ambiguous", [O, A, T], None, "the record file holds more than one record form (usage)"),
     ("act_hash_mismatch", [O, A, T], None, "the record does not bind the expected act"),
     ("act_hash_alg_unknown", [O], None, "the record's act_hash_alg is not a label the verifier derives under"),
     ("receipt_type_unexpected", [O, A], None, "the signed receipt_type is not the expected one"),
@@ -2178,30 +2196,39 @@ CODES = [
     ("cosignature_stripped", [R, O, CH, A, T], None, "the signed cosign.status is signed and no co-signature came"),
     # a record of version 1 (signature lines under a floor) and the cutover instant (added 2026-12-03): the receipt
     # verifiers alone; the key rule's codes above name the receipt verifier too
-    ("floor_missing", [R], None, "usage: a record of version 1 given with no --floor: nothing was judged"),
-    ("floor_unknown", [R], None, "usage: the --floor given is neither nss nor commercial: nothing was judged"),
+    ("floor_missing", [R, CH], None, "usage: a record of version 1 given with no --floor: nothing was judged"),
+    ("floor_unknown", [R, CH], None, "usage: the --floor given is neither nss nor commercial: nothing was judged"),
     ("mldsa87_unavailable_in_runtime", [R], None,
      "usage: the verdict needs an ML-DSA-87 signature checked and this runtime cannot check one (the Elixir receipt "
      "verifier on an Erlang/OTP without ML-DSA-87; the Python one when its pinned ML-DSA file is absent or changed): "
      "nothing was judged"),
-    ("envelope_malformed", [R], None,
-     "a record of version 1 whose envelope is not of its form (signed_payload text, receipt_hash text, signatures a "
-     "list of lines each with a text key_id, algorithm and signature; no member signature or key_id beside them)"),
-    ("line_algorithm_unknown", [R], None,
+    ("envelope_malformed", [R, CH, T], None,
+     "a record of version 1 whose envelope is not of its form: exactly signed_payload (text), receipt_hash (text) and "
+     "signatures (a list of lines each with a text key_id, algorithm and signature); the envelope is closed, so any "
+     "other member beside the three (a displayed verdict, kind, status or sequence, a co-signature, a note, a member "
+     "signature or key_id of version 0) refuses it"),
+    ("line_algorithm_unknown", [R, CH, T], None,
      "a signature line under a key the key file names carries an algorithm the verifier does not know"),
-    ("line_algorithm_mismatch", [R], None, "a signature line's algorithm is not the algorithm of the key it names"),
-    ("key_algorithm_not_v1", [R], None, "a signature line names an Ed25519 key: no Ed25519 key signs a record of version 1"),
-    ("key_verification_ended", [R], None,
+    ("line_algorithm_mismatch", [R, CH, T], None, "a signature line's algorithm is not the algorithm of the key it names"),
+    ("key_algorithm_not_v1", [R, CH, T], None, "a signature line names an Ed25519 key: no Ed25519 key signs a record of version 1"),
+    ("key_verification_ended", [R, CH, T], None,
      "the key rule of version 1: the instant of verification is at or after the key's verify_until"),
-    ("public_key_malformed", [R], None,
+    ("public_key_malformed", [R, CH, T], None,
      "a key of version 1 is not of its algorithm's form (ML-DSA-87: 2,592 bytes; ECDSA P-384: the 97 bytes 0x04 || X "
      "|| Y of a point on the curve)"),
-    ("signed_bytes_over_bound", [R], None, "the signed bytes of a record of version 1 are over 4,096 bytes"),
-    ("required_line_missing", [R], None,
+    ("signed_bytes_over_bound", [R, CH, T], None, "the signed bytes of a record of version 1 are over 4,096 bytes"),
+    ("required_line_missing", [R, CH, T], None,
      "the floor's required lines are not all present and valid (nss: ML-DSA-87; commercial: ML-DSA-87 and ECDSA P-384)"),
     ("checkpoint_not_established", [O], None, "lab-verify passed without saying every log checkpoint check held"),
     ("inner_answer_unexpected", [O], None, "lab-verify answered a pass code with another exit status, or with no code"),
-    ("link_broken", [CH], None, "a row's signed previous_hash is not the SHA-256 of the row before it"),
+    ("link_broken", [CH], None, "a row's signed previous_hash is not the hash of the row before it (its signed bytes' SHA-256 for a row of version 0, their SHA-384 for a row of version 1)"),
+    ("record_version_downgrade", [CH], None, "a record of version 0 in a chain after its first record of version 1: a chain never goes back from version 1"),
+    ("occurred_at_backwards", [CH], None, "a record of version 1 whose signed occurred_at is before the signed occurred_at of the row it follows"),
+    ("seat_record_version_0", [CH], None, "a record of version 1 whose seat (its signed approval_records) is an approval of version 0, or an approval whose key the chain enrols under version 0 only: no record of version 0 counts as a seat of version 1"),
+    ("seat_record_absent", [CH], None, "a record of version 1 whose seat is not a valid approval of version 1 of the chain before it, or an approval whose key no valid enrolment of the chain before it holds, or whose seats are not as many as its signed approval_rule requires"),
+    ("seat_record_shared", [CH], None, "a record of version 1 two of whose seats name one approval, or approvals that rest on one key (one passkey record, public key digest or credential digest) or are given by one approver"),
+    ("seat_record_unbound", [CH], None, "a record of version 1 whose seat is not bound to it: the approval's signed act_hash and act_hash_alg, its act_id (the record's approval_request_id), its event_type (approved for the first seat, coapproved for each later one), its principal_id (the record's sanctioner of that seat, never its requester's user_id), its seat_index and seats_required, its window (issued_at to expires_at, holding the statement's iat), or the enrolment of its passkey (the same principal_id)"),
+    ("authority_group_mismatch", [CH], None, "an allow decision of version 1 whose authority group (approval_rule, authority_basis, requester, sanctioners, approval_records, approver_authenticators, hands) is not the one the statement its statement_id names signs, or whose statement_id names no valid statement of version 1 of the chain before it"),
     ("sequence_gap", [CH], None, "a sequence is missing between two rows"),
     ("sequence_duplicate", [CH], None, "two rows at one sequence"),
     ("export_not_from_genesis", [CH], None, "the first row is not sequence 1 with previous_hash null"),
@@ -2216,6 +2243,7 @@ CODES = [
     ("consistency_invalid", "the consistency proof does not hold"),
     ("consistency_unproven", "no consistency proof from the held checkpoint"),
     ("inclusion_invalid", "the inclusion proof does not hold"),
+    ("key_fork", "two key changes from one log key: a log key has one successor"),
     ("leaf_malformed", "the leaf is not of its form"),
     ("note_malformed", "the checkpoint note is not of its form"),
     ("no_trusted_signature", "no signature of the log's key"),
@@ -2229,11 +2257,18 @@ CODES = [
     ("transition_unendorsed", "a key transition no old key endorsed"),
     ("witness_reached_twice", "the witness policy reaches one witness from its quorum by more than one path"))] + [
     # lab-verify's own codes (the lab_ rule above); its answers that are not refusals are marked pass
+    ("lab_v1_verified", [L, O], None, "pass: a record of version 1 whose signatures the kit's verifier of version 1 verified under the floor given, of a kind lab-verify reads, bound to the act hash given (exit 0, from lab-verify; verify_offline accepts it)"),
     ("lab_dev_key", [L, O, CH], None, "pass: a lab pass that is not a KMS pass (the record's signed signer, or an entry of the key file that holds a key that signed, is not kms), its signer accepted (degraded, never trust; exit 8, from lab-verify, verify_offline and verify_chain; a library's lab flag)"),
     ("lab_kms_key", [L, O], None, "pass: a lab pass under a lab KMS key: the record's signed signer is kms and every entry of the key file that holds its key says signer kms (degraded, never trust; exit 8)"),
     ("lab_recorded_no_authority", [L, O], None, "pass: a CEASE record, which authorises nothing (exit 0)"),
     ("lab_signature_unchecked_mldsa87", [L, O], None, "pass: not checked: an ML-DSA-87 signature lab-verify does not compute (exit 7)"),
     ("lab_act_hash_absent", [L], None, "the record carries no act_hash"),
+    ("lab_authority_group_inconsistent", [R, L, CH, T], None,
+     "a record of version 1 whose authority group is not the record format's: the statement or the allow decision "
+     "without the whole group, or with one its consistency table refuses (the hands its approval_rule requires, its "
+     "seats, basis and requester, one distinct approval record per seat); an evidence record (any other kind, a deny "
+     "decision) that carries a member of it; hands_evidence; a verdict its kind does not sign (a decision signs allow "
+     "or deny, a refusal signs refuse, no other kind signs one)"),
     ("lab_act_hash_alg_absent", [L], None, "the record carries no act_hash_alg"),
     ("lab_act_hash_alg_unknown", [L], "act_hash_alg_unknown", ""),
     ("lab_act_hash_mismatch", [L], "act_hash_mismatch", ""),
@@ -2260,7 +2295,7 @@ CODES = [
     ("lab_kms_key_not_kms", [L], None, "a signer-kms record under a key that is not a lab KMS key"),
     ("lab_label_missing", [L], None, "a lab label of the signed metadata is absent or another value"),
     ("lab_receipt_hash_mismatch", [L], "receipt_hash_mismatch", ""),
-    ("lab_record_family_unsupported", [L], "record_family_unsupported", ""),
+    ("lab_record_family_unsupported", [R, L, CH, T], "record_family_unsupported", ""),
     ("lab_record_kind_not_lab", [L], None, "the signed receipt_type is not a lab record kind"),
     ("lab_signature_malformed", [L], "signature_malformed", ""),
     ("lab_signature_non_canonical", [L], None,
@@ -2272,7 +2307,9 @@ CODES = [
     # rows named only through lab-verify (the lab_ rule): the unprefixed meaning
     ("helper_hash_mismatch", [], None, "a helper file of the release does not hash to its pinned SHA-256"),
     ("record_family_unsupported", [], None,
-     "a record of a family this release does not read (profile not lab, or a non-lab requisition.<kind>.v<n>): not judged"),
+     "a record of a family this release does not read: not judged (a lab record whose profile is not lab, or a non-lab "
+     "requisition.<kind>.v<n>; a record of version 1 whose kind is not one of the record kinds of version 1, whose "
+     "schema is not requisition.receipt.v1 or whose profile is not production)"),
 ]
 
 
@@ -2299,6 +2336,31 @@ def code_table():
 
 
 
+# MINTED ROWS. The files under cases/m-<world>/ were not made here: the issuing system wrote them (its real lab path
+# under the record format of version 1, in two worlds: `commercial`, two signature lines, and `nss`, one), and the rows
+# that read them are minted.json, made with them. This builder signs none of them and changes no byte: it lists each
+# file as it is (so MANIFEST.sha256 pins it and --check compares it) and adds the rows to cases.json.
+MINTED = os.path.join(ROOT, "minted.json")
+
+
+def minted(corpus):
+    with open(MINTED, "rb") as handle:
+        rows = json.loads(handle.read())["cases"]
+    worlds = sorted({row["files_of"] for row in rows})
+    for world in worlds:
+        top = os.path.join(CASES, world)
+        for folder, dirs, files in os.walk(top):
+            dirs.sort()
+            for name in sorted(files):
+                full = os.path.join(folder, name)
+                with open(full, "rb") as handle:
+                    corpus.files[os.path.relpath(full, ROOT)] = handle.read()
+    taken = {row["id"] for row in corpus.rows}
+    assert not taken & {row["id"] for row in rows}, "a minted row's id is taken"
+    corpus.rows.extend(rows)
+    corpus.files["minted.json"] = open(MINTED, "rb").read()
+
+
 def main(argv):
     noble = None
     check = "--check" in argv
@@ -2308,6 +2370,7 @@ def main(argv):
         print("usage: build.py --noble-dir DIR [--check]", file=sys.stderr)
         return 2
     corpus = build(noble)
+    minted(corpus)
     table = (json.dumps({"format": "requisition-conformance/v1", "cases": corpus.rows}, indent=1, sort_keys=True,
                         ensure_ascii=True) + "\n").encode()
     outputs = dict(corpus.files)

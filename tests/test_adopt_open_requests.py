@@ -3,8 +3,8 @@
 """Adoption through the server's act-hash lookup is opt-in, and no form turns it on.
 
 ``GET /v1/sanction-requests?act_hash=`` answers every open request of the PRINCIPAL with that act hash, whoever filed
-it: another gateway (another tool on the same act type), the target, another caller. The review showed two forms of
-it: gateway B, tool B, passing on gateway A's approval for tool A; and the target adopting and running an interceptor
+it: another gateway (another tool on the same act type), the target, another caller. Two forms of it were
+measured: gateway B, tool B, passing on gateway A's approval for tool A; and the target adopting and running an interceptor
 caller's approved request. Now (as the TypeScript proxy): ``Gate(adopt_open_requests=False)`` by default, and the
 lookup's rows are never adopted unless it is on; when on, the gate warns once that open requests filed by any form on
 this principal, other callers' included, can be adopted. The interceptor, the target and the Strands hook refuse a

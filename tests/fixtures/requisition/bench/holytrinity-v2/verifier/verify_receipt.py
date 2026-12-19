@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""verify_receipt.py — check a Trinity authority receipt's Ed25519 signature, or a record of version 1's signatures.
+"""verify_receipt.py — check a Requisition authority receipt's Ed25519 signature, or a record of version 1's signatures.
 
     python3 verify_receipt.py --receipt RECEIPT.json --registry REGISTRY.json [--allow-classical-only] [--at TIME]
         [--pq-required-from TIME]
@@ -122,8 +122,13 @@ for an algorithm this file knows, that algorithm's raw form of the key (mldsa87:
 (key_file_malformed, exit 5): an entry holding a key in another encoding (a compressed or hybrid point, a
 SubjectPublicKeyInfo) is not read, so it cannot stand beside the same key in its raw form unjudged. An entry of an
 algorithm this file does not know is read no further. VERDICTS.md ("Record version 1") states the order of the checks,
-every code and its exit; the code is judge_v1 below. The instant of verification (a key's verify_until) is --at
-when given, else this machine's clock, read once.
+every code and its exit; the code is judge_v1 below. THE ENVELOPE IS CLOSED: exactly signed_payload, receipt_hash and
+signatures; a member beside them is envelope_malformed, never shown. THE FAMILY AND THE AUTHORITY GROUP are held here
+too, after the signatures (a requisition. kind outside the family: lab_record_family_unsupported; an authority group
+the record format refuses, or a verdict its kind does not sign: lab_authority_group_inconsistent), so every reader that
+says a record of version 1 verified holds the same rules; a record of another namespace is judged on its signatures
+alone and its pass says so. The instant of verification (a key's verify_until) is --at when given, else this
+machine's clock, read once; the verdict depends on it, so every pass and every key rule refusal names it.
 
 THE RUNTIME. This file checks Ed25519 in its own standard-library arithmetic, so no runtime can refuse the
 algorithm to it, and it never answers "ed25519_unavailable_in_runtime": verify_receipt.exs's answer (exit 2,
@@ -595,7 +600,7 @@ def tagged(value):
 # carry is reported as what the record says, never compared with a clock, for two kinds of record and no other. The
 # kind is read from the signed bytes (window_kind): a decision that allowed carries the verdict "allow" in its
 # metadata (WINDOW_DECISION: its deadline is exec_not_after, or not_after when that is absent, and its start is
-# decided_at); a statement is a record whose signed receipt_type is WINDOW_STATEMENT_TYPE and whose metadata carries
+# decided_at); a statement is a record whose signed receipt_type is in WINDOW_STATEMENT_TYPES and whose metadata carries
 # no verdict member and carries exp (WINDOW_STATEMENT: its deadline is exp, its start nbf). Every other record has no
 # window: a verdict that is not "allow" allowed nothing, a record of another kind that signs exp and no verdict is no
 # statement, and a record with no verdict and no exp is neither kind (a caller grant signs not_after, the day the
@@ -610,8 +615,9 @@ PASS_LINE = (
 # each kind: (the sentence its deadline is reported in, the members read as its end, the members read as its start)
 WINDOW_DECISION = ("This decision allowed execution until %s.", ("exec_not_after", "not_after"), ("decided_at",))
 WINDOW_STATEMENT = ("This statement was valid until %s.", ("exp",), ("nbf",))
-# the signed receipt_type of a statement record, the only kind whose exp is reported
-WINDOW_STATEMENT_TYPE = "requisition.lab.statement.v0"
+# the signed receipt_type of a statement record, the only kind whose exp is reported: a lab statement (record
+# version 0) or a statement of record version 1
+WINDOW_STATEMENT_TYPES = ("requisition.lab.statement.v0", "requisition.statement.v1")
 WINDOW_INSTANT_SHAPE = "dddd-dd-ddTdd:dd:ddZ"
 
 
@@ -631,11 +637,11 @@ def window_instant(value):
 def window_kind(signed, metadata):
     """WINDOW_DECISION, WINDOW_STATEMENT or None: the kind of record a deadline is reported for. A signed verdict
     decides alone: a record that carries one is a decision, and it allowed only when the verdict is the text
-    "allow". A record that carries none is a statement when its signed receipt_type is WINDOW_STATEMENT_TYPE and it
+    "allow". A record that carries none is a statement when its signed receipt_type is in WINDOW_STATEMENT_TYPES and it
     carries exp, and is neither kind otherwise."""
     if "verdict" in metadata:
         return WINDOW_DECISION if metadata["verdict"] == "allow" else None
-    if signed.get("receipt_type") != WINDOW_STATEMENT_TYPE:
+    if signed.get("receipt_type") not in WINDOW_STATEMENT_TYPES:
         return None
     return WINDOW_STATEMENT if "exp" in metadata else None
 
@@ -706,7 +712,15 @@ def window_lines(signed, at=None):
 # and from that point to the checkpoint (--consistency-proof). Without the first the checkpoint is
 # refused (checkpoint_consistency_unproven): the endorsement alone does not show that the endorsed
 # tree extends the tree the relying party holds. When the held size IS that point, the endorsed root
-# must be the held root (else checkpoint_split_view_at_held_size). Every refusal exits 5
+# must be the held root (else checkpoint_split_view_at_held_size). --key-transition may also give the log's list of
+# its key changes (a JSON array, any order), read by THE LOG KEY'S CHAIN (checkpoint_key_chain): a log key has one
+# successor (two changes from one key are checkpoint_key_fork), the changes are followed from the keys the relying
+# party starts from, and only the chain's last key may sign the checkpoint, at or after the last change's point (a
+# key the chain retired signs nothing: checkpoint_no_trusted_signature). THE HELD LOG KEYS: a held-state file names
+# the SHA-384 of the log keys that signed the checkpoint it holds (log_keys, written by every pass); when it does,
+# the chain starts from those keys and the witness policy's log keys are not read, so a policy that names another
+# key does not change the log's key without the log's own key change. A file without log_keys, and --held-size with
+# --held-root, start from the policy's keys, as before. Every refusal exits 5
 # (TRUST NOT ESTABLISHED): the receipt's signature checked out, and what is not established is the
 # log's account of it. A witness key of type 0x06 (ML-DSA-44) is refused by name: ML-DSA is outside
 # the primitives this file computes (THE RULE THIS FILE BOUNDS, above).
@@ -732,6 +746,8 @@ CHECKPOINT_FLAGS = ("--checkpoint", "--inclusion-proof", "--witness-policy", "--
                     "--consistency-proof", "--key-transition", "--held-state", "--held-to-transition-proof")
 CHECKPOINT_LEAF_TAG = b"requisition.lab.log.leaf.v1\n"
 CHECKPOINT_TRANSITION_TYPE = "requisition.lab.log.key_transition.v0"
+# the same record of record version 1: its endorsement names its own type
+CHECKPOINT_TRANSITION_RECORD_TYPES = (CHECKPOINT_TRANSITION_TYPE, "requisition.log.key_transition.v1")
 CHECKPOINT_V1_TYPE = b"\xff" + b"requisition.lab.log.checkpoint.v1/mldsa87"
 CHECKPOINT_TRANSITION_V1_TYPE = "requisition.lab.log.key_transition.v1"
 CHECKPOINT_TRANSITION_V1_MEMBERS = sorted(["type", "origin", "previous_checkpoint_size", "previous_checkpoint_root_sha384",
@@ -743,6 +759,7 @@ CHECKPOINT_LOG_KINDS = {"sha256": "ed25519", "sha384": "mldsa87_v1"}
 _CHECKPOINT_DECIMAL = re.compile(r"(0|[1-9][0-9]{0,17})\Z")
 _CHECKPOINT_THRESHOLD = re.compile(r"[1-9][0-9]{0,17}\Z")
 _CHECKPOINT_HEX4 = re.compile(r"[0-9a-f]{8}\Z")
+_CHECKPOINT_HELD_KEY = re.compile(r"[0-9a-f]{96}\Z")
 
 
 class CheckpointRefused(Exception):
@@ -950,12 +967,49 @@ def checkpoint_note(raw):
             "tree": "sha256" if len(root) == 32 else "sha384"}
 
 
-def checkpoint_transition(record, origin, logs):
-    """The new log key a key-transition record names, when its signed metadata carries the old key's
-    endorsement and the old key is one of the policy's log keys: (old key, new key). The log's key change of log
-    version 1 (an object whose type is requisition.lab.log.key_transition.v1) is read by checkpoint_transition_v1."""
+def checkpoint_key_digest(key):
+    """The relying party's name for a log key in its held state: the lowercase hex SHA-384 of the key's public bytes
+    (the form a key change of log version 1 signs)."""
+    return hashlib.sha384(key["public"]).hexdigest()
+
+
+def _cp_log_key(origin, kind, public, size=None, root=None):
+    key_type = b"\x01" if kind == "ed25519" else CHECKPOINT_V1_TYPE
+    key = {"name": origin, "id": checkpoint_key_id(origin, key_type, public), "kind": kind, "public": public}
+    if size is not None:
+        key.update(size=size, root=root)
+    return key
+
+
+def checkpoint_changes(document, origin, tree):
+    """The key changes a --key-transition file gives, each read by checkpoint_change: one change (a JSON object), or
+    the log's list of its key changes (a JSON array of one or more, any order); (changes, listed)."""
+    listed = isinstance(document, list)
+    records = document if listed else [document]
+    if not records:
+        raise CheckpointRefused("checkpoint_transition_unendorsed", "the list of key changes is empty")
+    return [checkpoint_change(record, origin, tree) for record in records], listed
+
+
+def checkpoint_change(record, origin, tree):
+    """One key change, read whole and its own signatures checked (which key may make it is THE LOG KEY'S CHAIN's, in
+    checkpoint_key_chain): {"previous": the old key, "new": the new key with the point (size, root) it was endorsed at}.
+    A change of log version 1 (an object whose type is requisition.lab.log.key_transition.v1) is read by
+    checkpoint_change_v1; a change of the other log version than the checkpoint's is refused."""
     if isinstance(record, dict) and record.get("type") == CHECKPOINT_TRANSITION_V1_TYPE:
-        return checkpoint_transition_v1(record, origin, logs)
+        change = checkpoint_change_v1(record, origin)
+    else:
+        change = checkpoint_change_v0(record, origin)
+    if change["new"]["kind"] != CHECKPOINT_LOG_KINDS[tree]:
+        raise CheckpointRefused("checkpoint_transition_unendorsed",
+                                "the key change is of log version %d, the checkpoint of log version %d"
+                                % (0 if tree == "sha384" else 1, 0 if tree == "sha256" else 1))
+    return change
+
+
+def checkpoint_change_v0(record, origin):
+    """A key-transition record: its signed metadata names this origin, both Ed25519 keys and the point, and carries
+    the old key's endorsement, which verifies."""
     try:
         signed = parse_json(record["signed_payload"])
         meta = signed["metadata"]
@@ -963,28 +1017,27 @@ def checkpoint_transition(record, origin, logs):
         endorsement = _cp_b64(meta["endorsement"])
         size, root = meta["previous_checkpoint_size"], meta["previous_checkpoint_root_sha256"]
         point = _cp_b64(root) if isinstance(root, str) else None
-        usable = (signed["receipt_type"] == CHECKPOINT_TRANSITION_TYPE and meta["origin"] == origin
-                  and None not in (previous, new, endorsement, point) and len(new) == 32 and len(point) == 32
-                  and isinstance(size, int) and not isinstance(size, bool) and size >= 0)
+        kind = signed["receipt_type"]
+        usable = (kind in CHECKPOINT_TRANSITION_RECORD_TYPES and meta["origin"] == origin
+                  and None not in (previous, new, endorsement, point) and len(previous) == 32 and len(new) == 32
+                  and len(point) == 32 and isinstance(size, int) and not isinstance(size, bool) and size >= 0)
     except (KeyError, TypeError, ValueError):
         usable = False
     if not usable:
         raise CheckpointRefused("checkpoint_transition_unendorsed",
                                 "the key-transition record does not name this log's origin, both keys and an endorsement")
-    old = [key for key in logs if key["public"] == previous and key["name"] == origin]
-    message = (b"\x00" + ("%s\n%s\n%d\n%s\n" % (CHECKPOINT_TRANSITION_TYPE, origin, size, root)).encode("utf-8")
+    message = (b"\x00" + ("%s\n%s\n%d\n%s\n" % (kind, origin, size, root)).encode("utf-8")
                + base64.b64encode(new) + b"\n")
-    if not old or not ed25519_verify(endorsement, message, previous):
+    if not ed25519_verify(endorsement, message, previous):
         raise CheckpointRefused("checkpoint_transition_unendorsed",
-                                "the key change is not endorsed by a log key the witness policy names")
-    return old[0], {"name": origin, "id": checkpoint_key_id(origin, b"\x01", new), "kind": "ed25519",
-                    "public": new, "size": size, "root": point}
+                                "the key change is not endorsed by the log key it names as the old one")
+    return {"previous": _cp_log_key(origin, "ed25519", previous),
+            "new": _cp_log_key(origin, "ed25519", new, size, point)}
 
 
-def checkpoint_transition_v1(record, origin, logs):
-    """The new log key of a key change of log version 1: exactly its eight members, this origin, two different
-    ML-DSA-87 keys, the old key's endorsement and the new key's confirmation both verifying over the message, the old
-    key one of the policy's log keys of version 1 for this origin: (old key, new key)."""
+def checkpoint_change_v1(record, origin):
+    """A key change of log version 1: exactly its eight members, this origin, two different ML-DSA-87 keys, the old
+    key's endorsement and the new key's confirmation both verifying over the message."""
     try:
         previous, new = _cp_b64(record["previous_public_key"]), _cp_b64(record["new_public_key"])
         endorsement, confirmation = _cp_b64(record["endorsement"]), _cp_b64(record["confirmation"])
@@ -1003,15 +1056,87 @@ def checkpoint_transition_v1(record, origin, logs):
     message = (b"\x00" + ("%s\n%s\n%d\n%s\n%s\n%s\n" % (
         CHECKPOINT_TRANSITION_V1_TYPE, origin, size, root, hashlib.sha384(previous).hexdigest(),
         hashlib.sha384(new).hexdigest())).encode("utf-8"))
-    old = [key for key in logs if key["kind"] == "mldsa87_v1" and key["public"] == previous and key["name"] == origin]
-    if not old or not mldsa87_verify(endorsement, message, previous):
+    if not mldsa87_verify(endorsement, message, previous):
         raise CheckpointRefused("checkpoint_transition_unendorsed",
-                                "the key change is not endorsed by a log key of log version 1 the witness policy names")
+                                "the key change is not endorsed by the log key it names as the old one")
     if not mldsa87_verify(confirmation, message, new):
         raise CheckpointRefused("checkpoint_transition_unendorsed",
                                 "the key change is not confirmed by the new key it names")
-    return old[0], {"name": origin, "id": checkpoint_key_id(origin, CHECKPOINT_V1_TYPE, new), "kind": "mldsa87_v1",
-                    "public": new, "size": size, "root": point}
+    return {"previous": _cp_log_key(origin, "mldsa87_v1", previous),
+            "new": _cp_log_key(origin, "mldsa87_v1", new, size, point)}
+
+
+def checkpoint_key_chain(changes, listed, start):
+    """THE LOG KEY'S CHAIN (CHECKPOINTS.md, "Key changes"; the same rule in verify_receipt.exs). `start` are the log
+    keys the relying party starts from (the held state's, else the witness policy's). A log key has ONE successor: two
+    different changes from one key are checkpoint_key_fork, whichever of them would be followed. From each start key
+    the changes are followed one after the other, each from the key the one before it named, at a size not below the
+    one before it, never back to a key the chain retired; the chain's last key is the one key that may sign the
+    checkpoint, and every key before it is retired. A change no chain follows is refused
+    (checkpoint_transition_unendorsed), but for a change of the log's list (a JSON array given) that leads to a start
+    key: that is the log's history before the key the relying party holds. Returns (the log keys that must sign,
+    [(old key, new key) followed, in order])."""
+    by_previous = {}
+    for change in changes:
+        taken = by_previous.get(change["previous"]["public"])
+        if taken is not None and taken["new"] != change["new"]:
+            raise CheckpointRefused("checkpoint_key_fork",
+                                    "two key changes from the log key %s: to %s at size %d and to %s at size %d; a log "
+                                    "key has one successor" % (change["previous"]["id"].hex(), taken["new"]["id"].hex(),
+                                                               taken["new"]["size"], change["new"]["id"].hex(),
+                                                               change["new"]["size"]))
+        by_previous[change["previous"]["public"]] = change
+    logs, followed, used, moved = [], [], set(), 0
+    for key in start:
+        current, retired, last = key, {key["public"]}, None
+        while current["public"] in by_previous:
+            change = by_previous[current["public"]]
+            new = change["new"]
+            if new["public"] in retired:
+                raise CheckpointRefused("checkpoint_transition_unendorsed",
+                                        "the key change at size %d hands the log back to the key %s, which the chain "
+                                        "retired" % (new["size"], new["id"].hex()))
+            if last is not None and new["size"] < last["size"]:
+                raise CheckpointRefused("checkpoint_transition_unendorsed",
+                                        "the key change at size %d follows the key change at size %d"
+                                        % (new["size"], last["size"]))
+            retired.add(new["public"])
+            used.add(current["public"])
+            followed.append((current, new))
+            current = last = new
+        moved += last is not None
+        logs.append(current)
+    if moved > 1:
+        raise CheckpointRefused("checkpoint_transition_unendorsed", "key changes from more than one log key")
+    reached = {key["public"] for key in start}
+    rest = [change for previous, change in by_previous.items() if previous not in used]
+    grew = listed
+    while grew:
+        grew = False
+        for change in list(rest):
+            if change["new"]["public"] in reached:
+                reached.add(change["previous"]["public"])
+                rest.remove(change)
+                grew = True
+    if rest:
+        raise CheckpointRefused("checkpoint_transition_unendorsed",
+                                "the key change from the log key %s is not endorsed by a log key the witness policy "
+                                "names or the held state holds" % rest[0]["previous"]["id"].hex())
+    return logs, followed
+
+
+def checkpoint_held_keys(digests, known, origin):
+    """The log keys the held state names (THE HELD LOG KEYS): each digest is a key the witness policy or a key change
+    given carries, for this origin, else checkpoint_no_trusted_signature."""
+    keys = []
+    for digest in digests:
+        key = next((k for k in known if checkpoint_key_digest(k) == digest and k["name"] == origin), None)
+        if key is None:
+            raise CheckpointRefused("checkpoint_no_trusted_signature",
+                                    "the held state names the log key %s, which neither the witness policy nor a key "
+                                    "change given carries" % digest)
+        keys.append(key)
+    return keys
 
 
 def _cp_cosignature(key, text, raw):
@@ -1078,6 +1203,15 @@ def checkpoint_cosigned(policy, note, logs):
 
 def checkpoint_leaf(receipt):
     """The receipt's leaf in the lab's log, or CheckpointRefused (checkpoint_leaf_malformed)."""
+    # a record of version 1 (signed_payload, receipt_hash, signatures): its leaf is the 48 bytes of its SHA-384
+    # receipt hash, which must be the SHA-384 of its signed bytes
+    if "signatures" in receipt:
+        digest, payload = receipt.get("receipt_hash"), receipt.get("signed_payload")
+        if not (isinstance(digest, str) and isinstance(payload, str) and re.fullmatch(r"[0-9a-f]{96}", digest)
+                and hashlib.sha384(payload.encode("utf-8")).hexdigest() == digest):
+            raise CheckpointRefused("checkpoint_leaf_malformed",
+                                    "the record of version 1's receipt_hash is not the SHA-384 of its signed bytes")
+        return bytes.fromhex(digest)
     payload = receipt["signed_payload"].encode("utf-8")
     signature = _cp_b64(receipt["signature"])
     # the member cosignature: a text, or an object whose member signature is that text; a record file without
@@ -1169,16 +1303,31 @@ def checkpoint_check(receipt, inputs):
                               % (CHECKPOINT_TREES[tree][1], 0 if tree == "sha256" else 1))
     # the log keys of the checkpoint's log version (the policy's keys of the other version sign another text)
     logs, lines, new = [key for key in policy["logs"] if key["kind"] == CHECKPOINT_LOG_KINDS[tree]], [], None
+    changes, listed = [], False
     if "key-transition" in inputs:
-        old, new = checkpoint_transition(inputs["key-transition"], note["origin"], logs)
-        logs = [new if key is old else key for key in logs]
-        lines.append("key transition at size %d: the log key %s endorsed the key %s"
-                     % (new["size"], old["id"].hex(), new["id"].hex()))
+        changes, listed = checkpoint_changes(inputs["key-transition"], note["origin"], tree)
+    # THE HELD LOG KEYS: a held state that names the log keys that signed it starts the chain from them, and the
+    # witness policy's log keys are not read (a policy that names another key does not change the log's key)
+    if held is not None and held[3] is not None:
+        if held[2] is not None and held[2] != note["origin"]:
+            raise CheckpointUsage("the held-state file is for the log %r, not %r" % (held[2], note["origin"]))
+        known = logs + [change[side] for change in changes for side in ("previous", "new")]
+        logs = checkpoint_held_keys(held[3], known, note["origin"])
+        lines.append("the held state names the log key(s) %s; the witness policy's log keys are not read"
+                     % ", ".join(key["id"].hex() for key in logs))
+    if changes:
+        logs, followed = checkpoint_key_chain(changes, listed, logs)
+        for old, key in followed:
+            lines.append("key transition at size %d: the log key %s endorsed the key %s"
+                         % (key["size"], old["id"].hex(), key["id"].hex()))
+        new = followed[-1][1] if followed else None
     cosigners = checkpoint_cosigned(policy, note, logs)
     lines = ["origin %s, size %d, root %s %s%s" % (note["origin"], note["size"], tree,
                                                    base64.b64encode(note["root"]).decode("ascii"),
                                                    "" if tree == "sha256" else " (log version 1)")] + lines
-    lines += ["signed by the log key %s+%s" % (key["name"], key["id"].hex()) for key in logs]
+    lines += ["signed by the log key %s+%s, public key SHA-384 %s" % (key["name"], key["id"].hex(),
+                                                                      checkpoint_key_digest(key)) for key in logs]
+    note = dict(note, log_keys=sorted(checkpoint_key_digest(key) for key in logs))
     lines.append("witness quorum %s met; cosigned by %s" % (
         policy["quorum"], ", ".join("%s (key %s)" % (k["name"], k["id"].hex()) for k in cosigners) or "no witness"))
     document = inputs["inclusion-proof"]
@@ -1225,7 +1374,7 @@ def checkpoint_check(receipt, inputs):
                          "tree (RFC 9162 consistency proof %d -> %d, --held-to-transition-proof); the checkpoint is "
                          "compared with the transition's tree (--consistency-proof from size %d)"
                          % (held[0], new["size"], held[0], new["size"], new["size"]))
-            held = (new["size"], new["root"], held[2])
+            held = (new["size"], new["root"], held[2], held[3])
     if held is None:
         lines.append("%s: a checkpoint older than a size the relying party holds is not refused"
                      % ("the held-state file is absent: nothing held" if "held-state" in inputs else "no held size given"))
@@ -1253,14 +1402,17 @@ def checkpoint_check(receipt, inputs):
 
 def checkpoint_state_text(note):
     """The held-state file's text for a checkpoint: its origin, size and root (SHA-256, or SHA-384 for log version
-    1)."""
-    return json.dumps({"origin": note["origin"], "root": base64.b64encode(note["root"]).decode("ascii"),
-                       "size": note["size"]}, sort_keys=True) + "\n"
+    1), and log_keys, the SHA-384 (hex) of each log key that signed it (THE HELD LOG KEYS)."""
+    return json.dumps({"log_keys": note["log_keys"], "origin": note["origin"],
+                       "root": base64.b64encode(note["root"]).decode("ascii"), "size": note["size"]},
+                      sort_keys=True) + "\n"
 
 
 def checkpoint_held(opts):
-    """The held (size, root, origin or None) the relying party gives, from --held-size and --held-root or from
-    --held-state (absent file: None); CheckpointUsage otherwise."""
+    """The held (size, root, origin or None, log keys or None) the relying party gives, from --held-size and
+    --held-root or from --held-state (absent file: None); CheckpointUsage otherwise. The held state's log_keys, where
+    the member is written, is a list of one or more distinct SHA-384 digests (hex) of log keys (THE HELD LOG KEYS); a
+    file without it (one written before log_keys was) names no key, and neither do --held-size and --held-root."""
     if "held-state" in opts:
         if "held-size" in opts or "held-root" in opts:
             raise CheckpointUsage("--held-state and --held-size/--held-root are two sources of one thing; give one")
@@ -1273,18 +1425,23 @@ def checkpoint_held(opts):
         size, root, origin = member(state, "size"), member(state, "root"), member(state, "origin")
         if not isinstance(origin, str) or not isinstance(size, int) or isinstance(size, bool):
             raise CheckpointUsage("the held-state file is not {\"origin\", \"root\", \"size\"}")
-        size, root_text = str(size), root
+        size, root_text, keys = str(size), root, state.get("log_keys", None)
+        if "log_keys" in state and not (
+                isinstance(keys, list) and keys and len(set(map(str, keys))) == len(keys)
+                and all(isinstance(key, str) and _CHECKPOINT_HELD_KEY.match(key) for key in keys)):
+            raise CheckpointUsage("the held-state file's log_keys is not a list of the SHA-384 (hex) of one or more "
+                                  "log keys, each once")
     elif "held-size" in opts or "held-root" in opts:
         if "held-size" not in opts or "held-root" not in opts:
             raise CheckpointUsage("--held-size and --held-root go together")
-        size, root_text, origin = opts["held-size"], opts["held-root"], None
+        size, root_text, origin, keys = opts["held-size"], opts["held-root"], None, None
     else:
         return None
     root = _cp_b64(root_text) if isinstance(root_text, str) else None
     if not _CHECKPOINT_DECIMAL.match(size) or int(size) < 1 or root is None or len(root) not in (32, 48):
         raise CheckpointUsage("a held size is a decimal of at least 1, and a held root a base64 SHA-256 or SHA-384 "
                               "hash")
-    return int(size), root, origin
+    return int(size), root, origin, keys
 
 
 # --- HELD-STATE: one text in verify_receipt.py, bin/lab-verify and verify_offline.py (CHECKPOINTS.md, "The held-state
@@ -1513,6 +1670,22 @@ class MldsaUnavailable(Exception):
     pass
 
 
+def _read_regular_vendored(path):
+    """The bytes (at most 1 MiB + 1) of the regular file at `path`, or None: opened without following a link and without
+    waiting, read only if it is a regular file, so a FIFO or a device put at its name never stalls the run."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    try:
+        if os.fstat(descriptor).st_mode & 0o170000 != 0o100000:
+            return None
+        with os.fdopen(os.dup(descriptor), "rb") as handle:
+            return handle.read((1 << 20) + 1)
+    finally:
+        os.close(descriptor)
+
+
 def load_mldsa():
     """The vendored verifier as a module, read once; MldsaUnavailable when vendor/mldsa.py beside this file cannot be
     read or is not the pinned file."""
@@ -1522,11 +1695,9 @@ def load_mldsa():
     if not isinstance(here, str):
         raise MldsaUnavailable("this file was not run from a path, so no vendor/mldsa.py beside it can be found")
     path = os.path.join(os.path.dirname(os.path.abspath(here)), MLDSA_RELATIVE)
-    try:
-        with open(path, "rb") as handle:
-            source = handle.read()
-    except OSError as error:
-        raise MldsaUnavailable("vendor/mldsa.py beside this file cannot be read (%s)" % error.strerror)
+    source = _read_regular_vendored(path)
+    if source is None:
+        raise MldsaUnavailable("vendor/mldsa.py beside this file is not a readable regular file")
     if hashlib.sha256(source).hexdigest() != MLDSA_SHA256:
         raise MldsaUnavailable("vendor/mldsa.py beside this file is not the pinned file (its sha256 is %s; the pinned "
                                "sha256 is %s)" % (hashlib.sha256(source).hexdigest(), MLDSA_SHA256))
@@ -1601,7 +1772,10 @@ V1_ALGORITHMS = ("mldsa87", "ecdsa_p384")
 # known, and refused by the key's algorithm)
 V1_KNOWN = V1_ALGORITHMS + ("ed25519",)
 V1_LINE = ("key_id", "algorithm", "signature")
-V1_V0_MEMBERS = ("signature", "key_id")
+# THE ENVELOPE OF VERSION 1 IS CLOSED: exactly these three members. A member beside them (a displayed verdict, kind,
+# status or sequence, a co-signature, a note, a public key, a member of a record of version 0) is no part of the record
+# and is never read as one: the envelope is refused (envelope_malformed), so no reader shows what no key signed.
+V1_ENVELOPE = ("signed_payload", "receipt_hash", "signatures")
 # the signed bytes of a record of version 1 are at most this many bytes, whatever the algorithm
 V1_SIGNED_BYTES_BOUND = 4096
 # THE KEY RULE OF VERSION 1, in its order: the first refusal over every entry that holds the line's public key decides
@@ -1614,10 +1788,15 @@ V1_ALGORITHM_NAMES = {"mldsa87": "ML-DSA-87 (FIPS 204)", "ecdsa_p384": "ECDSA P-
 
 
 def v1_instant(opts):
-    """The instant of verification: --at when given, else this machine's clock, read once (UTC)."""
+    """The instant of verification, as text: --at when given, else this machine's clock, read once (UTC)."""
     if "at" in opts:
-        return timestamp(opts["at"])
-    return timestamp("%04d-%02d-%02dT%02d:%02d:%02dZ" % time.gmtime()[:6])
+        return opts["at"]
+    return "%04d-%02d-%02dT%02d:%02d:%02dZ" % time.gmtime()[:6]
+
+
+def v1_instant_source(opts):
+    """Where the instant of verification came from, as a pass and a key rule refusal of version 1 say it."""
+    return "key rule judged at %s (from %s)" % (opts["clock"], "--at" if "at" in opts else "this machine's clock")
 
 
 def v1_key_standing(entry, occurred, instant):
@@ -1676,6 +1855,7 @@ V1_EXITS = {
     "floor_missing": EXIT_USAGE, "floor_unknown": EXIT_USAGE, "mldsa87_unavailable_in_runtime": EXIT_USAGE,
     "envelope_malformed": EXIT_INVALID, "receipt_hash_mismatch": EXIT_INVALID, "line_algorithm_mismatch": EXIT_INVALID,
     "signature_malformed": EXIT_INVALID, "signed_bytes_over_bound": EXIT_INVALID, "signature_invalid": EXIT_INVALID,
+    "lab_authority_group_inconsistent": EXIT_INVALID,
 }
 V1_HEADINGS = {EXIT_USAGE: "usage: ", EXIT_INVALID: "SIGNATURE INVALID — ", EXIT_NO_TRUST: "TRUST NOT ESTABLISHED — "}
 
@@ -1686,6 +1866,180 @@ def v1_refuse(code, message):
     die(exit_code, V1_HEADINGS[exit_code] + message, verdict_code=code)
 
 
+# THE FAMILY OF A RECORD OF VERSION 1 (the header). A record of the requisition. namespace is of the family only with
+# the schema_version V1_SCHEMA, a receipt_type that is one of the record kinds of version 1 (V1_KINDS_SHA256: the
+# SHA-256 of each kind, the same closed list as lab-verify's, which the issuing system's tests pin to its record format
+# table) and a metadata.profile V1_PROFILE; a receipt_type that is absent or not text is of no family. Any other
+# receipt_type is a record of another namespace (the production receipts' own kinds): its signatures are judged and its
+# pass says that no family rule was.
+V1_SCHEMA = "requisition.receipt.v1"
+V1_PROFILE = "production"
+V1_NAMESPACE = "requisition."
+V1_KINDS_SHA256 = (
+    "0ffee445023ad97e991866723ffc8a9c8e873a93d162ad3b520ac3254ca30351",
+    "2671ceb6f2448e0fb4840eaca793057123481fc70a5613107e97b178698987e0",
+    "2713eb70a7616dd95619299916663dabbf6388de792952bf715b5a3d04265ea5",
+    "2e4e77de25f81be5249e2efeb78045d31faf38d941db8bef12e91d3f87607236",
+    "39a68becaa6f12a5b0613349058844a6f8bd2f8bae83373f8e51087140057dd3",
+    "5e4be7a05249e0e31e79dcf56fc593afbd4c563acce17d3f9ce446d908236351",
+    "63913f2eb2ff893b9f28bd237f817d17bce6159eed2f2d741397d4443456ee2b",
+    "643391b368e04b12b6e6378d1e1b6d569ab2825f8ac6e87191890b855e3f5384",
+    "9e1140a9a65990f35a7a0cfa0217a7193cbb27d47bd32042e846a1a8bfa6cd9f",
+    "aa2f4a4a34d5d59bdb7588c53ea09b192a82ca53cf24c8ae2c67eea0a6e9d7b6",
+    "da04a2e24b3ea522d0f8d8324195e9341d22d184776dbe7a083edb39e11a728a",
+    "dfe43d0bf7df7cd2a85a689590fa3ffe11574342b7983eeb7b80df5865a17f76",
+)
+
+
+def v1_family_fault(signed):
+    """(None, True) for a record of the family, (None, False) for a record of another namespace, (what, True) for a
+    record that is of neither: a receipt_type that is not text, or a requisition. kind outside the family."""
+    kind = member(signed, "receipt_type")
+    if not isinstance(kind, str):
+        return "it signs no receipt_type that is text", True
+    if not kind.startswith(V1_NAMESPACE):
+        return None, False
+    metadata = member(signed, "metadata")
+    if (member(signed, "schema_version") != V1_SCHEMA
+            or hashlib.sha256(kind.encode("utf-8")).hexdigest() not in V1_KINDS_SHA256
+            or not isinstance(metadata, dict) or metadata.get("profile") != V1_PROFILE):
+        return ("signed schema_version %s, receipt_type %s, profile %s; the family is requisition.<kind>.v1 of %s with "
+                "profile %s" % (repr(member(signed, "schema_version"))[:64], repr(kind)[:128],
+                                repr(member(metadata, "profile"))[:64], V1_SCHEMA, V1_PROFILE)), True
+    return None, True
+
+
+# THE AUTHORITY GROUP OF A RECORD OF VERSION 1 (the header): the record format's consistency table, the same rule as
+# lab-verify's, requisition-ts's and requisition-aws verify_chain.py's. A statement and an allow decision carry the
+# whole group and it meets the table; any other record carries no member of it; no record carries hands_evidence. A
+# member verdict is signed by its kind only: a decision signs allow or deny, a refusal signs refuse, and no other kind
+# signs one (a refusal or an outcome that signs "allow" is no allow).
+V1_AUTHORITY_KINDS = ("requisition.statement.v1", "requisition.decision.v1")
+V1_VERDICTS = {"requisition.decision.v1": ("allow", "deny"), "requisition.refusal.v1": ("refuse",)}
+V1_GROUP = ("approval_rule", "authority_basis", "requester", "sanctioners", "approval_records",
+            "approver_authenticators", "hands")
+V1_RULE_HANDS = {
+    "record_only": "no-person",
+    "self_authorized": "one-person",
+    "one_approver": "one-person",
+    "two_person": "two-account, two-passkey",
+}
+V1_BASIS_KINDS = ("given", "assumed", "observation")
+V1_PRINCIPAL_TYPES = ("human", "service", "device", "agent", "workload")
+V1_AUTHENTICATOR_CLASSES = ("fips_attested", "attested", "unattested")
+
+
+def _v1_id(value):
+    """A lower-case UUID (8-4-4-4-12 hex)."""
+    return (isinstance(value, str) and len(value) == 36
+            and all((c == "-") if i in (8, 13, 18, 23) else (c in "0123456789abcdef") for i, c in enumerate(value)))
+
+
+def _v1_hash(value):
+    """A receipt hash of version 1: 96 lower-case hex (SHA-384)."""
+    return isinstance(value, str) and len(value) == 96 and all(c in "0123456789abcdef" for c in value)
+
+
+def _v1_ref(value):
+    """An authority_basis ref: 1 to 128 printable ASCII characters."""
+    return isinstance(value, str) and 1 <= len(value) <= 128 and all(" " <= c <= "~" for c in value)
+
+
+def v1_group_fault(group):
+    """None when the authority group in ``group`` (a dict holding its members) meets the consistency table, else what
+    does not."""
+    rule, basis, requester = group.get("approval_rule"), group.get("authority_basis"), group.get("requester")
+    seats, records, classes = group.get("sanctioners"), group.get("approval_records"), \
+        group.get("approver_authenticators")
+    hands = group.get("hands")
+    if not (isinstance(rule, str) and rule in V1_RULE_HANDS and isinstance(hands, str) and V1_RULE_HANDS[rule] == hands):
+        return "its hands %s is not the hands its approval_rule %s requires" % (repr(hands)[:64], repr(rule)[:64])
+    if not (isinstance(basis, dict) and sorted(basis) == ["kind", "ref"] and basis["kind"] in V1_BASIS_KINDS
+            and _v1_ref(basis["ref"])):
+        return "its authority_basis is not {kind, ref} of a known kind"
+    if not (isinstance(requester, dict) and sorted(requester) == ["id", "type", "user_id"]
+            and requester["type"] in V1_PRINCIPAL_TYPES and isinstance(requester["id"], str) and requester["id"] != ""
+            and (requester["user_id"] is None or _v1_id(requester["user_id"]))):
+        return "its requester is not {type, id, user_id} of a known type"
+    if not (isinstance(seats, list) and isinstance(records, list) and isinstance(classes, list)
+            and len(records) == len(seats) and len(classes) == len(seats) and all(_v1_id(s) for s in seats)
+            and all(_v1_hash(r) for r in records) and all(c in V1_AUTHENTICATOR_CLASSES for c in classes)):
+        return ("its sanctioners, approval_records and approver_authenticators are not one entry per seat, each of its "
+                "form")
+    if len(set(records)) != len(records):
+        return "two of its seats name one approval record"
+    user = requester["user_id"]
+    seated = isinstance(user, str) and user in seats
+    given = basis["kind"] == "given" and _v1_id(basis["ref"])
+    if rule == "record_only":
+        held = seats == [] and basis["kind"] in ("assumed", "observation")
+    elif rule == "self_authorized":
+        held = requester["type"] == "human" and isinstance(user, str) and seats == [user] and basis["kind"] == "assumed"
+    elif rule == "one_approver":
+        held = len(seats) == 1 and given and not seated
+    else:
+        held = len(seats) == 2 and seats[0] != seats[1] and given and not seated
+    if not held:
+        return "its seats and basis are not what its approval_rule %s requires" % repr(rule)[:64]
+    return None
+
+
+def v1_authority_fault(signed, metadata):
+    """THE AUTHORITY GROUP OF A RECORD OF VERSION 1 of a record of the family: None when it holds, else what does
+    not."""
+    if "hands_evidence" in metadata:
+        return "it carries hands_evidence, a member no record signs"
+    kind, verdict = signed.get("receipt_type"), metadata.get("verdict")
+    verdicts = V1_VERDICTS.get(kind, ())
+    if verdicts and verdict not in verdicts:
+        return "a %s signs the verdict %s, and it signs %s" % (kind, " or ".join(verdicts), repr(verdict)[:64])
+    if not verdicts and "verdict" in metadata:
+        return "a %s signs no verdict (a decision and a refusal do), and it signs %s" % (kind, repr(verdict)[:64])
+    authority = kind == V1_AUTHORITY_KINDS[0] or (kind == V1_AUTHORITY_KINDS[1] and verdict == "allow")
+    present = [name for name in V1_GROUP if name in metadata]
+    if not authority:
+        return None if not present else (
+            "an evidence record (a %s%s) signs no member of the authority group, and it signs %s"
+            % (kind[:64], " whose verdict is deny" if verdict == "deny" else "", ", ".join(present)))
+    missing = [name for name in V1_GROUP if name not in metadata]
+    if missing:
+        return "an authority record carries the whole authority group, and it lacks %s" % ", ".join(missing)
+    return v1_group_fault(metadata)
+
+
+def log_checkpoint(receipt, checkpoint, valid):
+    """The log checkpoint's lines for a record that verified (`valid` says how), or the verdict that ends the run: a
+    usage error, or TRUST NOT ESTABLISHED under the check's own code. No checkpoint given: no lines."""
+    if checkpoint is None:
+        return []
+    try:
+        lines, judged = checkpoint_check(receipt, checkpoint)
+    except CheckpointUsage as error:
+        die(EXIT_USAGE, "usage: %s" % error)
+    except MldsaUnavailable as why:
+        die(EXIT_USAGE, "usage: the log checkpoint's ML-DSA-87 signature was not checked: %s. Nothing was judged."
+            % why, verdict_code="mldsa87_unavailable_in_runtime")
+    except CheckpointRefused as refusal:
+        die(
+            EXIT_NO_TRUST,
+            "TRUST NOT ESTABLISHED — the log checkpoint: %s.\n\n"
+            "%s. What is not established is the log's\n"
+            "account of it: its inclusion under a checkpoint that the log key and the witnesses your\n"
+            "policy names signed, not older than the tree size you hold." % (refusal, valid),
+            verdict_code=refusal.code,
+        )
+    held = checkpoint["held"]
+    if "write-held-state" in checkpoint and (held is None or judged["size"] > held[0]):
+        try:
+            written = write_held_state(checkpoint["held-state"], checkpoint_state_text(judged), judged["origin"],
+                                       judged["size"], checkpoint["held-before"], read_json)
+        except ValueError as error:
+            die(EXIT_USAGE, "usage: %s" % error)
+        if written is not None:
+            lines.append(written)
+    return lines
+
+
 def judge_v1(receipt, registry, checkpoint, opts):
     """Judge a record of version 1 and exit. The order is VERDICTS.md's ("Record version 1"): the floor; the envelope
     and its receipt hash; the key file's entries; each line in the order of the envelope (a key_id that is the empty
@@ -1694,9 +2048,15 @@ def judge_v1(receipt, registry, checkpoint, opts):
     at; the key rule; the public key, its fingerprint and its form; every other entry of the key file read; the
     signature's form; the bound on the signed bytes; the signature); then the lines the floor requires. The first
     refusal is the verdict."""
+    # a witness policy given with the log checkpoint that does not read is a usage error before anything is judged, on
+    # every runtime (its refusals, and the checkpoint's other checks, come after the record passed: log_checkpoint)
     if checkpoint is not None:
-        die(EXIT_USAGE, "usage: the log checkpoint is checked for a record of version 0 only; this record is of "
-            "version 1")
+        try:
+            checkpoint_policy(checkpoint["witness-policy"])
+        except CheckpointUsage as error:
+            die(EXIT_USAGE, "usage: %s" % error)
+        except CheckpointRefused:
+            pass
     floor = opts.get("floor")
     if floor is None:
         v1_refuse("floor_missing", "a record of version 1 is judged under the floor the relying party gives, and none "
@@ -1708,12 +2068,15 @@ def judge_v1(receipt, registry, checkpoint, opts):
     payload, receipt_hash, lines = (member(receipt, "signed_payload"), member(receipt, "receipt_hash"),
                                     member(receipt, "signatures"))
     if (not isinstance(payload, str) or not isinstance(receipt_hash, str) or not isinstance(lines, list)
-            or any(name in receipt for name in V1_V0_MEMBERS)
-            or not all(isinstance(line, dict) and all(isinstance(member(line, n), str) for n in V1_LINE)
-                       for line in lines)):
-        v1_refuse("envelope_malformed", "the record of version 1 is not an envelope of signed_payload (text), "
+            or sorted(receipt) != sorted(V1_ENVELOPE)
+            or not all(isinstance(line, dict) and sorted(line) == sorted(V1_LINE)
+                       and all(isinstance(member(line, n), str) for n in V1_LINE) for line in lines)
+            or len({(member(line, "key_id"), member(line, "algorithm")) for line in lines}) != len(lines)):
+        v1_refuse("envelope_malformed", "the record of version 1 is not an envelope of exactly signed_payload (text), "
                   "receipt_hash (text) and signatures (a list of lines, each an object whose key_id, algorithm and "
-                  "signature are text), with no member signature or key_id of a record of version 0.")
+                  "signature are text). The envelope is closed: a member beside the three (%s) is no part of the "
+                  "record, and is not read as one." % (", ".join(sorted(repr(n)[:64] for n in receipt
+                                                                       if n not in V1_ENVELOPE)[:8]) or "none"))
     signed_bytes = payload.encode("utf-8")
     if hashlib.sha384(signed_bytes).hexdigest() != receipt_hash:
         v1_refuse("receipt_hash_mismatch", "the record's receipt_hash is not the SHA-384 of its signed bytes.")
@@ -1727,7 +2090,9 @@ def judge_v1(receipt, registry, checkpoint, opts):
     except ValueError:
         signed = None
     occurred = timestamp(member(signed, "occurred_at"))
-    instant = v1_instant(opts)
+    # THE INSTANT OF VERIFICATION (the header): read once, and named on every pass and on every key rule refusal
+    opts = dict(opts, clock=v1_instant(opts))
+    instant = timestamp(opts["clock"])
     required, verified, report = FLOORS[floor], [], []
 
     for number, line in enumerate(lines, 1):
@@ -1762,7 +2127,8 @@ def judge_v1(receipt, registry, checkpoint, opts):
         reasons = [reason for reason in (v1_key_standing(e, occurred, instant) for e in group) if reason is not None]
         if reasons:
             reason = min(reasons, key=V1_KEY_RULE.index)
-            v1_refuse(reason, "%s: the key rule of version 1 refuses its key (%s)." % (shown_line, reason))
+            v1_refuse(reason, "%s: the key rule of version 1 refuses its key (%s); %s." % (
+                shown_line, reason, v1_instant_source(opts)))
 
         if raw_key is None:
             v1_refuse("public_key_malformed", "%s: the key's public_key is not canonical base64." % shown_line)
@@ -1809,15 +2175,38 @@ def judge_v1(receipt, registry, checkpoint, opts):
         v1_refuse("required_line_missing", "the floor %s requires a line that verifies under a key the key file names "
                   "for each of %s, and the record has none for %s." % (floor, ", ".join(required), ", ".join(missing)))
 
+    # THE FAMILY AND THE AUTHORITY GROUP (the header): held here, so a pass of this file is a pass of every reader
+    family, judged = v1_family_fault(signed)
+    if family is not None:
+        v1_refuse("lab_record_family_unsupported", "the record of version 1 is of a family this verifier does not read "
+                  "(%s): it is not judged, neither passed nor accused." % family)
+    if judged:
+        fault = v1_authority_fault(signed, signed["metadata"])
+        if fault is not None:
+            v1_refuse("lab_authority_group_inconsistent", "the record of version 1 does not hold to the authority group "
+                      "of the record format: %s." % fault)
+        report.append("family: %s of %s, profile %s; its authority group holds" % (
+            signed["receipt_type"], V1_SCHEMA, V1_PROFILE))
+    else:
+        report.append("family: the receipt_type %s is not a requisition. kind, so no family or authority group rule "
+                      "was judged; its signatures were" % repr(signed["receipt_type"])[:128])
+    report.append(v1_instant_source(opts))
+
     if "allow-classical-only" in opts:
         report.append("--allow-classical-only lifts nothing for a record of version 1: the floor decides")
+    # the log checkpoint (CHECKPOINTS.md), judged only now that the record verified; its leaf is the record's
+    # receipt_hash (checkpoint_leaf)
+    checkpoint_lines = log_checkpoint(receipt, checkpoint,
+                                      "The record's signatures are valid under the floor %s" % floor)
     print("VERIFIED — a record of version 1 under the floor %s: %s signature%s valid.\n" % (
         floor, " and ".join(V1_ALGORITHM_NAMES[name] for name in required), "s" if len(required) > 1 else ""))
-    for text in report:
+    for text in report + checkpoint_lines:
         print(text)
     print()
+    # a record of version 1 compared an instant with its key's window (the line above names it), so its window lines
+    # never say that no time was compared: they say which comparison was not made
     for text in [PASS_LINE] + window_lines(signed, opts.get("at")):
-        print(text)
+        print(text.replace("No time was compared", "No execution window was compared", 1))
     sys.exit(EXIT_VERIFIED)
 
 
@@ -2273,33 +2662,7 @@ def main(argv):
             "Note what this attests: the signed bytes carry the receipt's sequence and previous_hash, so\n"
             "a valid signature binds the receipt's POSITION IN ITS CHAIN as well as its content."
         )
-    checkpoint_lines = []
-    if checkpoint is not None:
-        try:
-            checkpoint_lines, judged = checkpoint_check(receipt, checkpoint)
-        except CheckpointUsage as error:
-            die(EXIT_USAGE, "usage: %s" % error)
-        except MldsaUnavailable as why:
-            die(EXIT_USAGE, "usage: the log checkpoint's ML-DSA-87 signature was not checked: %s. Nothing was judged."
-                % why, verdict_code="mldsa87_unavailable_in_runtime")
-        except CheckpointRefused as refusal:
-            die(
-                EXIT_NO_TRUST,
-                "TRUST NOT ESTABLISHED — the log checkpoint: %s.\n\n"
-                "The receipt's signature is valid under key_id %r. What is not established is the log's\n"
-                "account of it: its inclusion under a checkpoint that the log key and the witnesses your\n"
-                "policy names signed, not older than the tree size you hold." % (refusal, key_id),
-                verdict_code=refusal.code,
-            )
-        held = checkpoint["held"]
-        if "write-held-state" in checkpoint and (held is None or judged["size"] > held[0]):
-            try:
-                written = write_held_state(checkpoint["held-state"], checkpoint_state_text(judged), judged["origin"],
-                                           judged["size"], checkpoint["held-before"], read_json)
-            except ValueError as error:
-                die(EXIT_USAGE, "usage: %s" % error)
-            if written is not None:
-                checkpoint_lines.append(written)
+    checkpoint_lines = log_checkpoint(receipt, checkpoint, "The receipt's signature is valid under key_id %r" % key_id)
 
     print(
         "VERIFIED — signature is valid under key_id %r (status: %s).\n\n"

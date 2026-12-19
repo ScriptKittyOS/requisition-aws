@@ -19,8 +19,8 @@ SHAPE = re.compile(r"`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`")
 # names of a code's shape the README uses that are not rows of the code table, each with what it is
 NOT_CODES = {
     # members of a signed record, an answer or the arguments object
-    "act_hash", "act_type", "approval_request_id", "display_schema", "exec_not_after", "receipt_hash", "release_id",
-    "request_id", "subject_id",
+    "act_hash", "act_type", "approval_records", "approval_request_id", "approval_rule", "display_schema", "exec_not_after",
+    "receipt_hash", "receipt_type", "release_id", "request_id", "schema_version", "subject_id", "act_id", "statement_id",
     # the gate's release and admission codes and the Strands hook's answer (the gate's own, README "answers" section)
     "allow_already_released", "approval_already_used", "authority_equivocated", "release_mismatch", "release_unstated",
     "cancel_tool", "caller_identity_absent",

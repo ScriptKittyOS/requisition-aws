@@ -1,5 +1,105 @@
 # Changelog
 
+## 0.5.0
+
+The offline verifiers answer the conformance corpus of 2,744 cases (`tests/vectors/conformance/`, the byte copy of
+the offline verifier kit's): the 2,369 of 0.4.0 unchanged, and 375 rows over records of version 1 the issuing system
+itself wrote and signed (its README, "Minted records"), whose 42 rows of class `V1W` run through `bin/verify_offline.py`
+and 18 rows of class `V1C` through `bin/verify_chain.py` here, with the rows of class `LK` (the log's key changes) and the chain rows of class `V1D`, and whose record files `tests/test_minted_records.py`
+reads through `gate.read_record_file`. Changes a caller can see:
+
+- A SIGNATURE LINE OF A RECORD OF VERSION 1 IS CLOSED. `bin/verify_chain.py` refuses (`envelope_malformed`) a row of
+  version 1 whose signature line holds a member besides `key_id`, `algorithm` and `signature`, or two lines of one
+  `key_id` and `algorithm`, as the offline verifier kit's verifier does.
+- THE LOG'S KEY CHANGES AND THE HELD LOG KEYS. `bin/verify_offline.py` is the kit's again (a held-state file it writes
+  names `log_keys`, the SHA-384 of the log key(s) that signed the checkpoint it holds) and `CHECKPOINTS.md` states the
+  rules of a list of key changes (one successor per key: `checkpoint_key_fork`; only the last key of the chain signs).
+  `tests/fixtures/kit-verifier/` holds the kit's `lab-verify` and `verify_receipt.py` (the verifier a relying party
+  pairs with `bin/verify_offline.py`): the conformance rows, the rows of class `LK` included, and the held-state tests
+  run through it. Requisition's own copies under `tests/fixtures/requisition/` are not changed.
+- ONE RECORD FILE, ONE RECORD. A record file that is itself a record (a four-field envelope, one whose receipt_hash
+  is not text, an AgentReceipt form, a record of version 1) and also holds a record form under `decision`,
+  `statement`, `record` or `receipt` is two records: `gate.read_record_file` raises `gate.RecordFormAmbiguous` (a
+  `ValueError`, `code` `record_form_ambiguous`), and `bin/verify_offline.py` (the kit's, byte for byte) answers it
+  `record_form_ambiguous`, usage, exit 2. Before, the reader took the outer record and the gate the inner one. The
+  code table's row `record_form_ambiguous` names `aws_lib`.
+- THE SEATS OF A RECORD OF VERSION 1 ARE BOUND TO IT. `bin/verify_chain.py` holds each approval a statement or an
+  allow decision seats to that record: its act hash and `act_id`, an approving event (`approved` for the first seat,
+  `coapproved` for each later one), its principal (the record's sanctioner of that seat, never its requester), its
+  seat index and count, its window (holding the statement's `iat`) and its passkey's enrolment (the same principal),
+  else `seat_record_unbound`. An allow decision carries the authority group of the statement its `statement_id`
+  names, else `authority_group_mismatch`. Both are new codes of the chain verifier. Before, an approval for another
+  act, by another principal or of a refusing event counted as a seat.
+- A verdict is signed by its kind only: `bin/verify_chain.py` refuses a refusal or any kind other than a decision that
+  signs `allow` or `deny`, and a decision or refusal that signs another verdict
+  (`lab_authority_group_inconsistent`), as the kit's verifiers do.
+- `bin/verify_chain.py` judges a row of version 1 without its export's member `cosignature`: a co-signature riding
+  with it is `cosignature_invalid`, as before, and any other member beside the envelope is `envelope_malformed`. An
+  allow decision whose `statement_id` names a row that does not verify is judged by that row's refusal: neither its
+  authority group nor its seats' binding is judged through a row that is no record.
+
+- `redact_text` (and so `would_redact` and the intake checks of display values) now redacts a run of 65 or more key characters (letters, digits, `_`, `-`) that holds
+  `secret` or `SECRET`, whatever follows the run (`.` or `/` included) and whatever the case of its letters. Before, such
+  a run was left when a `.` or `/` followed it or when its letters were of mixed case. A run of 64 or fewer characters is
+  answered as before. Every step of the redactor now takes time linear in the length of its text (a long run of `-`, a
+  long run of `secret-`, or a long run of scheme-like text used to take time quadratic in its length).
+- `gate.read_record_file` takes the record forms `bin/verify_offline.py` takes, so one record file gets one answer: a
+  file that is a four-field envelope is the record, whatever members ride beside its fields; otherwise the record is the
+  envelope under `decision`, `statement` or `record`, and a member under one of those names that is not an envelope
+  holds no record. A file holding two records (two of those names, or one beside an AgentReceipt form under
+  `receipt`) is not read (`ValueError`). Before, it read only `decision`: a file under `statement` or `record` was
+  refused `record_malformed`, and a file holding a record under both `decision` and `statement` was judged by its
+  `decision`.
+- The release is built with uv 0.13.4 (`.github/release/uv-requirements.txt`, hash-pinned), the lowest release that
+  fixes GHSA-hq85-5cpj-mr62, GHSA-4gg8-gxpx-9rph and GHSA-pjjw-68hj-v9mw; `build.sh` reads its version with
+  `uv self version --short`.
+- The package summary names the MCP server target and the account-chain check; the package has keywords.
+- `RELEASING.md` of the repository (the source distribution does not hold it): the AWS sign-in and the release key are checked before the tag is made.
+- Records of version 1 are read (the record format, chapters 6a and 7.5), with the offline verifier kit's verdict:
+  `bin/verify_offline.py` takes `--floor nss|commercial` and a key file of version 1 as `--registry`, binds the record
+  to the arguments as before (the approval and the enrolment record bind no act: `act_hash_mismatch`, exit 1), and
+  runs `bin/lab-verify`, which judges the signatures by the kit's verifier of version 1, then holds the record to its
+  family (a `receipt_type` of the closed list of the twelve kinds of version 1, the schema `requisition.receipt.v1`,
+  the profile `production`: else `lab_record_family_unsupported`) and to the authority group of the record format
+  (else `lab_authority_group_inconsistent`, a new row of the code table), and answers `lab_v1_verified` (a new row)
+  on a pass; any other answer is FAIL exit 3 with its code. `bin/verify_chain.py` takes `--registry-v1` and `--floor`
+  and reads a chain of rows of both versions: a row of version 1 is judged as the kit judges it (an in-file port of
+  its order, ECDSA P-384 by a copy of its arithmetic, ML-DSA-87 by the vendored verifier) and then held to the same
+  family and authority group, under the same two codes; its link is the SHA-384 of the row before it, and two new
+  FAIL codes say a chain went back from version 1 (`record_version_downgrade`) or a row of version 1 is dated before
+  the row it follows (`occurred_at_backwards`). `--registry` is needed only when the chain holds a row of version 0.
+  No verdict on a record of version 0 changed.
+- `bin/verify_chain.py`, the seats of a record of version 1: no record of version 0 counts as one (every approver
+  enrols again at the switch). Each approval a row of version 1 names in its signed `approval_records` must be an
+  approval of version 1 of the chain before it, and the key it names must be enrolled by an enrolment record of
+  version 1 of the chain before the approval, with the same key and credential digests. Three new FAIL codes, rows of
+  the code table: `seat_record_version_0` (the approval, or the only enrolment of its key, is of version 0),
+  `seat_record_absent` (the chain does not hold the seat, or the seats are not as many as the signed `approval_rule`
+  requires) and `seat_record_shared` (two seats name one approval, or approvals that rest on one key or are given by
+  one approver).
+- What a pass says: a statement of record version 1 (signed `receipt_type` `requisition.statement.v1`, with `exp` and
+  no `verdict`) is reported as a statement, "This statement was valid until" its `exp`, as a lab statement is
+  (`bin/verify_offline.py` and `bin/verify_chain.py`, the same text as the Requisition verifiers).
+- `bin/export_chain.sh` writes a ninth column, `signatures` (a record of version 1's lines as one JSON array; empty for
+  a record of version 0).
+- `tests/vectors/record_v1_reader_vectors.v1.json`: records of version 1 the issuing system's lab path wrote, 509
+  cases over them, each with the kit's answer, forgeries of each chain and single forged records signed by the
+  issuing system's keys, each with the code every reader refuses it with, and a bank of authority groups with the
+  issuing system's answer on each; `tests/test_record_v1_readers.py` runs both tools over all of them. The
+  conformance corpus's code table gains the rows above and names `chain` beside the kit's codes of version 1 it now
+  prints (the corpus's 2,369 cases are unchanged). `tests/fixtures/requisition/` gains the receipt verifier's
+  vendored ML-DSA-87 file, which the kit's verifier of version 1 loads, and the refreshed `bin/lab-verify`.
+
+- Plain http no longer goes to the name `localhost`: a name resolves where a resolver or a hosts file says, and the
+  bearer credential would follow it in clear text. Loopback by IP literal (127.0.0.0/8, `::1`) is unchanged; use
+  `http://127.0.0.1` or `https`.
+
+- Every key of the conformance corpus's key files is one that `tests/vectors/conformance/tools/build.py` derives from the corpus's published seed: the records of the 375 rows over records of version 1 and a log are the issuing system's output signed under the development keys the seed gives (`lab-dev-ed25519`, `lab-dev-mldsa87`) and under fresh log keys, and `tests/vectors/conformance/tools/check_lab_keys.py` refuses a key file with any other entry (over the corpus's 3 key files, 6 entries, 0 not derived). The rows keep their ids and their expected answers; only the held states the log rows write changed, as the log key's digest did. The corpus here is the offline verifier kit's, byte for byte.
+
+- `bin/verify_offline.py` opens the vendored ML-DSA file (`bin/vendor/mldsa.py`) without following a link and without waiting, and reads it (at most 1 MiB + 1) only when it is a regular file; a pipe, a device or a link at its name is refused at once, where a pipe made it wait for ever.
+
+- Community documents: `SECURITY.md` gains the section "Reporting a vulnerability" (a private report, what to include, the time to a first answer, which versions get fixes), and the repository gains `CONTRIBUTING.md` and `GOVERNANCE.md`.
+
 ## 0.4.0
 
 The offline verifiers answer the conformance corpus of 2,369 cases (`tests/vectors/conformance/`, the byte copy of the
@@ -48,7 +148,7 @@ caller can see:
   kit's files). The release tag carries an ML-DSA-87 signature of its tag statement (`RELEASE-TAG.json`, a git note; the
   statement binds the tag object, the commit, the tree and `tree_sha384`, the SHA-384 of every file's bytes), checked
   before its OpenPGP signature. The release key file is of version 2 (release, retired, standby and test keys: a retired
-  key verifies only the digest lists it signed, a standby key signs nothing); `RELEASE-SHA384SUMS` beside
+  key verifies only the digest lists it signed, a standby key signs only a revocation of the release key); `RELEASE-SHA384SUMS` beside
   `RELEASE-SHA256SUMS`; a key transition statement signed by the retired key names the new one. The OpenPGP check reads
   ECDSA P-384 keys beside Ed25519, key sets, expiry and several retired tag keys, and refuses a NUL byte in
   `RELEASE-SIGNERS` or the transition statement. Both tag checks refuse a repository with a ref under `refs/replace/`, a

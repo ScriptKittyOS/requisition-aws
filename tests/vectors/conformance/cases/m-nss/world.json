@@ -1,0 +1,19 @@
+{
+  "act_hash": "233805d3df2945b392a8c01fcddbc22d4fae36d2a062087ae6d4d2b1540be1cbf8c26fe1b0b796f584c447817988fc1d",
+  "act_hash_act2": "7c4edc0be798e9ed7d7b7df91eb411de21c9ca41cd7d3e521ee23ed299f30458223f4db3c33a40cda82ff19dd63b67ac",
+  "act_hash_alg": "sha384+canonical_payload.v3",
+  "act_type": "payments.refund_send",
+  "chain_check_on_real_chain": "{:ok, []}",
+  "floor": "nss",
+  "signer": "kms",
+  "v1_kinds_in_chain": [
+    "requisition.approval.v1",
+    "requisition.decision.v1",
+    "requisition.outcome.v1",
+    "requisition.passkey_enrolment.v1",
+    "requisition.refusal.v1",
+    "requisition.statement.v1",
+    "requisition.use.v1"
+  ],
+  "world": "nss"
+}

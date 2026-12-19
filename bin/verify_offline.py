@@ -8,6 +8,8 @@
         [--checkpoint NOTE --inclusion-proof PROOF.json --witness-policy POLICY [--held-size N --held-root ROOT |
          --held-state FILE [--write-held-state]] [--consistency-proof PROOF.json]
          [--key-transition RECORD.json [--held-to-transition-proof PROOF.json]]]
+    python3 -I bin/verify_offline.py --arguments ARGS.json --act-type NAME --record RECORD.json \
+        --lab-verify /path/to/bin/lab-verify --registry KEYS-V1.json --floor nss|commercial [--at TIME]
 
 ARGS.json   the arguments object exactly as shown to the approvers (for the AWS demo's argument
             rows: {"agent", "session", "tool", "args": {...}}).
@@ -163,6 +165,25 @@ bin/lab-verify given must be one that takes the flag. A FAIL prints no line that
 show bin/lab-verify's own, behind "  | ", when its half passed and another half failed.
 tests/vectors/pass_lines_vectors.v1.json holds the rows.
 
+RECORD VERSION 1. A record with a member signatures (bare, or under "statement", "decision" or "record") is a record
+of version 1: signed_payload, a receipt_hash that is the SHA-384 of its signed bytes, and signature lines (ML-DSA-87,
+and ECDSA P-384 on the commercial floor). It is read with the key file of version 1 (--registry; GET /v1/keys under
+the record format of version 1) and the relying party's floor (--floor nss or commercial). The two halves: 1. the
+binding, as above (the act hash, act type and label; the display digest of requisition.statement.v1, the projection
+digest of requisition.decision.v1, compared with the arguments; an outcome of version 1 is the caller's report, as
+above; the approval and the enrolment record bind no act: act_hash_mismatch); 2. the signatures, judged by the offline
+verifier kit's verifier of version 1 through bin/lab-verify, run with --floor, --at when given and
+--allow-classical-only only when given (it lifts nothing for version 1), never with --accept-signer. bin/lab-verify
+must answer lab_v1_verified with exit 0. Its usage answer (no floor among them: floor_missing) is exit 2; any other
+refusal is FAIL exit 3 with its code, the kit's verifier's (envelope_malformed, receipt_hash_mismatch,
+signature_invalid, key_revoked, key_verification_ended, required_line_missing, ...), except its act binding codes, for
+which the binding's own answer (exit 1) is given. No section 3: --require-pq, and a key file that holds an ML-DSA-87
+entry, are met by the floor's ML-DSA-87 line, which the kit's verifier requires. A co-signature (--cosignature, or a
+member cosignature beside the record), --accept-signer and the log checkpoint's flags are of a lab record of version
+0: given with a record of version 1, they are usage (exit 2), nothing judged; --floor given with a record of version 0
+is usage too. A pass is exit 0: no signer set applies to a record of version 1 (the key file given is the relying
+party's trust).
+
 EXIT: 0 every half passes (binding equal; lab-verify lab_kms_key for a signer-kms record whose key every key file
 entry of it says signer kms, else lab_dev_key, or for an ML-DSA-87 record
 lab_signature_unchecked_mldsa87 with its exit 7 AND the ML-DSA-87 signature valid here) and it is A KMS PASS: the
@@ -195,6 +216,7 @@ import binascii
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -237,6 +259,13 @@ LAB_STRIPPED = "lab_cosignature_stripped"
 # given, whatever JSON value it holds (null included), and judged as one: the flag's presence, never the value's.
 NO_COSIGNATURE = type("NoCosignature", (), {"__repr__": lambda self: "NO_COSIGNATURE"})()
 OUTCOME_KIND = "requisition.lab.outcome.v0"  # the outcome record
+# RECORD VERSION 1 (the module docstring): the outcome and decision kinds of version 1, the code of bin/lab-verify's pass
+# of a record of version 1, and the codes of its act binding (judged here as the binding half)
+OUTCOME_KINDS = (OUTCOME_KIND, "requisition.outcome.v1")
+DECISION_KINDS = ("requisition.lab.decision.v0", "requisition.decision.v1")
+LAB_V1_PASS = "lab_v1_verified"
+# bin/lab-verify's codes of the act binding begin so; the binding (section 1) gives its own answer for them
+LAB_ACT_PREFIX = "lab_act_hash_"
 # The lab KMS keys' key id prefix by algorithm, and their signer label: bin/lab-verify's two assignments of
 # these names, copied (tests/test_cosign.py compares the two files' source). A KMS key id is the prefix +
 # the key ARN's resource id.
@@ -698,23 +727,57 @@ def envelope_from_form(form):
 RECORD_FORMS = ("decision", "statement", "record", "receipt")
 
 
-def envelope_of(record):
-    if _is_envelope(record) or _is_hashless_envelope(record):
-        return record
-    if _is_form(record):
-        return envelope_from_form(record)
+def _is_v1(obj):
+    """A record of version 1: an object with a member signatures (the kit's verifier dispatches the same way)."""
+    return isinstance(obj, dict) and "signatures" in obj
+
+
+def _is_record(obj):
+    """A record form a wrapper may hold: a record of version 1, a four-field envelope, an AgentReceipt form."""
+    return _is_v1(obj) or _is_envelope(obj) or _is_form(obj)
+
+
+def record_in_file(record):
+    """ONE RECORD FILE, ONE RECORD: (None, the file) when the file is itself the record, (its name, the record) for the
+    one record a wrapper holds, (None, None) when there is none. The file is itself the record when it is
+    a record form (a record of version 1, a four-field or hashless envelope, an AgentReceipt form), and then it holds
+    no record form under decision, statement, record or receipt; a file that is no record form holds at most one there.
+    A record beside another (outer and inner, or two wrapped) is not read (usage, record_form_ambiguous), never one of
+    them judged in silence: every reader of a record file (requisition-aws's and requisition-ts's) picks by this rule."""
     if not isinstance(record, dict):
-        raise Refused("no lab record found")
-    forms = [name for name in RECORD_FORMS if _is_envelope(record.get(name)) or _is_form(record.get(name))]
+        return None, None
+    forms = [name for name in RECORD_FORMS if _is_record(record.get(name))]
+    if _is_record(record) or _is_hashless_envelope(record):
+        if forms:
+            raise Refused("the record file is a record and holds another under %s: which one is meant is not read "
+                          "(record_form_ambiguous)" % ", ".join(forms), "record_form_ambiguous")
+        return None, record
     if len(forms) > 1:
         raise Refused("the record file holds more than one record (%s): which one is meant is not read "
                       "(record_form_ambiguous)" % ", ".join(forms), "record_form_ambiguous")
-    form = record.get("receipt")
-    if _is_form(form):
-        return envelope_from_form(form)
-    for key in ("decision", "statement", "record"):
-        if _is_envelope(record.get(key)):
-            return record[key]
+    return (forms[0], record[forms[0]]) if forms else (None, None)
+
+
+def v1_record_of(record):
+    """The record of version 1 the record file holds (record_in_file): the file itself, or the one under decision,
+    statement or record; else None."""
+    name, held = record_in_file(record)
+    return held if _is_v1(held) and name != "receipt" else None
+
+
+def envelope_of(record):
+    """The record of version 0 the record file holds (record_in_file): the file itself, an AgentReceipt form under
+    receipt, or a four-field envelope under decision, statement or record. Any other record form a wrapper holds is
+    counted by record_in_file and not read here."""
+    if not isinstance(record, dict):
+        raise Refused("no lab record found")
+    name, held = record_in_file(record)
+    if name is None and (_is_envelope(held) or _is_hashless_envelope(held)):
+        return held
+    if name in (None, "receipt") and _is_form(held):
+        return envelope_from_form(held)
+    if name in ("decision", "statement", "record") and _is_envelope(held):
+        return held
     raise Refused("no four-field lab record or AgentReceipt form found")
 
 
@@ -764,11 +827,28 @@ MEMBER_NOT_A_COSIGNATURE = ("co-signature: none (the member \"cosignature\" besi
 # --- the post-quantum half ---------------------------------------------------------------------
 
 
+def _read_regular_vendored(path):
+    """The bytes (at most 1 MiB + 1) of the regular file at `path`, or None: opened without following a link and without
+    waiting, read only if it is a regular file, so a pipe or a device put at its name never stalls the run."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    try:
+        if os.fstat(descriptor).st_mode & 0o170000 != 0o100000:
+            return None
+        with os.fdopen(os.dup(descriptor), "rb") as handle:
+            return handle.read((1 << 20) + 1)
+    finally:
+        os.close(descriptor)
+
+
 def load_mldsa(path=MLDSA_PATH, pinned=MLDSA_SHA256):
     """Load the vendored verifier by path (python -I does not put this directory on sys.path),
     refusing it unless its bytes hash to the pinned SHA-256."""
-    with open(path, "rb") as handle:
-        source = handle.read()
+    source = _read_regular_vendored(path)
+    if source is None:
+        raise Refused("bin/vendor/mldsa.py is not a readable regular file")
     if hashlib.sha256(source).hexdigest() != pinned:
         raise Refused("bin/vendor/mldsa.py is not the pinned file (sha256 %s)" % pinned)
     name = "requisition_vendored_mldsa"
@@ -901,14 +981,24 @@ def derivation_label(envelope):
     return LABEL
 
 
+def receipt_hash_of(envelope):
+    """The receipt hash the record's bytes give: SHA-384 for a record of version 1 (N-3.16), SHA-256 for version 0."""
+    digest = hashlib.sha384 if _is_v1(envelope) else hashlib.sha256
+    return digest(envelope["signed_payload"].encode("utf-8")).hexdigest()
+
+
+def hash_name(envelope):
+    return "SHA-384" if _is_v1(envelope) else "SHA-256"
+
+
 def check_binding(args, act_type, envelope):
     """Return (lines, ok, recomputed_act_hash)."""
     lines, ok = [], True
     label = derivation_label(envelope)
     recomputed = act_hash(act_type, args, label)
     digest = display_digest(args)
-    if hashlib.sha256(envelope["signed_payload"].encode("utf-8")).hexdigest() != envelope["receipt_hash"]:
-        return ["receipt_hash: MISMATCH (not the SHA-256 of signed_payload)"], False, recomputed
+    if receipt_hash_of(envelope) != envelope["receipt_hash"]:
+        return ["receipt_hash: MISMATCH (not the %s of signed_payload)" % hash_name(envelope)], False, recomputed
     try:
         signed = loads_strict(envelope["signed_payload"])
     except ValueError as error:
@@ -918,7 +1008,7 @@ def check_binding(args, act_type, envelope):
         return ["signed_payload: no metadata"], False, recomputed
     kind = signed.get("receipt_type")
     lines.append("record: %s (receipt_hash %s)" % (kind, envelope["receipt_hash"]))
-    if kind == OUTCOME_KIND:
+    if kind in OUTCOME_KINDS:
         lines.append("outcome reported by the caller (not proof the effect happened): %s, result_digest %s, "
                      "evidence %s, reported_at %s" % (md.get("outcome"), md.get("result_digest"),
                                                      md.get("evidence"), md.get("reported_at")))
@@ -931,7 +1021,7 @@ def check_binding(args, act_type, envelope):
         if code is not None and not isinstance(code, str):
             lines.append("code: NOT TEXT (signed %r)" % (code,))
             ok = False
-    digest_member = "display_projection_digest" if kind == "requisition.lab.decision.v0" else "display_digest"
+    digest_member = "display_projection_digest" if kind in DECISION_KINDS else "display_digest"
     signed_hash = md.get("act_hash")
     if not isinstance(signed_hash, str) and isinstance(signed.get("payload_hash"), str):
         # a record that binds its act in payload_hash (Requisition's effector allow). bin/lab-verify reads payload_hash
@@ -959,7 +1049,7 @@ def check_binding(args, act_type, envelope):
 
 
 def run_lab_verify(lab_verify, envelope, registry, expected_hash, python, accept_signers=(), checkpoint=(),
-                   cosignature=NO_COSIGNATURE, at=None):
+                   cosignature=NO_COSIGNATURE, at=None, v1_flags=None):
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "record.json")
         with open(path, "w") as handle:
@@ -967,8 +1057,9 @@ def run_lab_verify(lab_verify, envelope, registry, expected_hash, python, accept
             # bytes as this file, and with the checkpoint flags its bytes are in the record's leaf
             json.dump(dict(envelope, cosignature=cosignature) if cosignature is not NO_COSIGNATURE else envelope, handle)
         proc = subprocess.run(
-            [python, "-I", lab_verify, "--receipt", path, "--registry", registry, "--act-hash", expected_hash,
-             LAB_CLASSICAL] + [a for label in accept_signers for a in ("--accept-signer", label)]
+            [python, "-I", lab_verify, "--receipt", path, "--registry", registry, "--act-hash", expected_hash]
+            + ([LAB_CLASSICAL] if v1_flags is None else v1_flags)
+            + [a for label in accept_signers for a in ("--accept-signer", label)]
             + list(checkpoint) + ([] if at is None else ["--at", at]),
             capture_output=True,
             text=True,
@@ -1061,7 +1152,7 @@ def check_cosignature(envelope, cosignature, registry, mldsa=None, accept_signer
 # carry is reported as what the record says, never compared with a clock, for two kinds of record and no other. The
 # kind is read from the signed bytes (window_kind): a decision that allowed carries the verdict "allow" in its
 # metadata (WINDOW_DECISION: its deadline is exec_not_after, or not_after when that is absent, and its start is
-# decided_at); a statement is a record whose signed receipt_type is WINDOW_STATEMENT_TYPE and whose metadata carries
+# decided_at); a statement is a record whose signed receipt_type is in WINDOW_STATEMENT_TYPES and whose metadata carries
 # no verdict member and carries exp (WINDOW_STATEMENT: its deadline is exp, its start nbf). Every other record has no
 # window: a verdict that is not "allow" allowed nothing, a record of another kind that signs exp and no verdict is no
 # statement, and a record with no verdict and no exp is neither kind (a caller grant signs not_after, the day the
@@ -1076,8 +1167,9 @@ PASS_LINE = (
 # each kind: (the sentence its deadline is reported in, the members read as its end, the members read as its start)
 WINDOW_DECISION = ("This decision allowed execution until %s.", ("exec_not_after", "not_after"), ("decided_at",))
 WINDOW_STATEMENT = ("This statement was valid until %s.", ("exp",), ("nbf",))
-# the signed receipt_type of a statement record, the only kind whose exp is reported
-WINDOW_STATEMENT_TYPE = "requisition.lab.statement.v0"
+# the signed receipt_type of a statement record, the only kind whose exp is reported: a lab statement (record
+# version 0) or a statement of record version 1
+WINDOW_STATEMENT_TYPES = ("requisition.lab.statement.v0", "requisition.statement.v1")
 WINDOW_INSTANT_SHAPE = "dddd-dd-ddTdd:dd:ddZ"
 
 
@@ -1097,11 +1189,11 @@ def window_instant(value):
 def window_kind(signed, metadata):
     """WINDOW_DECISION, WINDOW_STATEMENT or None: the kind of record a deadline is reported for. A signed verdict
     decides alone: a record that carries one is a decision, and it allowed only when the verdict is the text
-    "allow". A record that carries none is a statement when its signed receipt_type is WINDOW_STATEMENT_TYPE and it
+    "allow". A record that carries none is a statement when its signed receipt_type is in WINDOW_STATEMENT_TYPES and it
     carries exp, and is neither kind otherwise."""
     if "verdict" in metadata:
         return WINDOW_DECISION if metadata["verdict"] == "allow" else None
-    if signed.get("receipt_type") != WINDOW_STATEMENT_TYPE:
+    if signed.get("receipt_type") not in WINDOW_STATEMENT_TYPES:
         return None
     return WINDOW_STATEMENT if "exp" in metadata else None
 
@@ -1218,9 +1310,21 @@ def held_state_before(opts):
         return None
 
 
-def held_state_written(opts, before):
+def held_log_keys(lines):
+    """THE HELD LOG KEYS (CHECKPOINTS.md): the SHA-384 (hex) of each log key that signed the checkpoint, as the pass's
+    lines "log checkpoint: signed by the log key <name>+<id>, public key SHA-384 <hex>" name them, sorted; ValueError
+    when they name none."""
+    keys = sorted(set(m.group(1) for m in re.finditer(
+        r"^(?:\| )?log checkpoint: signed by the log key \S+, public key SHA-384 ([0-9a-f]{96})$", lines, re.M)))
+    if not keys:
+        raise ValueError("cannot write the held-state file: the pass names no log key that signed the checkpoint")
+    return keys
+
+
+def held_state_written(opts, before, lines):
     """After a PASS: the checkpoint's state (origin, size and root: the first three lines of the note bin/lab-verify's
-    verify_receipt.py accepted) written by HELD-STATE; the line that says what happened, or None."""
+    verify_receipt.py accepted; log_keys, the log keys bin/lab-verify's pass `lines` name) written by HELD-STATE; the
+    line that says what happened, or None."""
     flags = opts["checkpoint"]
     try:
         with open(flags[flags.index("--checkpoint") + 1], "rb") as handle:
@@ -1228,7 +1332,8 @@ def held_state_written(opts, before):
         origin, size, root = rows[0], int(rows[1]), rows[2]
     except (OSError, ValueError, IndexError) as error:
         raise ValueError("cannot write the held-state file: the checkpoint's first three lines are not read (%s)" % error)
-    text = json.dumps({"origin": origin, "root": root, "size": size}, sort_keys=True) + "\n"
+    text = json.dumps({"log_keys": held_log_keys(lines), "origin": origin, "root": root, "size": size},
+                      sort_keys=True) + "\n"
     return write_held_state(flags[flags.index("--held-state") + 1], text, origin, size, before, load)
 
 
@@ -1253,7 +1358,7 @@ def check_expected(opts, signed):
 def refusal_of_binding(envelope):
     """The verdict_code of a binding that did not hold: the record's own hash first, then its signed bytes not read by
     the reading rule, else the act it binds is not these arguments' (act_hash_mismatch: any bound member differs)."""
-    if hashlib.sha256(envelope["signed_payload"].encode("utf-8")).hexdigest() != envelope["receipt_hash"]:
+    if receipt_hash_of(envelope) != envelope["receipt_hash"]:
         return "receipt_hash_mismatch"
     try:
         signed = loads_strict(envelope["signed_payload"])
@@ -1275,9 +1380,84 @@ def fail(message, code, status):
     return status
 
 
+def main_v1(opts, args, record, envelope, registry):
+    """RECORD VERSION 1 (the module docstring): the binding (this file) and the signatures (the kit's verifier of version
+    1, through bin/lab-verify, under --floor); a FAIL names the first that refuses, in the order: bin/lab-verify's
+    usage answer (exit 2), its refusal of the signatures (exit 3, its code: the kit's), the binding (exit 1)."""
+    given = [name for name, why in (
+        ("cosignature", "--cosignature"), ("accept-signer", "--accept-signer"),
+        ("write-held-state", "--write-held-state")) if name in opts]
+    if opts["checkpoint"]:
+        given.append("the log checkpoint's flags")
+    if isinstance(record, dict) and record is not envelope and "cosignature" in record:
+        given.append("a member cosignature beside the record")
+    if given:
+        print("input: a record of version 1, given with %s" % ", ".join(given))
+        print("verdict: USAGE (a record of version 1 carries its signature lines in itself and is judged under the key "
+              "file given alone; co-signatures, accepted signers and the log checkpoint are of a lab record of version "
+              "0; nothing was judged)")
+        return EXIT_USAGE
+    if not all(isinstance(envelope.get(name), str) for name in ("signed_payload", "receipt_hash")):
+        lines, ok, recomputed = ["record: a record of version 1 whose signed_payload or receipt_hash is not text"], \
+            False, act_hash(opts["act-type"], args)
+        lines[0] += " (the binding is not read; the signatures' half names the refusal)"
+    else:
+        lines, ok, recomputed = check_binding(args, opts["act-type"], envelope)
+    # a record whose signed_payload or receipt_hash is not text has no binding to read: the signatures' half refuses it
+    # (the kit's envelope_malformed), and a pass of that half would be no answer this file expects
+    binding_code = None if ok else (refusal_of_binding(envelope) if isinstance(envelope.get("signed_payload"), str)
+                                    and isinstance(envelope.get("receipt_hash"), str) else "inner_answer_unexpected")
+    if ok and ("expect-receipt-type" in opts or "expect-statement-id" in opts):
+        expected_lines, binding_code = check_expected(opts, loads_strict(envelope["signed_payload"]))
+        lines += expected_lines
+        ok = binding_code is None
+    print("== 1. the binding: these arguments, this act type, this signed record (of version 1)")
+    for line in lines:
+        print("  " + line)
+    print("== 2. the record's signatures: the kit's verifier of version 1, through bin/lab-verify, unchanged")
+    flags = (([] if "floor" not in opts else ["--floor", opts["floor"]])
+             + ([LAB_CLASSICAL] if opts.get("allow-classical-only") else []))
+    exit_code, verdict_code, output = run_lab_verify(
+        opts["lab-verify"], envelope, opts["registry"], recomputed, opts.get("python", sys.executable or "python3"),
+        (), (), NO_COSIGNATURE, opts.get("at"), v1_flags=flags)
+    for line in output.splitlines():
+        print("  | " + line)
+    print("  lab-verify exit %d, verdict_code %s" % (exit_code, verdict_code))
+    passed = exit_code == EXIT_OK and verdict_code == LAB_V1_PASS
+    if passed and (opts.get("require-pq") or pq_pinned(registry)):
+        print("  post-quantum REQUIRED (%s): met (the floor's ML-DSA-87 line verified)"
+              % ("--require-pq" if opts.get("require-pq") else "key file policy"))
+    if exit_code == EXIT_USAGE:
+        print("verdict: USAGE (bin/lab-verify judged nothing: its answer above)")
+        if isinstance(verdict_code, str):
+            print("verdict_code: %s" % verdict_code)
+        return EXIT_USAGE
+    act_answer = isinstance(verdict_code, str) and verdict_code.startswith(LAB_ACT_PREFIX)
+    if not passed and not act_answer:
+        code = (verdict_code if isinstance(verdict_code, str) and verdict_code not in LAB_PASS_CODES + (LAB_V1_PASS,)
+                else "inner_answer_unexpected")
+        return fail("lab-verify did not answer %s with exit 0 for this record of version 1" % LAB_V1_PASS, code,
+                    EXIT_LAB_VERIFY)
+    if not ok:
+        return fail("the signed record does not bind these arguments", binding_code, EXIT_MISMATCH)
+    if not passed:
+        return fail("lab-verify did not answer %s with exit 0 for this record of version 1" % LAB_V1_PASS,
+                    verdict_code, EXIT_LAB_VERIFY)
+    signed = loads_strict(envelope["signed_payload"])
+    said = ("What it records is the caller's report, above, not proof the effect happened."
+            if signed.get("receipt_type") in OUTCOME_KINDS else "What it decided is its signed verdict, above.")
+    print("verdict: PASS -- the record of version 1 is bound to these arguments and its signature lines are valid "
+          "under the floor %s and the keys of the key file given (the kit's verifier, through bin/lab-verify). %s"
+          % (opts["floor"], said))
+    for line in [PASS_LINE] + window_lines(signed, opts.get("at")):
+        print(line)
+    return EXIT_OK
+
+
 def main(argv):
     opts, i = {"checkpoint": []}, 0
-    flags = ("--arguments", "--act-type", "--record", "--lab-verify", "--registry", "--python", "--cosignature")
+    flags = ("--arguments", "--act-type", "--record", "--lab-verify", "--registry", "--python", "--cosignature",
+             "--floor")
     while i < len(argv):
         if argv[i] == "--require-pq":
             opts["require-pq"] = True
@@ -1309,7 +1489,8 @@ def main(argv):
             i += 1
         else:
             print("usage: verify_offline.py --arguments ARGS.json --act-type NAME --record RECORD.json "
-                  "--lab-verify PATH --registry KEYS.json [--cosignature COSIG.json] [--require-pq] [--allow-classical-only] "
+                  "--lab-verify PATH --registry KEYS.json [--floor nss|commercial] [--cosignature COSIG.json] "
+                  "[--require-pq] [--allow-classical-only] "
                   "[--expect-receipt-type TYPE] [--expect-statement-id HEX] "
                   "[--at YYYY-MM-DDTHH:MM:SSZ] "
                   "[--accept-signer LABEL]... [--python python3] [--checkpoint NOTE --inclusion-proof PROOF.json "
@@ -1335,6 +1516,14 @@ def main(argv):
     try:
         args = load(opts["arguments"])
         record = load(opts["record"])
+        v1 = v1_record_of(record)
+        if v1 is not None:
+            registry = load(opts["registry"])
+            act_hash(opts["act-type"], args)
+            return main_v1(opts, args, record, v1, registry)
+        if "floor" in opts:
+            raise ValueError("--floor judges a record of version 1 (a record with a member signatures); this record "
+                             "is of version 0")
         envelope = envelope_of(record)
         cosignature = cosignature_of(record)
         if "cosignature" in opts:
@@ -1528,7 +1717,7 @@ def main(argv):
     if opts.get("write-held-state"):
         # every half passed: the held-state file may now be written (HELD-STATE), once, here
         try:
-            written = held_state_written(opts, held_before)
+            written = held_state_written(opts, held_before, output)
         except ValueError as error:
             print("verdict: USAGE (%s)" % error)
             return EXIT_USAGE

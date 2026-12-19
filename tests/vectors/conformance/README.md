@@ -7,8 +7,11 @@ the Python receipt verifier (`verify_receipt.py`), the Elixir receipt verifier (
 (`verify_chain.py`), the record check of the `requisition-aws` gate, and the offline verifier of `requisition-ts`
 (`verifyRecord`). Two verifiers that agree on every row give the same answer to the same bytes.
 
-Every key in this corpus is synthetic. Each private key is derived from a public seed text (`tools/build.py`,
-`SEED`), so anyone can sign with it and nothing it signs proves anything outside these tests.
+Every key in this corpus is a test key. The keys `tools/build.py` makes are synthetic: each private key is derived from
+a public seed text (`SEED`), so anyone can sign with it and nothing it signs proves anything outside these tests. The
+records under `cases/m-commercial/` and `cases/m-nss/` were not made here: the issuing system wrote them with its own
+signer under the test keys of its own test suite (below, "Minted records"); their key files hold those test keys'
+public halves, and nothing they sign proves anything outside these tests either.
 
 ## Files
 
@@ -16,6 +19,7 @@ Every key in this corpus is synthetic. Each private key is derived from a public
 - `cases/<folder>/...`: the input files of a row. `cases/args.json` and `cases/args-other.json` are the arguments
   objects shared by many rows.
 - `codes.json`: the one table of every code these verifiers print (below).
+- `minted.json`: the rows over the minted records (below, "Minted records"); `tools/build.py` adds them to `cases.json`.
 - `MANIFEST.sha256`: the SHA-256 of every file above. A runner refuses to give a verdict when one differs.
 - `tools/build.py`, `tools/mldsa87-sign.mjs` and `tools/p384-sign.mjs`: the generator. `python3 -I tools/build.py
   --noble-dir DIR` writes every file; `--check` compares and exits 1 on any difference. DIR holds
@@ -28,9 +32,9 @@ Every key in this corpus is synthetic. Each private key is derived from a public
 |---|---|
 | `id` | unique name of the row |
 | `class` | the defect class the row tests: one of the labels of "The classes", below |
-| `profile` | the record family (`evaluation-lab` for every row of this version) |
+| `profile` | the record family: `evaluation-lab` (2,406 rows) or `production` (338 rows: every row of classes `V1C`, `V1D`, `V1F` and `V1W`) |
 | `surface` | the interface the row is run through: `receipt` (a receipt verifier: `--receipt --registry`, and the log checkpoint flags), `lab` (lab-verify: `--receipt --registry --act-hash`), `offline` (verify_offline: `--arguments --act-type --record --registry --lab-verify`), `chain` (verify_chain: `--registry --export`), `record` (a library's record check: the record, the key file, the expected act), `kit` (a script of this kit) |
-| `inputs` | the files and values the surface takes, by role (a `record` row's expected act is the arguments of `@args` under the act type `payments.refund_send`, or the row's `expect_act_type` where it has one); a file name is relative to `cases/<files_of or id>/`; `@args` and `@args-other` name the shared arguments files; `@scratch:NAME` is a file the runner creates in an empty folder of its own (the held-state file) |
+| `inputs` | the files and values the surface takes, by role (a `record` row's expected act is the arguments of `@args` under the act type `payments.refund_send`, or the row's `expect_act_type` where it has one); a file name is relative to `cases/<files_of or id>/`; `@args` and `@args-other` name the shared arguments files; `@scratch:NAME` is a file the runner creates in an empty folder of its own (the held-state file), where the row's `held_state_before` names a file of the row that the runner copies there first (the held state the relying party starts with); the log checkpoint's inputs are `checkpoint`, `inclusion_proof`, `witness_policy`, `held_state`, `consistency_proof`, `key_transition` and `held_to_transition_proof`, each given to its flag |
 | `flags` | further command-line flags, in order |
 | `options` | for the `record` surface: `requirePq`, `allowClassicalOnly`, `acceptSigners` (absent: the library's default set, `kms` alone; `"any"`: every signer; else the list of signer labels) |
 | `expect` | `{"answer": "pass" or "refuse" or "usage", "code": the refusal code or null}` |
@@ -55,6 +59,40 @@ library's key file read with its constructor's default does the same; `--accept-
 accepts every signer, and `any` beside a label is a usage error. A pass is a KMS pass only when the record's signed signer
 is `kms` and every entry of the key file that holds its public key says signer `kms`; any other pass is a lab pass. The receipt verifiers read no signer: the registry of chapter 10 of the
 record format names none.
+
+## Minted records
+
+`cases/m-commercial/`, `cases/m-nss/` and `cases/m-log/` hold records the issuing system wrote on its real lab path, in
+three worlds. `commercial` and `nss` hold records of version 1 (a proposal, two passkey approvals, the statement, an
+allow and its use and outcome, a deny, a second act approved and allowed, the window ledger's refusal): `commercial`
+with an ML-DSA-87 line and an ECDSA P-384 line, `nss` with one ML-DSA-87 line and the floor `nss`. `records/` is each
+record as written, `answers/` the answers served; `signed/` is a record changed one way and signed again by the issuing
+system's own signer with the same keys (a faulty or compromised issuing path); `displayed/` and `wrapped/` are records
+as written with members added outside the signed bytes (what a holder of a record can do with no key). `world.json`
+names the act type, the act hashes and the floor. `chains/` is the account chain the issuing system exported
+(`export.json`), and that chain with records changed one way and the chain after them signed again by the issuing
+system's own signer (`seat_*.json`). `m-log` holds the log's checkpoints and their key changes: `notes/` the signed
+checkpoints, `changes/` the key changes and the lists of them, `proofs/` the log's inclusion and consistency proofs,
+`held/` and `policies/` the relying party's own inputs, written beside the checkpoints by the recipe, `records/r1.json`
+the logged record. `minted.json` holds the rows over all of it; `tools/build.py` changes none of these bytes.
+
+Every key in these files is derived from the corpus's published seed, as every other key of the corpus is: the development
+keys of the key files (`lab-keys.json` of each world, the Ed25519 key named `lab-dev-ed25519` and the ML-DSA-87 key
+named `lab-dev-mldsa87`) are the keys `tools/build.py` makes from that seed and those names, so their private halves
+are public. `python3 -I tools/check_lab_keys.py --noble-dir DIR` derives them and refuses a key file with an entry
+that is not one of them. The log keys of `m-log` (B, C and X) are not derived: they are random, were made once for the
+run, and appear only in the notes, the policies and the key lists of that world, never in a key file.
+
+Not every record of `m-log` is the real producer's output. The checkpoint producer refuses a retired key that signs again
+and a retired key that hands the log to a second successor. Three kinds of file were therefore made with a signer
+that is deliberately faulty (the producer with that one refusal turned off, in the test only), to model a compromised
+issuing path; rows of class `LK` read them (a reader refuses the fork they show, and one control shows only the change to X): the notes `c6.x.v1` (the retired key A hands
+the log to X, and X signs) and `c9.b.v1` (the retired key B signs again), the key change `changes/a-to-x.json`, and the
+lists that name X (`list-a-b-a-x-b-c.json`, `list-a-b-a-x.json`, `list-a-x.json`). Every other file of `m-log` is the real
+producer's output as written, or an input the recipe writes beside it: the notes `c3.a.v1`, `c4.b.v1`, `c5.b.v1`,
+`c7.c.v1` and `c8.c.v1` (the key chain A, B, C), the changes `a-to-b.json` and `b-to-c.json` and the lists made from them,
+and the proofs and the record the log served. `a-to-b.endorsement-changed.json`, the held states and the policies are
+made by the recipe from those files.
 
 ## The classes
 
@@ -81,8 +119,13 @@ test, and no other document defines it. The labels C9 and C12 are not used: no r
 | `hands` | the signed hands label in its current spelling passes |
 | `K` | the envelope's key_id bound to the signed one; a key's standing judged by its public key (one public key under two ids takes the strictest standing); a key file with an entry that fails its own form refused as a whole |
 | `Q` | the post-quantum expectation and a stripped co-signature on every surface (a member `cosignature` that is not a co-signature is none); a co-signature beside the four fields of the record's own envelope, bare or inside an answer's `{decision}` form, judged as one beside the wrapped record (the `q-member-` rows), and one inside the wrapped envelope with a different one beside the wrapper refused as two (usage where a record file is read, `cosignature_invalid` on the chain); and no flag of a public verifier lifting either (`--cosignature-checked-by-caller` is no argument: usage); the stripped refusal is the last before the post-quantum expectation, so a stripped record that also fails an earlier check (its signature, its key's standing or window, the key_id binding, the reading rule, the key file's form) answers that check's code, never `cosignature_stripped` (the `q-order-` rows, each beside a control that announces no co-signature) |
+| `LK` | the log's key changes (the offline verifier kit's `verifier/CHECKPOINTS.md`, "Key changes"): a log key has one successor (two changes from one key are `checkpoint_key_fork`), the changes are followed from the key the relying party starts from, and only the last key of that chain signs the checkpoint (a key the chain retired signs nothing: `checkpoint_no_trusted_signature`); a change no chain reaches is `checkpoint_transition_unendorsed`; and the held state names the log key(s) that signed the checkpoint it holds, so a refreshed pin list cannot swap the log's key. The rows read `cases/m-log/`, which the issuing system's own log wrote (the log signer, key changes and proofs); the relying party's lists of changes and held-state files are written beside them, and the one change with a byte of its endorsement changed, and the four held-state files whose `log_keys` is no list of distinct SHA-384 digests (a usage error: exit 2), are hand-built (their rows say so) |
 | `R` | one reading rule and one key rule on every surface: integers within +-(2^53-1), a retired key with no `valid_to`, an algorithm that is absent or not exactly `ed25519` or `mldsa87`, signed metadata that is not an object, an absent `receipt_hash` |
 | `V1` | a record of version 1 (signature lines under a floor the relying party names with `--floor`): on `nss` one ML-DSA-87 line decides alone and an ECDSA P-384 line is never looked at; on `commercial` both lines are required and both must verify; a line under a key the key file does not name is not looked at, one of an unknown algorithm under a key it names is refused; the envelope's form, its SHA-384 receipt hash, the key rule of version 1 (`sign_until`, `verify_until`, the instant of verification `--at`), the forms of each key and signature, the bound of 4,096 signed bytes; no floor, or an unknown one, is a usage error. A row that names `mldsa87` in `needs` rests on an ML-DSA-87 signature checked: a receipt verifier whose runtime cannot check one answers it usage, `mldsa87_unavailable_in_runtime` |
+| `V1C` | the seats of an account chain of version 1 are bound to the record that names them: the real chain passes (the lab's development key under its version 0 rows: a lab pass); an allow decision whose authority group is not its statement's is `authority_group_mismatch`; an approval seated for another act, by another principal than the record's sanctioner, given by its requester, of an event that is not an approving one, whose window does not hold the statement, or whose passkey's enrolment names another principal, is `seat_record_unbound` (minted records) |
+| `V1D` | the envelope of a record of version 1 is closed: exactly `signed_payload`, `receipt_hash` and `signatures`. A record the issuing system signed, with one member added beside the three (a displayed `verdict`, `receipt_type`, `status`, `sequence` or `metadata`, a note, a public key, a co-signature, a null), is refused `envelope_malformed` by the receipt verifiers and lab-verify, never shown; each record as issued passes (minted records) |
+| `V1F` | the family and the authority group of a record of version 1, held by every reader that says it verified one, the receipt verifiers included: a record the issuing system signed (its own signer and keys) outside the family (`requisition.receipt.v1`, a kind of version 1, profile `production`) is `lab_record_family_unsupported`; one whose authority group is not the record format's, or that signs a verdict its kind does not sign (a decision signs allow or deny, a refusal signs refuse, no other kind signs one), is `lab_authority_group_inconsistent` (minted records) |
+| `V1W` | one record file, one record, for a record of version 1: a file that is itself a record and also holds a record form under `decision`, `statement`, `record` or `receipt`, or that holds two wrapped records, is a usage error, `record_form_ambiguous`, whichever reader reads it; a bare record, one wrapped record and an answer of the issuing system are read (minted records) |
 | `W` | an instant that names no real date or time (in a signed `occurred_at` or a key window) is not an instant |
 
 ## Running it

@@ -2,7 +2,7 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """The interceptor puts a caller key in the target's caller header only when it has the target's form.
 
-The round-2 review: the interceptor wrote its caller key into the header without checking the form the target
+Before: the interceptor wrote its caller key into the header without checking the form the target
 accepts (printable ASCII, at most 512 characters, no leading or trailing space). A JWT key with a long or non-ASCII
 ``sub`` was refused at the target; one with CR/LF would be handed to the Gateway as a header value. Now the call is
 refused at the interceptor before anything is proposed (fail closed), and the log names no value."""

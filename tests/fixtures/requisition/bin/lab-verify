@@ -4,7 +4,7 @@
 """bin/lab-verify -- check a Requisition lab record offline. It never reports trust.
 
     python3 -I bin/lab-verify --receipt RECORD.json --registry LAB-KEYS.json --act-hash HEX [--accept-signer LABEL]... [--allow-classical-only] [--at TIME]
-        [--checkpoint NOTE --inclusion-proof PROOF.json --witness-policy POLICY [--held-size N --held-root ROOT |
+        [--floor nss|commercial] [--checkpoint NOTE --inclusion-proof PROOF.json --witness-policy POLICY [--held-size N --held-root ROOT |
          --held-state FILE [--write-held-state]] [--consistency-proof PROOF.json]
          [--key-transition RECORD.json [--held-to-transition-proof PROOF.json]]]
 
@@ -42,6 +42,43 @@ without one, or with any other value, is refused: default deny):
 
 A record whose key_id the key file does not name, or names twice, goes to the unchanged verifier
 on either path: those are its trust questions, answered in its words.
+
+RECORD VERSION 1. A record with a member signatures (as the unchanged verifier dispatches) is a record of version 1
+(the record format, chapters 6a and 7.5): signed_payload, a receipt_hash that is the SHA-384 of its signed bytes, and
+signature lines of ML-DSA-87 and, on the commercial floor, ECDSA P-384, under a key file of version 1 (SHA-384
+fingerprints, signing and verification windows). It is not a lab record and none of the lab paths above apply: its
+signatures are judged by the unchanged verify_receipt.py beside this file, the kit's verifier of version 1, run as a
+stranger runs it, with --receipt, --registry, --floor F (the relying party's floor, from --floor; none given is the
+verifier's floor_missing), --at when given and --allow-classical-only when given (it lifts nothing for version 1, as the
+verifier says). Any answer of it other than exit 0 is passed through UNCHANGED, its exit and its words, so a record
+of version 1 is refused by exactly the verifier's code (envelope_malformed, receipt_hash_mismatch, signature_invalid,
+key_revoked, key_verification_ended, required_line_missing, ...). On its exit 0 this file reads the signed bytes by
+the reading rule (else lab_signed_payload_unreadable): a signed schema_version that is not requisition.receipt.v1, a
+receipt_type that is not one of the record kinds of version 1 (v1_family_type: the closed list V1_KINDS_SHA256, the
+SHA-256 of each kind the issuing system's record format table names; an unknown or misspelt kind is not of the
+family) or a metadata.profile that is not production is lab_record_family_unsupported (exit 5, not judged); then THE
+AUTHORITY GROUP OF A RECORD OF VERSION 1 (v1_authority_fault, below: lab_authority_group_inconsistent, exit 1); then
+the act binding of steps 8 and 9 below (lab_act_hash_absent, lab_act_hash_mismatch, lab_act_hash_alg_absent,
+lab_act_hash_alg_unknown; a record of version 1 that binds no act answers lab_act_hash_absent, as its record of version
+0 does). A record that passes exits 0 with the verifier's VERIFIED answer, unchanged, its signed verdict ("signed
+verdict: allow", "signed verdict: deny" or "signed verdict: none": the exit does not tell an allow from a deny) and
+the hands it signs, and a line of the act it binds, ending "verdict_code: lab_v1_verified". No
+signer set is applied to it (the record format, section 7.5: the relying party's key file is its trust): an
+--accept-signer given with a record of version 1 is usage, nothing judged, and so are the log checkpoint's flags (the
+verifier checks a checkpoint for version 0 only). --floor given with a record of version 0 is usage.
+
+THE AUTHORITY GROUP OF A RECORD OF VERSION 1. The statement and the allow decision that copies it are the authority
+records: their signed metadata carries the whole group, approval_rule, authority_basis, requester, sanctioners,
+approval_records, approver_authenticators and hands, and the group meets the record format's consistency table, as the
+issuing system holds it before it signs (V1_RULE_HANDS: the hands each approval_rule requires; record_only signs no
+sanctioner under an assumed or observation basis; self_authorized seats the requester, a human, alone under an assumed
+basis; one_approver seats one sanctioner and two_person two distinct ones, never the requester, under a given basis whose
+ref is an id; one approval record and one approver_authenticators entry per seat, each of its form; the approval records
+distinct). A record of any other kind, and a decision whose signed verdict is deny, is an evidence record: it signs no
+member of the group. No record signs hands_evidence; a statement signs no verdict, and a decision the verdict allow or
+deny. A record that
+does not hold to this is lab_authority_group_inconsistent (exit 1). What the group names is read as signed and not
+re-derived here: an offline reader of one record cannot see the approvals behind its seats (a chain reader does).
 
 THE KEY RULE. One rule for when a key may sign
 (the issuing system's key rule is its text; its key rule vectors, requisition_key_rule_vectors.v1.json, are run
@@ -157,7 +194,7 @@ pinned public key (on the ML-DSA-87 path: by mix requisition.lab.verify_mldsa87,
 the private key is held in AWS KMS and never exported is the key file's statement, not checked.
 
 EXIT CODES: 0 (on the Ed25519 path, a CEASE record that passed: RECORDED (no authority),
-lab_recorded_no_authority), 8 (a lab record that passed with its Ed25519 signature checked: lab_dev_key or
+lab_recorded_no_authority; a record of version 1 that passed: lab_v1_verified), 8 (a lab record that passed with its Ed25519 signature checked: lab_dev_key or
 lab_kms_key; a status of its own, so a caller that branches on the status never takes a pass for a refusal), 5 (a
 trust refusal: the verifier's; on either path lab_key_revoked,
 lab_key_status_not_active, lab_key_window_unreadable, lab_signed_instant_unreadable, lab_key_not_valid_at_signing
@@ -207,6 +244,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -238,7 +276,7 @@ VERIFIER = os.path.join(
 # checked bytes (a private copy), never of the path, so a file put there after the check is never run either. A planted
 # verify_receipt.py beside this file would otherwise decide its verdict. lab_verify_pins_test compares it with the tree's
 # file, so a change to verify_receipt.py changes this pin in the same commit.
-VERIFY_RECEIPT_SHA256 = "e43c2632694c28a5cca2ddadcd911de75d637b93285d548cab57c9f4e53e546e"
+VERIFY_RECEIPT_SHA256 = "f811c80835be590b48eba15b46e953f142de374bdb9c9599f37b5129a20fb274"
 
 ENVELOPE = ("signature", "key_id", "signed_payload", "receipt_hash")
 
@@ -324,6 +362,136 @@ def later_family_type(receipt_type):
             and all(part and all(c in "abcdefghijklmnopqrstuvwxyz_" for c in part) for part in parts[1:-1])
             and len(version) >= 2 and version[0] == "v" and version[1] in "123456789"
             and all(c in "0123456789" for c in version[1:]))
+# RECORD VERSION 1 (the module docstring): the record kinds of version 1, a closed list (v1_family_type), the
+# schema_version and the metadata.profile every record of version 1 signs, and the code of a pass. A record of version 1
+# of another kind, schema or profile is not judged: lab_record_family_unsupported. The list is held as the SHA-256 of
+# each kind the issuing system's record format table names (a named second copy: its test pins the two sets equal, and
+# signs every kind and runs this file), so this file spells no kind of the approval layer it does not judge.
+V1_KINDS_SHA256 = (
+    "0ffee445023ad97e991866723ffc8a9c8e873a93d162ad3b520ac3254ca30351",
+    "2671ceb6f2448e0fb4840eaca793057123481fc70a5613107e97b178698987e0",
+    "2713eb70a7616dd95619299916663dabbf6388de792952bf715b5a3d04265ea5",
+    "2e4e77de25f81be5249e2efeb78045d31faf38d941db8bef12e91d3f87607236",
+    "39a68becaa6f12a5b0613349058844a6f8bd2f8bae83373f8e51087140057dd3",
+    "5e4be7a05249e0e31e79dcf56fc593afbd4c563acce17d3f9ce446d908236351",
+    "63913f2eb2ff893b9f28bd237f817d17bce6159eed2f2d741397d4443456ee2b",
+    "643391b368e04b12b6e6378d1e1b6d569ab2825f8ac6e87191890b855e3f5384",
+    "9e1140a9a65990f35a7a0cfa0217a7193cbb27d47bd32042e846a1a8bfa6cd9f",
+    "aa2f4a4a34d5d59bdb7588c53ea09b192a82ca53cf24c8ae2c67eea0a6e9d7b6",
+    "da04a2e24b3ea522d0f8d8324195e9341d22d184776dbe7a083edb39e11a728a",
+    "dfe43d0bf7df7cd2a85a689590fa3ffe11574342b7983eeb7b80df5865a17f76",
+)
+
+
+def v1_family_type(receipt_type):
+    """True for a receipt_type that is one of the record kinds of version 1 (V1_KINDS_SHA256); an unknown kind, a
+    misspelt one, a lab kind spelled with .v1 and a kind of another version are not of the family."""
+    return (isinstance(receipt_type, str)
+            and hashlib.sha256(receipt_type.encode("utf-8")).hexdigest() in V1_KINDS_SHA256)
+
+
+# THE AUTHORITY GROUP OF A RECORD OF VERSION 1 (the module docstring): the record format's consistency table, as named
+# second copies of the issuing system's (AuthorityGroup, Hands.for_rule/1 and Vocabulary.principal_types/0; its tests
+# pin each and run this rule against AuthorityGroup's own answers).
+V1_AUTHORITY_KINDS = ("requisition.statement.v1", "requisition.decision.v1")
+# the verdicts each kind signs: a decision allow or deny, the window ledger's refusal refuse; no other kind signs one
+V1_VERDICTS = {"requisition.decision.v1": ("allow", "deny"), "requisition.refusal.v1": ("refuse",)}
+V1_GROUP = ("approval_rule", "authority_basis", "requester", "sanctioners", "approval_records",
+            "approver_authenticators", "hands")
+V1_RULE_HANDS = {
+    "record_only": "no-person",
+    "self_authorized": "one-person",
+    "one_approver": "one-person",
+    "two_person": "two-account, two-passkey",
+}
+V1_BASIS_KINDS = ("given", "assumed", "observation")
+V1_PRINCIPAL_TYPES = ("human", "service", "device", "agent", "workload")
+V1_AUTHENTICATOR_CLASSES = ("fips_attested", "attested", "unattested")
+
+
+def _v1_id(value):
+    """A lower-case UUID (8-4-4-4-12 hex)."""
+    return (isinstance(value, str) and len(value) == 36
+            and all((c == "-") if i in (8, 13, 18, 23) else (c in "0123456789abcdef") for i, c in enumerate(value)))
+
+
+def _v1_hash(value):
+    """A receipt hash of version 1: 96 lower-case hex (SHA-384)."""
+    return isinstance(value, str) and len(value) == 96 and all(c in "0123456789abcdef" for c in value)
+
+
+def _v1_ref(value):
+    """An authority_basis ref: 1 to 128 printable ASCII characters."""
+    return isinstance(value, str) and 1 <= len(value) <= 128 and all(" " <= c <= "~" for c in value)
+
+
+def v1_group_fault(group):
+    """None when the authority group in ``group`` (a dict holding its members) meets the consistency table, else what
+    does not."""
+    rule, basis, requester = group.get("approval_rule"), group.get("authority_basis"), group.get("requester")
+    seats, records, classes = group.get("sanctioners"), group.get("approval_records"), \
+        group.get("approver_authenticators")
+    hands = group.get("hands")
+    if not (isinstance(rule, str) and rule in V1_RULE_HANDS and isinstance(hands, str) and V1_RULE_HANDS[rule] == hands):
+        return "its hands %r is not the hands its approval_rule %r requires" % (str(hands)[:64], str(rule)[:64])
+    if not (isinstance(basis, dict) and sorted(basis) == ["kind", "ref"] and basis["kind"] in V1_BASIS_KINDS
+            and _v1_ref(basis["ref"])):
+        return "its authority_basis is not {kind, ref} of a known kind"
+    if not (isinstance(requester, dict) and sorted(requester) == ["id", "type", "user_id"]
+            and requester["type"] in V1_PRINCIPAL_TYPES and isinstance(requester["id"], str) and requester["id"] != ""
+            and (requester["user_id"] is None or _v1_id(requester["user_id"]))):
+        return "its requester is not {type, id, user_id} of a known type"
+    if not (isinstance(seats, list) and isinstance(records, list) and isinstance(classes, list)
+            and len(records) == len(seats) and len(classes) == len(seats) and all(_v1_id(s) for s in seats)
+            and all(_v1_hash(r) for r in records) and all(c in V1_AUTHENTICATOR_CLASSES for c in classes)):
+        return ("its sanctioners, approval_records and approver_authenticators are not one entry per seat, each of its "
+                "form")
+    if len(set(records)) != len(records):
+        return "two of its seats name one approval record"
+    user = requester["user_id"]
+    seated = isinstance(user, str) and user in seats
+    given = basis["kind"] == "given" and _v1_id(basis["ref"])
+    if rule == "record_only":
+        held = seats == [] and basis["kind"] in ("assumed", "observation")
+    elif rule == "self_authorized":
+        held = requester["type"] == "human" and isinstance(user, str) and seats == [user] and basis["kind"] == "assumed"
+    elif rule == "one_approver":
+        held = len(seats) == 1 and given and not seated
+    else:
+        held = len(seats) == 2 and seats[0] != seats[1] and given and not seated
+    if not held:
+        return "its seats and basis are not what its approval_rule %r requires" % rule
+    return None
+
+
+def v1_authority_fault(signed, metadata):
+    """THE AUTHORITY GROUP OF A RECORD OF VERSION 1 (the module docstring) of a record of the family: None when it holds,
+    else what does not."""
+    if "hands_evidence" in metadata:
+        return "it carries hands_evidence, a member no record signs"
+    kind, verdict = signed.get("receipt_type"), metadata.get("verdict")
+    # a member verdict is signed by its kind only (V1_VERDICTS): a refusal or an outcome that signs "allow" is no allow
+    verdicts = V1_VERDICTS.get(kind, ())
+    if verdicts and verdict not in verdicts:
+        return "a %s signs the verdict %s, and it signs %r" % (kind, " or ".join(verdicts), str(verdict)[:64])
+    if not verdicts and "verdict" in metadata:
+        return "a %s signs no verdict (a decision and a refusal do), and it signs %r" % (str(kind)[:64], str(verdict)[:64])
+    authority = kind == V1_AUTHORITY_KINDS[0] or (kind == V1_AUTHORITY_KINDS[1] and verdict == "allow")
+    present = [name for name in V1_GROUP if name in metadata]
+    if not authority:
+        return None if not present else (
+            "an evidence record (a %s%s) signs no member of the authority group, and it signs %s"
+            % (str(kind)[:64], " whose verdict is deny" if verdict == "deny" else "", ", ".join(present)))
+    missing = [name for name in V1_GROUP if name not in metadata]
+    if missing:
+        return "an authority record carries the whole authority group, and it lacks %s" % ", ".join(missing)
+    return v1_group_fault(metadata)
+
+
+V1_SCHEMA = "requisition.receipt.v1"
+V1_PROFILE = "production"
+V1_PASS = "lab_v1_verified"
+FLOORS = ("nss", "commercial")
 # An ARM or ENGAGE allow carries the act type in receipt_type, as the box requires,
 # and the lab's decision kind in its signed metadata.record_kind (Effector's @decision_type)
 EFFECTOR_RECORD_KIND = "requisition.lab.decision.v0"
@@ -578,7 +746,7 @@ def ed25519_signature_canonical(signature: bytes) -> bool:
 # carry is reported as what the record says, never compared with a clock, for two kinds of record and no other. The
 # kind is read from the signed bytes (window_kind): a decision that allowed carries the verdict "allow" in its
 # metadata (WINDOW_DECISION: its deadline is exec_not_after, or not_after when that is absent, and its start is
-# decided_at); a statement is a record whose signed receipt_type is WINDOW_STATEMENT_TYPE and whose metadata carries
+# decided_at); a statement is a record whose signed receipt_type is in WINDOW_STATEMENT_TYPES and whose metadata carries
 # no verdict member and carries exp (WINDOW_STATEMENT: its deadline is exp, its start nbf). Every other record has no
 # window: a verdict that is not "allow" allowed nothing, a record of another kind that signs exp and no verdict is no
 # statement, and a record with no verdict and no exp is neither kind (a caller grant signs not_after, the day the
@@ -593,8 +761,9 @@ PASS_LINE = (
 # each kind: (the sentence its deadline is reported in, the members read as its end, the members read as its start)
 WINDOW_DECISION = ("This decision allowed execution until %s.", ("exec_not_after", "not_after"), ("decided_at",))
 WINDOW_STATEMENT = ("This statement was valid until %s.", ("exp",), ("nbf",))
-# the signed receipt_type of a statement record, the only kind whose exp is reported
-WINDOW_STATEMENT_TYPE = "requisition.lab.statement.v0"
+# the signed receipt_type of a statement record, the only kind whose exp is reported: a lab statement (record
+# version 0) or a statement of record version 1
+WINDOW_STATEMENT_TYPES = ("requisition.lab.statement.v0", "requisition.statement.v1")
 WINDOW_INSTANT_SHAPE = "dddd-dd-ddTdd:dd:ddZ"
 
 
@@ -614,11 +783,11 @@ def window_instant(value):
 def window_kind(signed, metadata):
     """WINDOW_DECISION, WINDOW_STATEMENT or None: the kind of record a deadline is reported for. A signed verdict
     decides alone: a record that carries one is a decision, and it allowed only when the verdict is the text
-    "allow". A record that carries none is a statement when its signed receipt_type is WINDOW_STATEMENT_TYPE and it
+    "allow". A record that carries none is a statement when its signed receipt_type is in WINDOW_STATEMENT_TYPES and it
     carries exp, and is neither kind otherwise."""
     if "verdict" in metadata:
         return WINDOW_DECISION if metadata["verdict"] == "allow" else None
-    if signed.get("receipt_type") != WINDOW_STATEMENT_TYPE:
+    if signed.get("receipt_type") not in WINDOW_STATEMENT_TYPES:
         return None
     return WINDOW_STATEMENT if "exp" in metadata else None
 
@@ -791,7 +960,7 @@ def options(argv):
             # HELD-STATE: never handed to verify_receipt.py; this file writes the file itself, after its own pass
             opts["write-held-state"] = True
             index += 1
-        elif flag in ("--receipt", "--registry", "--act-hash"):
+        elif flag in ("--receipt", "--registry", "--act-hash", "--floor"):
             if index + 1 >= len(argv):
                 usage("%s requires a value" % flag)
             if flag[2:] in opts:
@@ -828,12 +997,10 @@ def check_helper_pin():
     Its bytes are read once and kept: run_verifier runs those bytes (run_checked_verifier), never the file again."""
     if _CHECKED_VERIFIER:
         return _CHECKED_VERIFIER[0]
-    try:
-        with open(VERIFIER, "rb") as handle:
-            data = handle.read()
-        digest = hashlib.sha256(data).hexdigest()
-    except OSError:
-        data = digest = None
+    # read_regular: a FIFO, device or folder at the verifier's name is absent, never a wait (the class of the
+    # vendored-file loader)
+    data = read_regular(VERIFIER)
+    digest = None if data is None else hashlib.sha256(data).hexdigest()
     if digest != VERIFY_RECEIPT_SHA256:
         no_trust(
             "the verify_receipt.py this file runs (%s) is %s, not the file of this release (sha256 %s); it is not "
@@ -874,15 +1041,26 @@ def run_checked_verifier(source, argv):
         os.mkdir(os.path.join(private, "vendor"), 0o700)
         copy = os.path.join(private, "verify_receipt.py")
         write_private(copy, source)
-        try:
-            with open(os.path.join(os.path.dirname(VERIFIER), "vendor", "mldsa.py"), "rb") as handle:
-                vendored = handle.read()
-        except OSError:
-            vendored = None
+        vendored = read_regular(os.path.join(os.path.dirname(VERIFIER), "vendor", "mldsa.py"))
         if vendored is not None:
             write_private(os.path.join(private, "vendor", "mldsa.py"), vendored)
         done = subprocess.run([sys.executable, "-I", copy] + list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     return done.returncode, done.stdout, done.stderr
+
+
+def read_regular(path):
+    """The bytes of the regular file at `path`, or None when there is none: opened without following a link and without
+    waiting (O_NOFOLLOW, O_NONBLOCK), then read only if it is a regular file, so a FIFO, device or folder put at that name
+    never stalls the run (the copy then runs without it, and answers as without the file)."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    if os.fstat(descriptor).st_mode & 0o170000 != 0o100000:  # S_IFMT, S_IFREG: not a regular file
+        os.close(descriptor)
+        return None
+    with os.fdopen(descriptor, "rb") as handle:
+        return handle.read()
 
 
 def write_private(path, data):
@@ -1245,7 +1423,12 @@ def check_lab_record(payload, key_id, act_hash, entry):
                 verdict_code="lab_act_hash_mismatch",
             )
         return signed
+    return check_act_hash(signed, metadata, act_hash)
 
+
+def check_act_hash(signed, metadata, act_hash):
+    """Steps 8 and 9 of the module docstring for a record that binds an act (every record but a CEASE): the act hash
+    it binds is --act-hash, under a label this file knows. The signed bytes, read."""
     signed_act_hash = metadata.get("act_hash")
     # An ARM or ENGAGE allow binds its act in payload_hash (the consumer's field)
     if not isinstance(signed_act_hash, str) and signed.get("subject_type") == "effector":
@@ -1354,16 +1537,29 @@ def held_state_before(opts):
         usage("the held-state file is not readable: %s" % error)
 
 
-def held_state_written(opts, before):
+def held_log_keys(lines):
+    """THE HELD LOG KEYS (CHECKPOINTS.md): the SHA-384 (hex) of each log key that signed the checkpoint, as the pass's
+    lines "log checkpoint: signed by the log key <name>+<id>, public key SHA-384 <hex>" name them, sorted; ValueError
+    when they name none."""
+    keys = sorted(set(m.group(1) for m in re.finditer(
+        r"^(?:\| )?log checkpoint: signed by the log key \S+, public key SHA-384 ([0-9a-f]{96})$", lines, re.M)))
+    if not keys:
+        raise ValueError("the pass names no log key that signed the checkpoint")
+    return keys
+
+
+def held_state_written(opts, before, lines):
     """After a pass: the checkpoint's state (origin, size and root, the first three lines of the note verify_receipt.py
-    accepted) written by HELD-STATE; the line that says what happened, or ""."""
+    accepted, and log_keys, the log keys its pass `lines` name) written by HELD-STATE; the line that says what
+    happened, or ""."""
     if not opts.get("write-held-state"):
         return ""
     flags = opts["checkpoint"]
     try:
         rows = read_bounded(flags[flags.index("--checkpoint") + 1]).decode("utf-8").split("\n")
         origin, size, root = rows[0], int(rows[1]), rows[2]
-        text = json.dumps({"origin": origin, "root": root, "size": size}, sort_keys=True) + "\n"
+        text = json.dumps({"log_keys": held_log_keys(lines), "origin": origin, "root": root, "size": size},
+                          sort_keys=True) + "\n"
         written = write_held_state(flags[flags.index("--held-state") + 1], text, origin, size, before,
                                    lambda path: loads_strict(read_bounded(path)))
     except (OSError, ValueError, IndexError) as error:
@@ -1414,7 +1610,8 @@ def hands_line(signed):
     unchanged)."""
     metadata = signed["metadata"]
     hands = metadata.get("hands")
-    if hands in HANDS_FIRST:
+    # the first value, and a record of version 1 that signs no hands (an evidence record) or no seat (no-person)
+    if hands in HANDS_FIRST or hands is None or hands == V1_RULE_HANDS["record_only"]:
         return ""
     return ("\nsigned hands: %s, resting on the signed sanctioners and approval_records %s; NOT re-derived here; it "
             "shows two accounts, NOT that two people held them" % (hands, ", ".join(metadata["approval_records"])))
@@ -1423,6 +1620,9 @@ def hands_line(signed):
 def signed_verdict(signed):
     """The record's signed verdict, said on every path that exits 8 or 7 for a record that passed: the exit judges the record's integrity, never whether it allows."""
     verdict = signed["metadata"].get("verdict")
+    # a record of version 1 shows a verdict for a decision only: no other kind's verdict allows or denies an act
+    if signed.get("schema_version") == V1_SCHEMA and signed.get("receipt_type") != V1_AUTHORITY_KINDS[1]:
+        verdict = None
     if isinstance(verdict, str):
         line = "signed verdict: %s (the record's own; the exit code does not tell an allow from a deny)" % verdict
     else:
@@ -1472,6 +1672,67 @@ def check_post_quantum(receipt, signed, entries, opts, ed25519):
     )
 
 
+def judge_v1(receipt_bytes, registry_bytes, receipt, opts):
+    """RECORD VERSION 1 (the module docstring), and exit. The record's signatures are judged by the unchanged
+    verify_receipt.py beside this file, the kit's verifier of version 1, under the relying party's floor (--floor) and
+    instant (--at); any answer of it other than exit 0 is passed through unchanged, its exit and its words. On its exit
+    0 this file reads the signed bytes: a record of version 1 of a kind, schema or profile this release does not read is
+    lab_record_family_unsupported (exit 5, not judged), its authority group must hold (lab_authority_group_inconsistent),
+    and the act it binds must be --act-hash (steps 8 and 9). A pass says its signed verdict and exits 0 with
+    verdict_code lab_v1_verified."""
+    if "accept-signer" in opts:
+        usage("--accept-signer names the signers of a lab record of version 0; a record of version 1 is judged under the "
+              "key file given alone, as the kit's verifier of version 1 judges it (the record format, section 7.5). "
+              "Nothing was judged.")
+    if opts["checkpoint"]:
+        usage("the log checkpoint is checked for a lab record of version 0 only; this record is of version 1. Nothing "
+              "was judged.")
+    argv = ([] if opts.get("floor") is None else ["--floor", opts["floor"]]) + \
+        ([] if opts["at"] is None else ["--at", opts["at"]]) + \
+        (["--allow-classical-only"] if opts["allow-classical-only"] else [])
+    with tempfile.TemporaryDirectory() as scratch:
+        receipt_path = os.path.join(scratch, "record.json")
+        registry_path = os.path.join(scratch, "registry.json")
+        with open(receipt_path, "wb") as handle:
+            handle.write(receipt_bytes)
+        with open(registry_path, "wb") as handle:
+            handle.write(registry_bytes)
+        rc, out, err = run_checked_verifier(
+            check_helper_pin(), ["--receipt", receipt_path, "--registry", registry_path] + argv)
+    if rc != 0:
+        pass_through(rc, out, err)
+    signed = read_signed(receipt["signed_payload"])
+    metadata = signed.get("metadata") if isinstance(signed, dict) else None
+    if not isinstance(signed, dict) or not isinstance(metadata, dict):
+        refuse("the signed payload is not a strict JSON object that carries a metadata object.",
+               verdict_code="lab_signed_payload_unreadable")
+    if (signed.get("schema_version") != V1_SCHEMA or not v1_family_type(signed.get("receipt_type"))
+            or metadata.get("profile") != V1_PROFILE):
+        no_trust(
+            "the record of version 1 is of a family this release of bin/lab-verify does not read (signed "
+            "schema_version %r, receipt_type %r, profile %r; it reads requisition.<kind>.v1 of %s with profile %s): it "
+            "is not judged, neither passed nor accused."
+            % (str(signed.get("schema_version"))[:64], str(signed.get("receipt_type"))[:128],
+               str(metadata.get("profile"))[:64], V1_SCHEMA, V1_PROFILE),
+            verdict_code="lab_record_family_unsupported",
+        )
+    fault = v1_authority_fault(signed, metadata)
+    if fault is not None:
+        refuse("the record of version 1 does not hold to the authority group of the record format: %s." % fault,
+               verdict_code="lab_authority_group_inconsistent")
+    check_act_hash(signed, metadata, opts["act-hash"])
+    sys.stdout.write("bin/lab-verify: a record of version 1. Its signatures were judged by the unchanged "
+                     "verify_receipt.py (exit 0); its answer, unchanged:\n\n")
+    sys.stdout.flush()
+    sys.stdout.buffer.write(out)
+    sys.stdout.flush()
+    print("\nthe lab checks: a record of version 1 (%s, %s, profile %s) bound to act hash %s (act_hash_alg %s), its "
+          "authority group as the record format states it.\n%s\n\nverdict_code: %s"
+          % (signed["receipt_type"], V1_SCHEMA, V1_PROFILE, opts["act-hash"], metadata["act_hash_alg"],
+             signed_verdict(signed), V1_PASS))
+    sys.exit(EXIT_RECORDED)
+
+
 def main(argv):
     opts = options(argv)
     check_helper_pin()
@@ -1486,6 +1747,13 @@ def main(argv):
         registry = loads_strict(registry_bytes)
     except (OSError, ValueError) as error:
         usage("cannot read input: %s" % error)
+
+    # RECORD VERSION 1: a record with a member signatures (the kit's verifier dispatches the same way)
+    if isinstance(receipt, dict) and "signatures" in receipt:
+        judge_v1(receipt_bytes, registry_bytes, receipt, opts)
+    if opts.get("floor") is not None:
+        usage("--floor judges a record of version 1 (a record with a member signatures); this record is of version 0. "
+              "Nothing was judged.")
 
     if not isinstance(receipt, dict) or not all(isinstance(receipt.get(f), str) for f in ENVELOPE if f != "receipt_hash"):
         usage("the record must be a JSON object carrying the strings signature, key_id and signed_payload")
@@ -1545,7 +1813,7 @@ def main(argv):
         # A KMS PASS: the signed signer is kms and every entry of the key file that holds this public key says kms
         kms_pass = kms and all(e.get("signer") == KMS_SIGNER for e in same_key_entries(entries, entry))
         # every check held: the record passes, so the held-state file may now be written (HELD-STATE), once, here
-        checkpoint += held_state_written(opts, held_before)
+        checkpoint += held_state_written(opts, held_before, checkpoint)
         cosig = cosignature_line(receipt, signed, entries) + checkpoint
         if signed["metadata"].get("verdict") == "recorded_no_authority":
             print(

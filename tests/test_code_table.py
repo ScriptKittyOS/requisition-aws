@@ -24,7 +24,14 @@ MEMBERS = {"act_hash", "act_hash_alg", "act_type", "chain_scope", "cosignature_k
            "proposal_key", "public_key", "public_key_fingerprint", "receipt_hash", "receipt_type", "release_id",
            "reported_at", "request_id", "approval_request_id", "result_digest", "schema_version", "signed_payload",
            "statement_id", "subject_id", "subject_type", "tool_digest", "tool_name", "valid_from", "valid_to",
-           "verdict_code", "refused_code"}
+           "verdict_code", "refused_code", "sign_until", "verify_until",
+           # the signed members the chain check reads for the seats of a record of version 1
+           "approval_context", "approval_records", "credential_id_sha256", "passkey_record_id", "public_key_sha256",
+           "principal_id",
+           # the members of an approval's approval_context the chain check binds to the record that seats it
+           "act_id", "event_type", "issued_at", "expires_at", "seat_index", "seats_required",
+           # the members of the authority group of a record of version 1 (the chain check's family and group rules)
+           "approval_rule", "authority_basis", "approver_authenticators", "hands_evidence", "user_id"}
 # reasons of the reading rule and the encoders, named inside a message (the code is signed_payload_unreadable or usage)
 READING = {"duplicate_key", "float_refused", "integer_out_of_range", "invalid_string", "invalid_utf8", "lone_surrogate",
            "malformed_json", "negative_zero", "non_string_key", "too_deep", "act_type_not_a_string"}
@@ -33,17 +40,26 @@ OTHER = {
     "seat_absent",
     # a row flag of bin/verify_chain.py (two co-signatures with one record); the code it prints is cosignature_invalid
     "cosignature_conflict",
+    # a row flag of bin/verify_chain.py (a co-signature rides with a record of version 1); the code is cosignature_invalid
+    "cosignature_beside",
+    # a member of the held-state file (the SHA-384 of the log keys that signed the held checkpoint), never a code
+    "log_keys",
+    # the algorithm name of a key of record version 1, never a code
+    "ecdsa_p384",
+    # the approval rules and an authenticator class of the authority group of a record of version 1, never codes
+    "record_only", "self_authorized", "one_approver", "two_person", "fips_attested",
     # argparse and file names
     "require_pq", "store_true", "requisition_vendored_ed25519", "requisition_vendored_mldsa",
     # the online gate's refusals of a release or a statement: GateRefused codes, not a record check's
     "approval_expired_at_execution", "approval_revoked", "release_mismatch", "release_unstated",
     "sanction_request_unknown", "statement_key_unknown", "statement_spent", "statement_unknown", "tool_mismatch",
 }
-# signed cosign.status values here that are also the name of a code the table gives to a checker outside this package
-# (the receipt verifier's refusal of a record of version 1 whose signed bytes are over the bound): named here only as
-# the status, never printed as a code; their rows must name none of this package's checkers
+# signed cosign.status values that are also the name of a code (the refusal of a record of version 1 whose signed bytes
+# are over the bound, which bin/verify_chain.py prints for a row of version 1): bin/verify_offline.py and the library
+# name them only as the status, never print them as a code, so their rows must name neither of those two checkers
 STATUS_NAMED_AS_ANOTHER_CHECKERS_CODE = {"signed_bytes_over_bound"}
-NOT_CODES = MEMBERS | READING | OTHER | STATUS_NAMED_AS_ANOTHER_CHECKERS_CODE
+STATUS_ONLY_IN = ("offline", "aws_lib")
+NOT_CODES = MEMBERS | READING | OTHER
 CHECKERS = {
     "offline": ["bin/verify_offline.py"],
     "chain": ["bin/verify_chain.py"],
@@ -72,7 +88,7 @@ def test_every_code_a_checker_names_is_its_row_of_the_table_and_every_row_is_nam
     rows = table()
     problems = []
     for checker, files in CHECKERS.items():
-        found = named(files) - NOT_CODES
+        found = named(files) - NOT_CODES - (STATUS_NAMED_AS_ANOTHER_CHECKERS_CODE if checker in STATUS_ONLY_IN else set())
         mine = {code for code, row in rows.items() if checker in row["printed_by"]}
         problems += ["%s names %s, not a row of codes.json" % (checker, c) for c in sorted(found - set(rows))]
         problems += ["%s names %s, whose row does not list it in printed_by" % (checker, c)
@@ -90,17 +106,20 @@ def test_a_status_that_is_another_checkers_code_is_printed_by_none_of_this_packa
     rows = table()
     for name in STATUS_NAMED_AS_ANOTHER_CHECKERS_CODE:
         assert name in rows, "%s is no longer a row of codes.json: move it back to OTHER" % name
-        assert not set(rows[name]["printed_by"]) & set(CHECKERS), (name, rows[name]["printed_by"])
+        assert not set(rows[name]["printed_by"]) & set(STATUS_ONLY_IN), (name, rows[name]["printed_by"])
 
 
 def test_the_lab_rule_only_lab_verify_names_lab_codes_and_verify_offline_names_them_to_pass_them_on():
     """A code starting lab_ is lab-verify's own (codes.json, the corpus README's lab_ rule): this package's checkers name
     one only where verify_offline accepts or passes on lab-verify's answer, and each such code is a lab row; and
-    lab_dev_key, the one code of a lab pass, which verify_chain prints for its own (ONE DEFAULT ACCEPT SET)."""
+    lab_dev_key, the one code of a lab pass, which verify_chain prints for its own (ONE DEFAULT ACCEPT SET), and the two
+    rules every reader of a record of version 1 holds alike, which verify_chain prints under lab-verify's name."""
     rows = table()
     offline_lab = {c for c in named(CHECKERS["offline"]) if c.startswith("lab_")}
     assert offline_lab and all("lab" in rows[c]["printed_by"] for c in offline_lab)
-    assert {c for c in named(CHECKERS["chain"]) if c.startswith("lab_")} == {"lab_dev_key"}
+    assert {c for c in named(CHECKERS["chain"]) if c.startswith("lab_")} == {
+        "lab_dev_key", "lab_record_family_unsupported", "lab_authority_group_inconsistent"}
+    assert all("lab" in rows[c]["printed_by"] for c in named(CHECKERS["chain"]) if c.startswith("lab_"))
     assert {c for c in named(CHECKERS["aws_lib"]) if c.startswith("lab_")} == set()
 
 

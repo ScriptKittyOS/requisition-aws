@@ -309,6 +309,13 @@ def _is_envelope(value: Any) -> bool:
     return isinstance(value, dict) and all(isinstance(value.get(k), str) for k in ENVELOPE)
 
 
+def _is_hashless_envelope(value: Any) -> bool:
+    """An envelope whose receipt_hash is absent or not text (bin/verify_offline.py reads it as the record and refuses
+    it): a file of that shape is the record, never searched for one under another member."""
+    return (isinstance(value, dict) and all(isinstance(value.get(k), str) for k in ("signature", "key_id", "signed_payload"))
+            and not isinstance(value.get("receipt_hash"), str))
+
+
 class CosignatureAmbiguous(ValueError):
     """Two different co-signatures for one record (ONE RECORD, ONE ANSWER, the module docstring): which one is meant
     is not read."""
@@ -328,14 +335,72 @@ def cosignature_of(record: Any, beside: Any = None) -> dict | None:
                                "all: which one is meant is not read")
 
 
+# The members a record file carries its record under, as bin/verify_offline.py reads them (one file, one answer):
+# "decision" (POST /v1/execute), "statement" (GET /v1/sanction-requests/:id), "record" (POST /v1/outcome, and the record
+# files demo_flow writes), and "receipt" (an ML-DSA-87 record's AgentReceipt form, which bin/verify_offline.py reads and
+# this library does not). Each of the four names counts as a record when it holds a four-field envelope or an
+# AgentReceipt form (bin/verify_offline.py's RECORD_FORMS), and the first three when they hold a record of version 1
+# (a member signatures), so a file holding two records is never read as one of them.
+RECORD_MEMBERS = ("decision", "statement", "record")
+RECORD_NAMES = RECORD_MEMBERS + ("receipt",)
+# the eleven agent_receipt.v1 members of an AgentReceipt form (bin/verify_offline.py's ELEVEN)
+AGENT_RECEIPT_FIELDS = ("chain_scope", "sequence", "receipt_type", "subject_type", "subject_id", "status",
+                        "payload_hash", "previous_hash", "occurred_at", "metadata", "schema_version")
+
+
+def _is_record_form(value: Any) -> bool:
+    """bin/verify_offline.py's AgentReceipt form: the eleven agent_receipt.v1 members with a text signature and key_id."""
+    return (isinstance(value, dict) and all(k in value for k in AGENT_RECEIPT_FIELDS)
+            and isinstance(value.get("signature"), str) and isinstance(value.get("key_id"), str))
+
+
+class RecordFormAmbiguous(ValueError):
+    """A record file that holds more than one record (a record that holds another under one of ``RECORD_NAMES``, or two
+    records under them): nothing was read."""
+
+    code = "record_form_ambiguous"
+
+
+def _is_any_record(value: Any) -> bool:
+    """A record form a record file can hold: a four-field envelope, an AgentReceipt form, a record of version 1."""
+    return (_is_envelope(value) or _is_record_form(value)
+            or (isinstance(value, dict) and "signatures" in value))
+
+
 def read_record_file(data: bytes) -> tuple[Any, dict | None]:
-    """A record file's bytes, read by the reading rule (``client.loads_strict``): the bare record, or the
-    ``{"decision": record, "cosignature": ...}`` form of a /v1 answer. Returns (the record, its one co-signature by
-    ``cosignature_of``). Raises ValueError (the reading rule) and CosignatureAmbiguous (a ValueError)."""
+    """A record file's bytes, read by the reading rule (``client.loads_strict``), as bin/verify_offline.py reads them:
+    a file that is a four-field envelope (or one whose receipt_hash is not text) is the record, whatever members that
+    hold no record ride beside its fields; otherwise the record is the four-field envelope under one of ``RECORD_MEMBERS``, beside which a
+    member ``cosignature`` is the answer's. Two records in one file are not read (ValueError), never one of them judged
+    in silence: each of ``RECORD_NAMES`` that holds an envelope or an AgentReceipt form counts, as
+    bin/verify_offline.py counts its RECORD_FORMS (and each of ``RECORD_MEMBERS`` that holds a record of version 1, as
+    its v1_record_of counts them); the one that counts is the record (an AgentReceipt form, which this library does not
+    read, is refused later as no envelope). A file that is itself an AgentReceipt form is the record. A file that holds
+    no record under those names is read as the record it is (``file["decision"]`` when it has that member), which the
+    check refuses (``record_malformed``). ONE RECORD FILE, ONE RECORD: a file that is itself a record (an envelope, a
+    hashless one, an AgentReceipt form, a record of version 1) and also holds a record form under one of
+    ``RECORD_NAMES`` is two records, as bin/verify_offline.py's record_in_file reads it (RecordFormAmbiguous). Returns
+    (the record, its one co-signature by ``cosignature_of``). Raises ValueError (the reading rule), RecordFormAmbiguous
+    and CosignatureAmbiguous (each a ValueError)."""
     file = loads_strict(data)
-    wrapped = isinstance(file, dict) and "decision" in file
-    record = file["decision"] if wrapped else file
-    return record, cosignature_of(record, file.get("cosignature") if wrapped else None)
+    if not isinstance(file, dict):
+        return file, cosignature_of(file)
+    held = [name for name in RECORD_NAMES if _is_any_record(file.get(name))]
+    if _is_any_record(file) or _is_hashless_envelope(file):
+        if held:
+            raise RecordFormAmbiguous("the record file is a record and holds another under %s: which one is meant is "
+                                      "not read" % ", ".join(held))
+        return file, cosignature_of(file)
+    if len(held) > 1:
+        raise RecordFormAmbiguous("the record file holds more than one record (%s): which one is meant is not read"
+                                  % ", ".join(held))
+    # an envelope under "receipt" counts as a record, but is not read as one (bin/verify_offline.py reads a form there)
+    readable = [name for name in held if name != "receipt" or _is_record_form(file[name])]
+    wrapped = readable[0] if readable else ("decision" if "decision" in file else None)
+    if wrapped is None:
+        return file, cosignature_of(file)
+    record = file[wrapped]
+    return record, cosignature_of(record, file.get("cosignature"))
 
 
 def _answer_cosignature(answer: dict, envelope: Any) -> dict | None:

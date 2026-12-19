@@ -7,6 +7,7 @@ P-384 and Ed25519, `gpg --quick-gen-key`). No private key was kept in this repos
 | File | What it is |
 |---|---|
 | `repo/` | the files of the release tag test repository's one commit; `../../test-release-scripts.sh` builds that commit again, byte for byte (author and committer `Release Test <release-test@example.invalid>`, 2026-12-04T00:00:00Z, message `release tag test commit`), and `commit` holds its id |
+| `commit` | the id of that commit, as a text file; the test script checks that the commit it builds again has this id |
 | `v1.0.0.tag`, `v1.0.1.tag` | two annotated tag objects on that commit, as `git cat-file tag` prints them: v1.0.0 signed with the OpenPGP ECDSA P-384 key, v1.0.1 with the Ed25519 key (`repo/RELEASE-SIGNERS` lists both) |
 | `v1.0.0/`, `v1.0.1/` | each tag's statement `RELEASE-TAG.json` (`requisition-release-tag/v1`), signed by T2 |
 | `v1.0.0-T1/`, `v1.0.0-T3/`, `v1.0.0-T4/` | v1.0.0's statement signed by T1, T3 and T4 |

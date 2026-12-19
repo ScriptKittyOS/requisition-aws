@@ -7,3 +7,7 @@ This repository also contains third-party files under their own licences, listed
 The ML-DSA-87 test vectors in tests/vectors/mldsa87/acvp_sigver_mldsa87_pure_external.json come from the
 National Institute of Standards and Technology (NIST), ACVP-Server release v1.1.0.43; the file is a subset of the
 upstream file, made on 2026-11-09 as tests/vectors/mldsa87/PROVENANCE.md describes.
+
+Eight rows of tests/vectors/canonical_v4/vectors.jsonl are copied from the agent-evidence-vectors repository of probityai (Apache-2.0,
+commit 13247ea551e470fb57413fdfab4f2738147613a1), and 66 rows are made from samples of RFC 8785; tests/vectors/canonical_v4/PROVENANCE.md
+says which.

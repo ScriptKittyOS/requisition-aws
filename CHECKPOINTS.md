@@ -31,8 +31,17 @@ checkpoint of the evaluation environment with the file it vendors beside it (`ve
 kit's `verifier/lab-verify`.
 Without that file a checkpoint of version 1 of the evaluation environment is not judged: `verify_receipt.py` answers
 a usage error, exit 2, `mldsa87_unavailable_in_runtime`. The copy of `verify_receipt.py` under
-`tests/fixtures/requisition/` carries no `vendor/mldsa.py`, and the tests here judge no checkpoint of version 1 of the
-evaluation environment.
+`tests/fixtures/requisition/` is Requisition's own, and the conformance rows of class `LK` judge checkpoints of
+version 1 of the evaluation environment through the offline verifier kit's copy under `tests/fixtures/kit-verifier/`. A `lab-verify` whose pass does not name the log key that signed (an older one)
+leaves `--write-held-state` a usage error: the held-state file must name it.
+
+`--key-transition` also takes the log's list of its key changes (a JSON array). A log key has one successor: two
+changes from one key are `checkpoint_key_fork`. The changes are followed from the key you start from, and only the last
+key of that chain signs the checkpoint; a key the chain replaced signs nothing (`checkpoint_no_trusted_signature`).
+The held-state file names, as `log_keys`, the SHA-384 of the log key(s) that signed the checkpoint it holds, and a pass
+writes them: when it names them, the chain starts from those keys and your policy's log keys are not read, so a policy
+refreshed with a new key does not change the log's key without the log's own endorsed key change. The rules are the
+verifier's (`CHECKPOINTS.md` beside `verify_receipt.py`, "Key changes" and "The held log keys").
 
 After a key change of the evaluation environment's log (`--key-transition`), when the tree size you hold is below the
 point at which the old key endorsed the new one, two consistency proofs are needed in the evaluation environment:

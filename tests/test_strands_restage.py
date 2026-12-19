@@ -2,7 +2,7 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """A second interrupting hook does not break the approved call; a differing re-staging is still refused.
 
-The round-2 review: the hook refused any second staging for a tool use id. An app with a second approval hook that
+Before: the hook refused any second staging for a tool use id. An app with a second approval hook that
 interrupts AFTER Requisition staged the call (a common HITL pattern) resumes with the same tool use id, so the
 re-staging was refused and the approved call never ran (the execute already happened: the approval was gone). Now a
 re-staging IDENTICAL to the unused one (same statement, tool name, tool object, typed-JSON-equal input) replaces it;

@@ -66,6 +66,7 @@ BOUNDED_READS = {
     ("bin/verify_offline.py", "check_cosignature"),
     ("bin/verify_offline.py", "load"),
     ("bin/verify_offline.py", "main"),
+    ("bin/verify_offline.py", "main_v1"),
     ("bin/verify_offline.py", "refusal_of_binding"),
     ("deploy/gateway/capture_tools_list.py", "live_pages"),
     ("deploy/gateway/capture_tools_list.py", "main"),

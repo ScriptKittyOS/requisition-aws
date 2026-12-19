@@ -366,21 +366,98 @@ _SECRET_KEY_WORDS = (  # the redactor's secret key words
 _AUTH_SCHEMES = rb"Bearer|Basic|Digest|Negotiate|NTLM|Token|ApiKey|AWS4-HMAC-SHA256"  # :165
 
 _BEARER = re.compile(rb"\bBearer\s+[A-Za-z0-9+/=._\-]+", _I)  # :169
-_SECRET_ASSIGNMENT = re.compile(  # :188-200
-    rb"(?<![\w:/])(?P<key>" + _SECRET_KEY_WORDS + rb")"
+_SEP_VAL = (  # the separator and the value of an assignment (the second half of :188-200)
     rb"(?P<sep>(?:\">>|\")?\s*(?:=>|:=|[:=])\s*|\"\s*,\s*)"
     rb"(?P<val>(?:(?:" + _AUTH_SCHEMES + rb")\s+)?\[REDACTED\]|"
     rb"<<\"(?:[^\"\\]|\\.)*\">>|\"(?:[^\"\\]|\\.)*\"|"
-    rb"'(?:[^'\\]|\\.)*'|(?:" + _AUTH_SCHEMES + rb")\s+[^\s,;&\"')\]}]+|[^\s,;&\"')\]}]+)",
+    rb"'(?:[^'\\]|\\.)*'|(?:" + _AUTH_SCHEMES + rb")\s+[^\s,;&\"')\]}]+|[^\s,;&\"')\]}]+)"
+)
+_SECRET_ASSIGNMENT = re.compile(  # :188-200
+    rb"(?<![\w:/])(?P<key>" + _SECRET_KEY_WORDS + rb")" + _SEP_VAL,
     _I,
 )
+_SEP_VAL_AT = re.compile(_SEP_VAL, _I)
+_KEY_RUN = re.compile(rb"[A-Za-z0-9_\-]+")
+_KEY_START = re.compile(rb"(?<![\w:/])[A-Za-z0-9_\-]")
+_KEY_FITS = re.compile(  # a key that ends where its run ends: a key word anywhere in it, or ``credentials`` at its end
+    rb"api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|private[_-]?key|client[_-]?secret|secret|password|"
+    rb"passwd|pwd|token|authorization|bearer|passphrase|userinfo|cookie"
+    rb"|credentials?(?:[_-](?:value|values|data|payload|blob|material))?\Z",
+    _I,
+)
+
+
+def _redact_assignments(data: bytes) -> bytes:
+    """``_SECRET_ASSIGNMENT.sub(key + sep + [REDACTED])`` in time linear in ``len(data)``.
+
+    A key is a run of key characters that holds a key word and ends where the separator begins, and may start
+    only where the character before it is not a word character, ``:`` or ``/``. Whether a key matches does not
+    depend on where in its run it starts (the key word, the separator and the value are the same), so the
+    leftmost permitted start of each run decides: it is tried once, and only when the run from that start fits a
+    key (checked within the run, before a value is read, so a value is read only to be redacted). The pattern itself is
+    Requisition's, unchanged."""
+    out = []
+    last = 0
+    for run in _KEY_RUN.finditer(data):
+        begin, end = run.span()
+        begin = max(begin, last)
+        if begin >= end:
+            continue
+        start = _KEY_START.search(data, begin, end)
+        if start is None or _KEY_FITS.search(data, start.start(), end) is None:
+            continue
+        if _SEP_VAL_AT.match(data, end) is None:
+            continue
+        found = _SECRET_ASSIGNMENT.match(data, start.start())
+        if found is None:
+            continue
+        out.append(data[last:found.start()])
+        out.append(found.group("key") + found.group("sep") + _REDACTED)
+        last = found.end()
+    out.append(data[last:])
+    return b"".join(out)
+
+
 _LEGACY_ASSIGNMENT = re.compile(rb"(api[_-]?key|token|secret|password)=([^\s&]+)", _I)  # :209
 _URL_USERINFO = re.compile(rb"\b([a-z][a-z0-9+.\-]*://[^/\s:@]+):([^@\s/]+)@", _I)  # :214
+_SCHEME_CHAR = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+.-")
+_WORD_CHAR = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
+_LETTER = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+
+
+def _redact_url_userinfo(data: bytes) -> bytes:
+    """``_URL_USERINFO.sub(scheme-and-host + :[REDACTED]@)`` in time linear in ``len(data)``.
+
+    A match starts at the leftmost letter of the scheme run that ends at a ``://`` and has no word character before
+    it (the run's other starts match or fail exactly as that one does), so each ``://`` is tried once, at that
+    start. The pattern itself is Requisition's, unchanged."""
+    out = []
+    last = 0
+    at = data.find(b"://")
+    while at != -1:
+        begin = at
+        while begin > last and data[begin - 1] in _SCHEME_CHAR:
+            begin -= 1
+        start = begin
+        while start < at and not (data[start] in _LETTER and (start == 0 or data[start - 1] not in _WORD_CHAR)):
+            start += 1
+        found = _URL_USERINFO.match(data, start) if start < at else None
+        if found is None:
+            at = data.find(b"://", at + 3)
+            continue
+        out.append(data[last:found.start()])
+        out.append(found.group(1) + b":[REDACTED]@")
+        last = found.end()
+        at = data.find(b"://", last)
+    out.append(data[last:])
+    return b"".join(out)
+
+
 _COOKIE = re.compile(  # :218
     rb"\b((?:set[_-]?)?cookie)(\"?\s*(?:=>|:=|[:=])\s*)(\"(?:[^\"\\]|\\.)*\"|[^\r\n\"}\],]+)", _I
 )
 _BARE_SECRET = re.compile(  # :224 (no /i)
-    rb"(?<![\w./])(?:[a-z0-9_\-]*secret[a-z0-9_\-]*|[A-Z0-9_\-]*SECRET[A-Z0-9_\-]*)"
+    rb"(?<![\w./])(?:[a-z0-9_\-]{0,64}secret[a-z0-9_\-]*|[A-Z0-9_\-]{0,64}SECRET[A-Z0-9_\-]*)"
     rb"(?![\w./])(?!\"?\s*(?:=>|:=|[:=])\s*\"?\[REDACTED\])"
 )
 _SHAPES = [  # :230-244
@@ -396,12 +473,58 @@ _SHAPES = [  # :230-244
     re.compile(rb"xox[baprs]-[A-Za-z0-9._\-]+", _I),
     re.compile(rb"gh[pousr]_[A-Za-z0-9_]+", _I),
     re.compile(rb"AIza[0-9A-Za-z_\-]{20,}"),
-    re.compile(
-        rb"-----BEGIN (RSA|OPENSSH|EC|PRIVATE) KEY-----.*?-----END (RSA|OPENSSH|EC|PRIVATE) KEY-----",
-        _I | re.DOTALL,
-    ),
 ]
+_KEY_BEGIN = re.compile(rb"-----BEGIN (RSA|OPENSSH|EC|PRIVATE) KEY-----", _I)
+_KEY_END = re.compile(rb"-----END (RSA|OPENSSH|EC|PRIVATE) KEY-----", _I)
+
+
+def _redact_key_blocks(data: bytes) -> bytes:
+    """The last shape (``-----BEGIN .. KEY-----`` up to the first ``-----END .. KEY-----``) in linear time: the lazy
+    pattern re-scans to the end of the text from every BEGIN that has no END after it, so once one END search finds
+    nothing, no later BEGIN can match either."""
+    out = []
+    last = 0
+    while True:
+        begin = _KEY_BEGIN.search(data, last)
+        if begin is None:
+            break
+        end = _KEY_END.search(data, begin.end())
+        if end is None:
+            break
+        out.append(data[last:begin.start()])
+        out.append(_REDACTED)
+        last = end.end()
+    out.append(data[last:])
+    return b"".join(out)
+
+
 _REDACTED = b"[REDACTED]"
+_LONG_SECRET_RUN = re.compile(rb"[A-Za-z0-9_\-]{65,}")
+
+
+_ASSIGNED_AFTER = re.compile(rb"\"?\s*(?:=>|:=|[:=])\s*\"?\[REDACTED\]")  # the last lookahead of ``_BARE_SECRET``
+
+
+def _long_secret_run(match) -> bytes:
+    run = match.group(0)
+    if b"secret" not in run and b"SECRET" not in run:
+        return run
+    if _ASSIGNED_AFTER.match(match.string, match.end()) is not None:
+        # A key whose value the assignment step has redacted. Requisition's pattern cannot end its match at the run's
+        # end then, so it redacts the key up to the last dash that follows the first word, and leaves the rest.
+        first = min(i for i in (run.find(b"secret"), run.find(b"SECRET")) if i != -1)
+        cut = run.rfind(b"-", first + 6)
+        return run if cut == -1 else _REDACTED + run[cut:]
+    return _REDACTED
+
+
+def _redact_bare_secrets(data: bytes) -> bytes:
+    """``_BARE_SECRET.sub`` in linear time: skipped when no ``secret`` or ``SECRET`` is present; a run of more
+    than 64 key characters that holds one is redacted whole first (the pattern's prefix is bounded at 64)."""
+    if b"secret" not in data and b"SECRET" not in data:
+        return data
+    data = _LONG_SECRET_RUN.sub(_long_secret_run, data)
+    return _BARE_SECRET.sub(_REDACTED, data)
 
 
 def redact_text(value: str, configured_secrets: Iterable[str] = ()) -> str:
@@ -414,13 +537,15 @@ def redact_text(value: str, configured_secrets: Iterable[str] = ()) -> str:
     for secret in configured_secrets:  # redact_configured_secrets
         if isinstance(secret, str) and len(secret.strip()) >= 8:
             data = data.replace(secret.encode("utf-8"), _REDACTED)
-    data = _URL_USERINFO.sub(lambda m: m.group(1) + b":[REDACTED]@", data)
+    data = _redact_url_userinfo(data)
     data = _BEARER.sub(b"Bearer [REDACTED]", data)
     data = _COOKIE.sub(lambda m: m.group(1) + m.group(2) + _REDACTED, data)
-    data = _SECRET_ASSIGNMENT.sub(lambda m: m.group("key") + m.group("sep") + _REDACTED, data)
+    data = _redact_assignments(data)
     data = _LEGACY_ASSIGNMENT.sub(lambda m: m.group(1) + b"=[REDACTED]", data)
-    for pattern in _SHAPES + [_BARE_SECRET]:
+    for pattern in _SHAPES:
         data = pattern.sub(_REDACTED, data)
+    data = _redact_key_blocks(data)
+    data = _redact_bare_secrets(data)
     return data.decode("utf-8", errors="surrogateescape")
 
 

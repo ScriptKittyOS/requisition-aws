@@ -97,6 +97,39 @@ def run(paths, record, *extra, registry=None):
 # --- verify_offline ----------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("variant", ["control", "pipe", "link"])
+def test_the_vendored_mldsa_file_is_read_only_when_it_is_a_regular_file(signed, tmp_path, variant):
+    """A named pipe or a symbolic link at bin/vendor/mldsa.py in a copy of bin/ is refused at once, where an ordinary
+    open waits for ever on the pipe (the 20-second limit is then the failure) and follows the link."""
+    import os
+    import shutil
+
+    paths, _ = signed
+    folder = tmp_path / "bin-copy"
+    shutil.copytree(SCRIPT.parent, folder)
+    target = folder / "vendor" / "mldsa.py"
+    if variant == "pipe":
+        target.unlink()
+        os.mkfifo(target)
+    elif variant == "link":
+        real = tmp_path / "elsewhere-mldsa.py"
+        shutil.copy(target, real)
+        target.unlink()
+        target.symlink_to(real)
+    argv = [sys.executable, "-I", str(folder / SCRIPT.name), "--arguments", str(paths["args"]), "--act-type", ACT_TYPE,
+            "--record", str(paths["decision"]), "--lab-verify", str(LAB_VERIFY), "--registry", str(paths["registry"]),
+            "--accept-signer", "any", "--require-pq"]
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        pytest.fail("no answer in 20 seconds (variant %s)" % variant)
+    if variant == "control":
+        assert lab_pass(proc), proc.stdout + proc.stderr
+    else:
+        assert proc.returncode not in (0, None) and "not a readable regular file" in proc.stdout + proc.stderr, \
+            proc.stdout + proc.stderr
+
+
 @pytest.mark.parametrize("record", ["decision", "statement", "outcome"])
 def test_a_cosigned_record_passes_with_pq_required(signed, record):
     paths, _ = signed
@@ -700,7 +733,7 @@ def test_a_cosignature_inside_a_wrapped_records_envelope_that_does_not_check_out
     lambda cos: {**cos, "signed_payload": "not the record"},
 ])
 def test_a_cosignature_inside_and_another_beside_a_wrapped_record_are_two_and_not_read(signed, tmp_path, mutate):
-    """The reviewer's shape: a forged co-signature inside the decision's envelope, the genuine one beside the wrapper."""
+    """A forged co-signature inside the decision's envelope, the genuine one beside the wrapper."""
     paths, _ = signed
     path = inner(paths, tmp_path, member=mutate, outer=True)
     for flags in ((), ("--require-pq",), ("--allow-classical-only",)):
@@ -731,7 +764,7 @@ def test_a_member_beside_the_wrapper_that_is_no_cosignature_leaves_the_one_insid
 
 
 def test_a_rider_inside_a_wrapped_records_envelope_whose_signed_bytes_announce_none_is_refused(tmp_path, clock):
-    """The reviewer's shape A2: no member beside the wrapper, a co-signature-shaped rider inside the decision."""
+    """No member beside the wrapper, a co-signature-shaped rider inside the decision."""
     server = server_for(clock, "seat_absent")
     try:
         gate = gate_for(server, tmp_path, clock, allow_classical_only=True)

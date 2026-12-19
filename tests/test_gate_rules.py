@@ -197,7 +197,8 @@ def test_2_a_corrupted_signature_is_never_passed_through(fake, tmp_path, clock):
 
 @pytest.mark.parametrize("url, private_ok, allowed", [
     ("http://127.0.0.1:4000", False, True),
-    ("http://localhost:4000", False, True),
+    ("http://localhost:4000", False, False),  # a name, localhost included, is never loopback
+    ("http://localhost:4000", True, False),
     ("http://[::1]:4000", False, True),
     ("https://requisition.example.com", False, True),
     ("http://8.8.8.8:4000", False, False),

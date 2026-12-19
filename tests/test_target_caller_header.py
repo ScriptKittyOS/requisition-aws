@@ -2,7 +2,7 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """The target's caller header is set by the interceptor, from the caller it verified.
 
-The review found that nothing in this package set the header the target reads as its caller
+Before, nothing in this package set the header the target reads as its caller
 (``REQUISITION_CALLER_HEADER``): the interceptor passed on a body only, so the header the target saw was whatever the
 client sent, and one client could name another's caller. Now, on an allowed ``tools/call``, the interceptor sets
 ``transformedGatewayRequest.headers[<the target's caller header>]`` (``REQUISITION_TARGET_CALLER_HEADER``, default

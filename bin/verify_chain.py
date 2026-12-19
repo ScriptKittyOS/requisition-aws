@@ -6,10 +6,12 @@ signed records kept outside it (F1b).
 
     python3 -I bin/verify_chain.py --registry LAB-KEYS.json --export EXPORT [--held FILE]... \
         [--require-pq] [--at TIME] [--json]
+    python3 -I bin/verify_chain.py [--registry LAB-KEYS.json] --registry-v1 KEYS-V1.json --floor nss|commercial \
+        --export EXPORT [--held FILE]... [--at TIME] [--json]
 
 EXPORT      one account chain's stored rows, ordered by sequence: the CSV bin/export_chain.sh writes
             (header chain_scope,sequence,signature,key_id,signed_payload,receipt_hash,cosignature,
-            cosignature_key_id) or JSON {"records": [row, ...]} (or a bare list), each row a four-field
+            cosignature_key_id, and signatures for a record of version 1) or JSON {"records": [row, ...]} (or a bare list), each row a four-field
             envelope (a member "cosignature" beside its four fields that is a four-field envelope is the row's
             co-signature) or {"record": envelope, "cosignature": envelope} (the wrapped envelope's own such
             member is read the same way). Every position is read from the
@@ -61,11 +63,88 @@ row's own must pass its own form (an object; a key_id that is text; a public_key
 algorithm's length; a public_key_fingerprint that is the SHA-256 of those bytes; a valid_from that is an instant and a
 valid_to that is null or an instant), else the row is refused key_file_malformed: no entry is dropped in silence.
 
-Account scopes only (requisition-lab:account:<id>): permit chains may legitimately skip sequences, so
-any other scope is refused (exit 2).
+RECORD VERSION 1. A row with a member signatures (in the CSV: a column signatures that is not empty, its JSON array of
+lines) is a record of version 1, and is judged as the offline verifier kit's verifier of version 1 judges it (judge_v1,
+below: its order and its codes), under the key file of version 1 (--registry-v1; GET /v1/keys under the record format
+of version 1: SHA-384 fingerprints, signing and verification windows) and the relying party's floor (--floor nss: an
+ML-DSA-87 line decides alone; --floor commercial: an ML-DSA-87 and an ECDSA P-384 line, both of which must verify), at
+--at when given, else this machine's clock read once. Its FAIL code is the kit's first refusal (envelope_malformed,
+receipt_hash_mismatch, registry_missing_key, registry_duplicate_key, line_algorithm_unknown, line_algorithm_mismatch,
+key_algorithm_not_v1, key_revoked, key_status_unusable, key_window_unreadable, signed_instant_unreadable,
+key_not_valid_at_signing, key_verification_ended, public_key_malformed, key_fingerprint_mismatch, key_file_malformed,
+signature_malformed, signed_bytes_over_bound, signature_invalid, required_line_missing; the envelope is closed: a
+member beside signed_payload, receipt_hash and signatures is envelope_malformed); then the checks every row meets
+(DISPLAY-EVERY-PATH, signed_metadata_missing, the chain position); then the two rules every reader of a record of
+version 1 holds alike, under lab-verify's names: THE FAMILY (a signed schema_version that is not
+requisition.receipt.v1, a receipt_type that is not one of the record kinds of version 1, V1_KINDS, or a metadata.profile
+that is not production: lab_record_family_unsupported) and THE AUTHORITY GROUP (lab_authority_group_inconsistent: the
+statement and the allow decision carry the whole group, approval_rule, authority_basis, requester, sanctioners,
+approval_records, approver_authenticators and hands, and it meets the record format's consistency table, V1_RULE_HANDS
+and v1_group_fault; any other record, and a deny decision, carries no member of it; no record carries hands_evidence; a
+verdict is signed by its kind only: a decision signs allow or deny, a refusal refuse, and no other kind one). No co-signature rides with it (one that does is
+cosignature_invalid), its post-quantum expectation is met by the floor's ML-DSA-87 line, no signer set applies to it
+(--accept-signer judges the rows of version 0 only, and a note says so), and it makes no lab pass. A chain may hold
+rows of both versions: --registry is needed for the rows of version 0, --registry-v1 and --floor for those of version
+1 (each absent when needed is usage; no floor is usage "verdict_code: floor_missing", another than nss or commercial
+"verdict_code: floor_unknown"). One account's chain: its rows of version 0 sign the scope requisition-lab:account:<id>,
+its rows of version 1 requisition:account:<id>, the same <id>. The link of a row of version 1 is the SHA-384 of the
+signed bytes of the row before it, whatever that row's version (the record format, N-3.17); of a row of version 0 their
+SHA-256. A chain never goes back from version 1: a row of version 0 at any sequence after the chain's first row of
+version 1 is record_version_downgrade; a row of version 1 whose signed occurred_at is before the row it follows is
+occurred_at_backwards (the issuing system's own chain walk refuses both).
+
+THE SEATS OF A RECORD OF VERSION 1. At the switch to records of version 1 every approver enrols again: an approval or an
+enrolment record of version 0 never counts as the authority of a record of version 1 (the issuing system finds a seat's
+approval and its key's enrolment in the chain under the kind of the record format it signs in). So each hash a valid row
+of version 1 names in its signed metadata.approval_records (the statement and the allow decision that copies it) must be
+a valid row of this chain before it, of the kind requisition.approval.v1, and the key that approval names
+(credential.passkey_record_id, credential.public_key_sha256 and approval_context.credential_id_sha256) must be enrolled
+by a valid row of the kind requisition.passkey_enrolment.v1 of this chain before the approval, whose subject_id is that
+passkey record and which signs the same two digests (seat_fault). A named row of version 0, or a key whose only
+enrolment of the chain is of version 0, is seat_record_version_0 (a row of version 1 names its approvals in the hash
+form of version 1, so one that names a row of version 0 by its SHA-256 is already lab_authority_group_inconsistent); a
+named row the chain does not hold valid before the record, a named row of another kind, approval_records that is not a
+list, or a key no enrolment of the chain holds, is seat_record_absent. The seats are as many as the row's signed
+approval_rule requires (record_only none, self_authorized and one_approver one, two_person two), else
+seat_record_absent; two seats that name one approval, or whose approvals rest on one key (one passkey record, one public
+key digest or one credential digest) or are given by one approver (approval_context.principal_id), are
+seat_record_shared. When every seat holds all of that, each is also BOUND to the record that seats it, else
+seat_record_unbound (binding_fault, seat_unbound): the approval's signed approval_context.act_hash and act_hash_alg are the record's, its act_id is
+the record's approval_request_id, its event_type is approved for seat 1 and coapproved for every later seat (the
+issuing system signs no other approving event), its principal_id is the record's sanctioners[i] and is not its
+requester.user_id, its seat_index is i and its seats_required the number of seats, its window holds the statement's iat
+(issued_at, at its whole second, at or before iat, and iat before expires_at), and every enrolment of version 1 of its
+passkey names the same principal_id. Before any seat, an allow decision carries its statement's authority group: the
+statement its statement_id names (a valid statement of version 1 of the chain before it) signs the same
+approval_rule, authority_basis, requester, sanctioners, approval_records, approver_authenticators and hands, else
+authority_group_mismatch (group_fault); the decision's seats are then held to its own act and to that statement's
+iat. The first seat that does not hold is the row's answer. The authority group itself is THE AUTHORITY GROUP's
+(RECORD VERSION 1, above); the hands value is not re-derived here from the approvals.
+
+Account scopes only (requisition-lab:account:<id>, and requisition:account:<id> for a record of version 1): permit
+chains may legitimately skip sequences, so any other scope is refused (exit 2).
 
 FAIL codes (each names its records; a pair names both):
-  link_broken             a row's signed previous_hash is not the SHA-256 of the row before it
+  link_broken             a row's signed previous_hash is not the hash of the row before it (SHA-256; SHA-384 for a
+                          row of version 1)
+  record_version_downgrade  a row of version 0 after the chain's first row of version 1
+  occurred_at_backwards   a row of version 1 dated before the row it follows
+  seat_record_version_0   a row of version 1 whose seat (metadata.approval_records) is an approval of version 0, or an
+                          approval whose key the chain enrols under version 0 only
+  seat_record_absent      a row of version 1 whose seat is not a valid approval of version 1 of the chain before it, or
+                          an approval whose key no valid enrolment of the chain before it holds, or whose seats are not
+                          as many as its signed approval_rule requires
+  seat_record_shared      a row of version 1 two of whose seats name one approval, or approvals that rest on one key or
+                          are given by one approver
+  seat_record_unbound     a row of version 1 whose seat is an approval not bound to it: another act, request or event,
+                          a principal that is not its sanctioner of that seat (or is its requester), another seat
+                          index or count, a window that does not hold the statement's iat, or a passkey enrolled for
+                          another principal
+  authority_group_mismatch  an allow decision of version 1 whose authority group is not its statement's, or whose
+                          statement_id names no valid statement of version 1 of the chain before it
+  lab_record_family_unsupported  a row of version 1 of a kind, schema or profile this release does not read
+  lab_authority_group_inconsistent  a row of version 1 whose authority group is not the record format's (RECORD VERSION
+                          1, above)
   sequence_gap            a sequence is missing between two rows
   sequence_duplicate      two rows at one sequence
   export_not_from_genesis the first row is not sequence 1 with previous_hash null
@@ -127,7 +206,8 @@ EXIT: 0 ok, every key that verified a record or a co-signature a lab KMS key (si
 (a LAB PASS, "verdict_code: lab_dev_key"); 1 FAIL; 2 usage, an unreadable input (one over 1,048,576 bytes included: every input file is read
 within that bound), or a scope that is not an account chain. A usage error that names the form of the key file ends with
 "verdict_code: key_algorithm_unknown"; other usage errors carry no code (the conformance corpus's one code table).
-Standard library and the two pinned vendored files only.
+Standard library and the two pinned vendored files only (ECDSA P-384 for a record of version 1: a copy of the kit
+verifier's arithmetic, below).
 """
 
 import argparse
@@ -140,6 +220,7 @@ import json
 import os
 import re
 import sys
+import time
 import types
 
 EXIT_OK, EXIT_FAIL, EXIT_USAGE = 0, 1, 2
@@ -327,9 +408,12 @@ def load_pinned(path, pinned, name):
 
 
 class Verifiers:
-    def __init__(self, registry, accept_signers=None):
+    def __init__(self, registry, accept_signers=None, registry_v1=None, floor=None, instant=None):
         self.registry = registry
         self.accept_signers = accept_signers
+        # RECORD VERSION 1: its key file (--registry-v1), the relying party's floor (--floor) and the instant of
+        # verification (--at, else this machine's clock read once), as the kit's verifier of version 1 takes them
+        self.registry_v1, self.floor, self.instant = registry_v1, floor, instant
         # of every signature that verified: the record's signed signer and every key file entry that holds the key
         # (a lab pass unless each says kms)
         self.verified_by = []
@@ -615,6 +699,20 @@ def _carried(envelope):
     return {k: cos[k] for k in ENVELOPE} if _is_envelope(cos) else None
 
 
+def _is_v1(obj):
+    """A record of version 1: an object with a member signatures (the kit's verifier dispatches the same way)."""
+    return isinstance(obj, dict) and "signatures" in obj
+
+
+def _row_v1(envelope, beside=None):
+    """A record of version 1 as a row: the record as given (every member: the judge reads the envelope whole, a member
+    signature or key_id of version 0 beside it included), the members it displays beside its envelope, and whether a
+    co-signature rides with it (none does: a record of version 1 carries its lines in itself)."""
+    return {"record": envelope, "cosignature": None, "v1": True,
+            "displayed": {k: v for k, v in envelope.items() if k not in V1_ENVELOPE + V1_V0_MEMBERS + ("cosignature",)},
+            "cosignature_beside": "cosignature" in envelope or (beside is not None and "cosignature" in beside)}
+
+
 def _row(obj):
     """A row/record form -> {"record", "cosignature", "displayed"} or None. "displayed" holds the record's members
     beside its four envelope fields, as the export displays them (DISPLAY-EVERY-PATH: each is compared below).
@@ -623,10 +721,14 @@ def _row(obj):
     a member there that is not a four-field envelope is none. A co-signature inside the wrapped envelope and a
     different one beside the wrapper are two: the row carries "cosignature_conflict" and is refused (never one of
     them judged in silence); the same bytes in both are one."""
+    if _is_v1(obj):
+        return _row_v1(obj)
     if _is_envelope(obj):
         return {"record": {k: obj[k] for k in ENVELOPE}, "cosignature": _carried(obj), "displayed": _displayed(obj)}
     if isinstance(obj, dict):
         for name in ("record", "statement", "decision"):
+            if _is_v1(obj.get(name)):
+                return _row_v1(obj[name], obj)
             if _is_envelope(obj.get(name)):
                 inside, beside = _carried(obj[name]), _carried(obj)
                 row = {"record": {k: obj[name][k] for k in ENVELOPE}, "cosignature": beside or inside,
@@ -687,7 +789,8 @@ def _rows_of(obj, where, allow_evidence):
     items = obj if isinstance(obj, list) else [obj]
     rows = []
     for item in items:
-        if allow_evidence and isinstance(item, dict) and _is_envelope(item.get("held")) and _is_envelope(item.get("presented")):
+        if (allow_evidence and isinstance(item, dict) and (_is_envelope(item.get("held")) or _is_v1(item.get("held")))
+                and (_is_envelope(item.get("presented")) or _is_v1(item.get("presented")))):
             rows += [_row(item["held"]), _row(item["presented"])]
             continue
         row = _row(item)
@@ -710,6 +813,16 @@ def read_export(path):
         raise Usage("%s: neither the JSON form nor the export CSV (header %s)" % (path, ",".join(sorted(need))))
     rows = []
     for line in reader:
+        if line.get("signatures"):
+            # a record of version 1: the column signatures holds its lines as JSON (bin/export_chain.sh); a column that
+            # is not JSON is kept as its text, and the judge refuses it envelope_malformed (it accuses the row)
+            try:
+                lines = _json(line["signatures"])
+            except ValueError:
+                lines = line["signatures"]
+            rows.append(_row_v1({"signed_payload": line["signed_payload"], "receipt_hash": line["receipt_hash"],
+                                 "signatures": lines}))
+            continue
         record = {k: line[k] for k in ENVELOPE}
         cos = None
         if line.get("cosignature"):
@@ -726,6 +839,277 @@ def read_held(path):
         raise Usage("%s: not JSON (%s)" % (path, error)) from None
 
 
+# --- RECORD VERSION 1: the kit's verifier of version 1 (verify_receipt.py's judge_v1, VERDICTS.md "Record version 1"),
+# ported to answer (code, why) for one row in place of exiting; tests/test_verify_chain_v1.py holds every vector of
+# tests/vectors/record_v1_reader_vectors.v1.json to that verifier's answers. Its order: the envelope and its receipt
+# hash; the key file's entries; each line in the order of the envelope (a key_id that is the empty text or one the key
+# file does not name: not looked at; named twice; an algorithm this file does not know; not its key's algorithm; a key
+# of another algorithm than version 1's; an algorithm the floor does not name: not looked at; the key rule of version
+# 1; the public key, its fingerprint and its form; every other entry of the key file read; the signature's form; the
+# bound on the signed bytes; the signature); then the lines the floor requires. The first refusal is the row's code.
+
+FLOORS = {"nss": ("mldsa87",), "commercial": ("mldsa87", "ecdsa_p384")}
+V1_ALGORITHMS = ("mldsa87", "ecdsa_p384")
+V1_KNOWN = V1_ALGORITHMS + ("ed25519",)
+V1_LINE = ("key_id", "algorithm", "signature")
+V1_V0_MEMBERS = ("signature", "key_id")
+V1_ENVELOPE = ("signed_payload", "receipt_hash", "signatures")
+V1_SIGNED_BYTES_BOUND = 4096
+V1_KEY_RULE = ("key_algorithm_not_v1", "key_revoked", "key_status_unusable", "key_window_unreadable",
+               "signed_instant_unreadable", "key_not_valid_at_signing", "key_verification_ended")
+# the chain scope a record of version 1 signs (the record format, section 5): requisition:account:<id>, the account
+# the lab's requisition-lab:account:<id> names in a record of version 0
+ACCOUNT_SCOPE_V1 = re.compile(r"\Arequisition:account:[A-Za-z0-9-]{1,64}\Z")
+
+# ECDSA P-384 (FIPS 186-5, SHA-384): a byte copy of the arithmetic of verify_receipt.py (the kit's verifier of version
+# 1); tests/test_verify_chain_v1.py pins the two texts equal
+P384_P = 2 ** 384 - 2 ** 128 - 2 ** 96 + 2 ** 32 - 1
+P384_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973
+P384_B = 0xB3312FA7E23EE7E4988E056BE3F82D19181D9C6EFE8141120314088F5013875AC656398D8A2ED19D2A85C8EDD3EC2AEF
+P384_G = (0xAA87CA22BE8B05378EB1C71EF320AD746E1D3B628BA79B9859F741E082542A385502F25DBF55296C3A545E3872760AB7,
+          0x3617DE4A96262C6F5D9E98BF9292DC29F8F41DBD289A147CE9DA3113B5F0B8C00A60B1CE1D7E819D7A431D7C90EA0E5F)
+
+
+def p384_public_key(raw):
+    """(x, y) when `raw` is the 97 bytes 0x04 || X || Y of a point on P-384 with X and Y below p, else None."""
+    if not isinstance(raw, bytes) or len(raw) != 97 or raw[0] != 4:
+        return None
+    x, y = int.from_bytes(raw[1:49], "big"), int.from_bytes(raw[49:], "big")
+    if x >= P384_P or y >= P384_P or (y * y - (x * x * x - 3 * x + P384_B)) % P384_P != 0:
+        return None
+    return x, y
+
+
+def p384_signature(raw):
+    """(r, s) when `raw` is the 96 bytes r || s, big-endian, with 1 <= r, s <= n - 1, else None."""
+    if not isinstance(raw, bytes) or len(raw) != 96:
+        return None
+    r, s = int.from_bytes(raw[:48], "big"), int.from_bytes(raw[48:], "big")
+    if not (1 <= r < P384_N and 1 <= s < P384_N):
+        return None
+    return r, s
+
+
+def _p384_double(point):
+    x1, y1, z1 = point
+    if z1 == 0 or y1 == 0:
+        return (1, 1, 0)
+    delta = z1 * z1 % P384_P
+    gamma = y1 * y1 % P384_P
+    beta = x1 * gamma % P384_P
+    alpha = 3 * (x1 - delta) * (x1 + delta) % P384_P
+    x3 = (alpha * alpha - 8 * beta) % P384_P
+    z3 = ((y1 + z1) * (y1 + z1) - gamma - delta) % P384_P
+    y3 = (alpha * (4 * beta - x3) - 8 * gamma * gamma) % P384_P
+    return (x3, y3, z3)
+
+
+def _p384_add(p1, p2):
+    """p1 + p2 for any two points: either at infinity, equal (a doubling) or opposite (the point at infinity)."""
+    x1, y1, z1 = p1
+    x2, y2, z2 = p2
+    if z1 == 0:
+        return p2
+    if z2 == 0:
+        return p1
+    z1z1, z2z2 = z1 * z1 % P384_P, z2 * z2 % P384_P
+    u1, u2 = x1 * z2z2 % P384_P, x2 * z1z1 % P384_P
+    s1, s2 = y1 * z2 * z2z2 % P384_P, y2 * z1 * z1z1 % P384_P
+    if u1 == u2:
+        return _p384_double(p1) if s1 == s2 else (1, 1, 0)
+    h, r = (u2 - u1) % P384_P, (s2 - s1) % P384_P
+    hh = h * h % P384_P
+    hhh = h * hh % P384_P
+    v = u1 * hh % P384_P
+    x3 = (r * r - hhh - 2 * v) % P384_P
+    y3 = (r * (v - x3) - s1 * hhh) % P384_P
+    return (x3, y3, h * z1 * z2 % P384_P)
+
+
+def p384_verify(signature, message, public_key):
+    """True when `signature` (r || s) is a valid ECDSA P-384 signature with SHA-384 over `message` under `public_key`
+    (0x04 || X || Y); False for every other input, a form refused before the arithmetic among them (FIPS 186-5 section
+    6.4.2: e = SHA-384(M) as an integer, w = s^-1 mod n, R = (e w mod n) G + (r w mod n) Q, valid when R is not the
+    point at infinity and its x mod n is r)."""
+    point, pair = p384_public_key(public_key), p384_signature(signature)
+    if point is None or pair is None:
+        return False
+    r, s = pair
+    e = int.from_bytes(hashlib.sha384(message).digest(), "big")
+    w = pow(s, -1, P384_N)
+    u1, u2 = e * w % P384_N, r * w % P384_N
+    g, q = (P384_G[0], P384_G[1], 1), (point[0], point[1], 1)
+    both = _p384_add(g, q)
+    total = (1, 1, 0)
+    for bit in range(max(u1.bit_length(), u2.bit_length()) - 1, -1, -1):
+        total = _p384_double(total)
+        pick = ((u1 >> bit) & 1, (u2 >> bit) & 1)
+        if pick == (1, 1):
+            total = _p384_add(total, both)
+        elif pick == (1, 0):
+            total = _p384_add(total, g)
+        elif pick == (0, 1):
+            total = _p384_add(total, q)
+    x, _, z = total
+    if z == 0:
+        return False
+    return x * pow(z * z % P384_P, -1, P384_P) % P384_P % P384_N == r
+
+
+def _member(obj, name):
+    return obj.get(name) if isinstance(obj, dict) else None
+
+
+def _v1_instant_of(value):
+    """The instant as text that compares in time order, or None when it is not one (the one accepted form, a real
+    date and time: _is_instant)."""
+    return value if _is_instant(value) else None
+
+
+def v1_key_standing(entry, occurred, instant):
+    """None when the entry lets its key sign the record at ``occurred`` and be verified at ``instant``, else the first
+    refusal in V1_KEY_RULE's order (the kit's v1_key_standing). A member written as null and an absent one are alike."""
+    if _member(entry, "algorithm") not in V1_ALGORITHMS:
+        return "key_algorithm_not_v1"
+    status, sign_until, verify_until = (_member(entry, "status"), _member(entry, "sign_until"),
+                                        _member(entry, "verify_until"))
+    if status in ("compromised", "revoked"):
+        return "key_revoked"
+    if status not in ("active", "retired") or (status == "retired" and sign_until is None):
+        return "key_status_unusable"
+    valid_from = _v1_instant_of(_member(entry, "valid_from"))
+    signs_until = None if sign_until is None else _v1_instant_of(sign_until)
+    verifies_until = None if verify_until is None else _v1_instant_of(verify_until)
+    if (valid_from is None or (sign_until is not None and signs_until is None)
+            or (verify_until is not None and verifies_until is None) or (verify_until is not None and sign_until is None)
+            or (verifies_until is not None and verifies_until < signs_until)):
+        return "key_window_unreadable"
+    if occurred is None:
+        return "signed_instant_unreadable"
+    if occurred < valid_from or (signs_until is not None and occurred >= signs_until):
+        return "key_not_valid_at_signing"
+    if verifies_until is not None and instant >= verifies_until:
+        return "key_verification_ended"
+    return None
+
+
+def v1_entry_form_fault(item):
+    """None when a key file entry of version 1 is one this file reads, else what fails (the kit's v1_entry_form_fault):
+    an object whose key_id (not the empty text), algorithm and public_key_fingerprint are text, whose public_key is
+    canonical base64, whose fingerprint is the SHA-384 of those bytes, and, for an algorithm this file knows, whose key
+    is that algorithm's raw form."""
+    if not isinstance(item, dict):
+        return "is not an object"
+    if not all(isinstance(_member(item, name), str) for name in ("key_id", "algorithm", "public_key_fingerprint")):
+        return "has no key_id, algorithm or public_key_fingerprint that is text"
+    if _member(item, "key_id") == "":
+        return "has a key_id that is the empty text, which names no key"
+    raw = _b64(_member(item, "public_key"))
+    if raw is None:
+        return "has no public_key that is canonical base64"
+    if _member(item, "public_key_fingerprint") != hashlib.sha384(raw).hexdigest():
+        return "does not hash to its own public_key_fingerprint (the SHA-384 of its public_key, lower-case hex)"
+    algorithm = _member(item, "algorithm")
+    if ((algorithm == "mldsa87" and len(raw) != MLDSA87_PUBLIC_BYTES)
+            or (algorithm == "ecdsa_p384" and p384_public_key(raw) is None)
+            or (algorithm == "ed25519" and len(raw) != KEY_BYTES["ed25519"])):
+        return "does not hold the raw form of an %s key" % algorithm
+    return None
+
+
+def judge_v1(record, registry, floor, instant, mldsa):
+    """(None, lines) when the record of version 1 verifies under ``floor`` and the key file ``registry`` at ``instant``
+    (text, the one accepted form), else (code, why): the first refusal, in the kit's order. ``mldsa`` is a callable that
+    returns the pinned vendored mldsa module (loaded only when an ML-DSA-87 line is checked). The floor is known."""
+    payload, receipt_hash, lines = (_member(record, "signed_payload"), _member(record, "receipt_hash"),
+                                    _member(record, "signatures"))
+    if (not isinstance(payload, str) or not isinstance(receipt_hash, str) or not isinstance(lines, list)
+            or sorted(record) != sorted(V1_ENVELOPE)
+            or not all(isinstance(line, dict) and sorted(line) == sorted(V1_LINE)
+                       and all(isinstance(_member(line, n), str) for n in V1_LINE) for line in lines)
+            or len({(_member(line, "key_id"), _member(line, "algorithm")) for line in lines}) != len(lines)):
+        return "envelope_malformed", ("not an envelope of exactly signed_payload (text), receipt_hash (text) and "
+                                      "signatures (a list of lines whose key_id, algorithm and signature are text): "
+                                      "the envelope is closed, and a member beside the three (%s) is no part of the "
+                                      "record" % (", ".join(sorted(repr(n)[:64] for n in record
+                                                                   if n not in V1_ENVELOPE)[:8]) or "none"))
+    signed_bytes = payload.encode("utf-8")
+    if hashlib.sha384(signed_bytes).hexdigest() != receipt_hash:
+        return "receipt_hash_mismatch", "the receipt_hash is not the SHA-384 of the signed bytes"
+    entries = _member(registry, "entries")
+    if not isinstance(entries, list):
+        return "registry_missing_key", "the key file of version 1 carries no entries list"
+    try:
+        signed = _json(payload)
+    except ValueError:
+        signed = None
+    occurred = _v1_instant_of(_member(signed, "occurred_at"))
+    required, verified, report = FLOORS[floor], [], []
+    for number, line in enumerate(lines, 1):
+        key_id, algorithm = line["key_id"], line["algorithm"]
+        shown = "line %d (key_id %s, %s)" % (number, repr(key_id)[:128], repr(algorithm)[:64])
+        named = [e for e in entries if _member(e, "key_id") == key_id] if key_id != "" else []
+        if not named:
+            report.append("%s: not looked at" % shown)
+            continue
+        if len(named) > 1:
+            return "registry_duplicate_key", "%s: the key file names its key_id %d times" % (shown, len(named))
+        entry = named[0]
+        if algorithm not in V1_KNOWN:
+            return "line_algorithm_unknown", "%s names an algorithm this verifier does not know" % shown
+        if algorithm != _member(entry, "algorithm"):
+            return "line_algorithm_mismatch", "%s names an algorithm that is not its key's" % shown
+        if algorithm not in V1_ALGORITHMS:
+            return "key_algorithm_not_v1", "%s is under a key of an algorithm that signs no record of version 1" % shown
+        if algorithm not in required:
+            report.append("%s: not looked at: the floor %s rests on %s" % (shown, floor, " and ".join(required)))
+            continue
+        raw_key = _b64(_member(entry, "public_key"))
+        group = [entry] + [e for e in entries if isinstance(e, dict) and e is not entry and raw_key is not None
+                           and _b64(_member(e, "public_key")) == raw_key]
+        reasons = [reason for reason in (v1_key_standing(e, occurred, instant) for e in group) if reason is not None]
+        if reasons:
+            reason = min(reasons, key=V1_KEY_RULE.index)
+            return reason, "%s: the key rule of version 1 refuses its key (%s)" % (shown, reason)
+        if raw_key is None:
+            return "public_key_malformed", "%s: the key's public_key is not canonical base64" % shown
+        if _member(entry, "public_key_fingerprint") != hashlib.sha384(raw_key).hexdigest():
+            return "key_fingerprint_mismatch", "%s: the key's public_key does not hash to its fingerprint" % shown
+        if (len(raw_key) != MLDSA87_PUBLIC_BYTES if algorithm == "mldsa87" else p384_public_key(raw_key) is None):
+            return "public_key_malformed", "%s: the key's public_key is not the raw form of %s" % (shown, algorithm)
+        for index, other in enumerate(entries):
+            fault = None if other is entry else v1_entry_form_fault(other)
+            if fault is not None:
+                return "key_file_malformed", ("%s: the key file's entry %d %s: the key file is one trust root, refused "
+                                              "as a whole" % (shown, index, fault))
+        raw_signature = _b64(line["signature"])
+        if raw_signature is None or (len(raw_signature) != MLDSA87_SIGNATURE_BYTES if algorithm == "mldsa87"
+                                     else p384_signature(raw_signature) is None):
+            return "signature_malformed", "%s: the signature is not the form of %s" % (shown, algorithm)
+        if len(signed_bytes) > V1_SIGNED_BYTES_BOUND:
+            return "signed_bytes_over_bound", "%s: the signed bytes are %d bytes; a record of version 1 signs at most " \
+                "%d" % (shown, len(signed_bytes), V1_SIGNED_BYTES_BOUND)
+        if algorithm == "mldsa87":
+            module = mldsa()
+            try:
+                module.VerificationKey(raw_key, parameters=module.ParameterSet.ML_DSA_87).verify(raw_signature,
+                                                                                                  signed_bytes)
+                valid = True
+            except (module.VerificationError, ValueError):
+                valid = False
+        else:
+            valid = p384_verify(raw_signature, signed_bytes, raw_key)
+        if not valid:
+            return "signature_invalid", "%s: the signature does not check out against the key file's public key" % shown
+        verified.append(algorithm)
+        report.append("%s: VALID" % shown)
+    missing = [name for name in required if name not in verified]
+    if missing:
+        return "required_line_missing", ("the floor %s requires a line that verifies for each of %s, and the record has "
+                                         "none for %s" % (floor, ", ".join(required), ", ".join(missing)))
+    return None, report
+
+
 # --- the checks ----------------------------------------------------------------------------------
 
 
@@ -733,10 +1117,15 @@ class Item:
     """One record as read: its position from the signed bytes, its checks."""
 
     def __init__(self, row, source, verifiers, expected):
+        self.v1 = bool(row.get("v1"))
+        if self.v1:
+            self._init_v1(row, source, verifiers)
+            return
         self.record, self.cosignature, self.source = row["record"], row["cosignature"], source
         self.cosignature_conflict = bool(row.get("cosignature_conflict"))
         self.hash = self.record["receipt_hash"]
-        self.actual_hash = hashlib.sha256(self.record["signed_payload"].encode("utf-8")).hexdigest()
+        self.payload = self.record["signed_payload"]
+        self.actual_hash = hashlib.sha256(self.payload.encode("utf-8")).hexdigest()
         self.scope = self.sequence = self.previous_hash = None
         self.signed = None
         self.unread = "not a JSON object"
@@ -775,6 +1164,73 @@ class Item:
                           or (self.signed is not None and self.signed.get("subject_type") == "effector"))
         self.pq_code = "pq_missing"
         self.pq, self.pq_why = self._pq(verifiers, expected) if self.valid else (None, None)
+
+    def _init_v1(self, row, source, verifiers):
+        """A record of version 1: judged as the kit's verifier of version 1 judges it (judge_v1) under the key file of
+        version 1 and the floor; then the checks of this file every row meets (DISPLAY-EVERY-PATH, a metadata object,
+        a chain position). Its post-quantum expectation is the floor's ML-DSA-87 line; no co-signature rides with it."""
+        self.record, self.cosignature, self.source = row["record"], None, source
+        self.cosignature_conflict = False
+        payload = self.record.get("signed_payload")
+        self.payload = payload if isinstance(payload, str) else None
+        self.hash = self.record.get("receipt_hash")
+        self.actual_hash = None if self.payload is None else hashlib.sha384(self.payload.encode("utf-8")).hexdigest()
+        self.scope = self.sequence = self.previous_hash = self.signed = None
+        self.unread = "not a JSON object"
+        if self.payload is not None:
+            try:
+                signed = _json(self.payload)
+                if isinstance(signed, dict):
+                    self.signed = signed
+                    self.scope = signed.get("chain_scope") if isinstance(signed.get("chain_scope"), str) else None
+                    seq = signed.get("sequence")
+                    self.sequence = seq if isinstance(seq, int) and not isinstance(seq, bool) else None
+                    self.previous_hash = signed.get("previous_hash")
+            except ValueError as error:
+                self.unread = str(error)
+        self.algorithm, self.agent_tool, self.cosign, self.binds_act = None, False, None, False
+        # an export row's member cosignature is the export's, not the record's: the record is judged without it (its
+        # envelope is closed to every other member), and a co-signature riding with it is refused below by its own code
+        judged = {k: v for k, v in self.record.items() if k != "cosignature"}
+        self.refusal, why = judge_v1(judged, verifiers.registry_v1, verifiers.floor, verifiers.instant,
+                                     lambda: verifiers.ml)
+        self.valid = self.refusal is None
+        self.why = None if self.valid else why
+        if self.valid and row.get("cosignature_beside"):
+            self.valid, self.refusal = False, "cosignature_invalid"
+            self.why = ("a co-signature rides with a record of version 1, which carries its signature lines in itself: "
+                        "it is not dropped in silence")
+        shown = displayed_contradiction(row.get("displayed") or {}, self.signed) if self.signed is not None else None
+        if self.valid and shown is not None:
+            self.valid, self.refusal = False, "displayed_field_mismatch"
+            self.why = ("the record displays %r with another value than its signed bytes carry: a displayed member "
+                        "for part of the record, and no signature stands behind it" % shown[:128])
+        if self.valid and self.signed is not None and not isinstance(self.signed.get("metadata"), dict):
+            self.valid, self.refusal = False, "signed_metadata_missing"
+            self.why = "the signed bytes carry no metadata object"
+        if self.valid and (self.scope is None or self.sequence is None):
+            self.valid, self.why = False, "the signed payload carries no chain position"
+        # THE FAMILY and THE AUTHORITY GROUP (RECORD VERSION 1, the module docstring), as every reader of one holds them
+        if self.valid:
+            fault = v1_family_fault(self.signed, self.signed["metadata"])
+            if fault is not None:
+                self.valid, self.refusal, self.why = False, "lab_record_family_unsupported", fault
+        if self.valid:
+            fault = v1_authority_fault(self.signed, self.signed["metadata"])
+            if fault is not None:
+                self.valid, self.refusal = False, "lab_authority_group_inconsistent"
+                self.why = "the record of version 1 does not hold to the authority group of the record format: %s" % fault
+        self.pq_code = "pq_missing"
+        self.pq, self.pq_why = (True, None) if self.valid else (None, None)
+
+    def link_of(self, previous):
+        """The previous_hash this row must sign for ``previous``, the row before it: a record of version 1 links by the
+        SHA-384 of the previous row's signed bytes, whatever that row's version (the record format, N-3.17); a record
+        of version 0 by the SHA-256 of them."""
+        if previous.payload is None:
+            return None
+        digest = hashlib.sha384 if self.v1 else hashlib.sha256
+        return digest(previous.payload.encode("utf-8")).hexdigest()
 
     def _pq(self, verifiers, expected):
         if self.cosignature_conflict:
@@ -847,6 +1303,343 @@ class Report:
                   "histories" % (sequence, where), [a, b])
 
 
+def account_of(item):
+    """The account a row's signed chain scope names, when that scope is an account chain of the row's version (a record
+    of version 0: requisition-lab:account:<id>; of version 1: requisition:account:<id>), else None."""
+    pattern = ACCOUNT_SCOPE_V1 if item.v1 else ACCOUNT_SCOPE
+    return item.scope.rsplit(":", 1)[1] if isinstance(item.scope, str) and pattern.match(item.scope) else None
+
+
+SEAT_APPROVAL_KIND = "requisition.approval.v1"
+SEAT_ENROLMENT_KINDS = ("requisition.passkey_enrolment.v1", "requisition.lab.passkey_enrolment.v0")
+# the seats each approval_rule requires (the record format's consistency table)
+SEAT_COUNT = {"record_only": 0, "self_authorized": 1, "one_approver": 1, "two_person": 2}
+
+# THE FAMILY of a record of version 1 (RECORD VERSION 1, the module docstring): the record kinds of version 1 the
+# issuing system's record format table names (a closed list), the schema and the profile every one signs
+V1_KINDS = (
+    "requisition.act_type.v1",
+    "requisition.approval.v1",
+    "requisition.authenticator_allow_list.v1",
+    "requisition.caller_grant.v1",
+    "requisition.decision.v1",
+    "requisition.log.key_transition.v1",
+    "requisition.outcome.v1",
+    "requisition.passkey_enrolment.v1",
+    "requisition.refusal.v1",
+    "requisition.statement.v1",
+    "requisition.use.v1",
+    "requisition.window_rule.v1",
+)
+V1_SCHEMA = "requisition.receipt.v1"
+V1_PROFILE = "production"
+
+# THE AUTHORITY GROUP of a record of version 1 (RECORD VERSION 1, the module docstring): the record format's consistency
+# table, as lab-verify holds it (tests/test_record_v1_readers.py runs this rule and lab-verify's over one bank of
+# groups, whose answers the issuing system gave)
+V1_AUTHORITY_KINDS = ("requisition.statement.v1", "requisition.decision.v1")
+# the verdicts each kind signs: a decision allow or deny, the window ledger's refusal refuse, no other kind one
+V1_VERDICTS = {"requisition.decision.v1": ("allow", "deny"), "requisition.refusal.v1": ("refuse",)}
+V1_GROUP = ("approval_rule", "authority_basis", "requester", "sanctioners", "approval_records",
+            "approver_authenticators", "hands")
+V1_RULE_HANDS = {
+    "record_only": "no-person",
+    "self_authorized": "one-person",
+    "one_approver": "one-person",
+    "two_person": "two-account, two-passkey",
+}
+V1_BASIS_KINDS = ("given", "assumed", "observation")
+V1_PRINCIPAL_TYPES = ("human", "service", "device", "agent", "workload")
+V1_AUTHENTICATOR_CLASSES = ("fips_attested", "attested", "unattested")
+
+
+def _v1_id(value):
+    """A lower-case UUID (8-4-4-4-12 hex)."""
+    return (isinstance(value, str) and len(value) == 36
+            and all((c == "-") if i in (8, 13, 18, 23) else (c in "0123456789abcdef") for i, c in enumerate(value)))
+
+
+def _v1_hash(value):
+    """A receipt hash of version 1: 96 lower-case hex (SHA-384)."""
+    return isinstance(value, str) and len(value) == 96 and all(c in "0123456789abcdef" for c in value)
+
+
+def _v1_ref(value):
+    """An authority_basis ref: 1 to 128 printable ASCII characters."""
+    return isinstance(value, str) and 1 <= len(value) <= 128 and all(" " <= c <= "~" for c in value)
+
+
+def v1_group_fault(group):
+    """None when the authority group in ``group`` (a dict holding its members) meets the consistency table, else what
+    does not."""
+    rule, basis, requester = group.get("approval_rule"), group.get("authority_basis"), group.get("requester")
+    seats, records, classes = group.get("sanctioners"), group.get("approval_records"), \
+        group.get("approver_authenticators")
+    hands = group.get("hands")
+    if not (isinstance(rule, str) and rule in V1_RULE_HANDS and isinstance(hands, str) and V1_RULE_HANDS[rule] == hands):
+        return "its hands %r is not the hands its approval_rule %r requires" % (str(hands)[:64], str(rule)[:64])
+    if not (isinstance(basis, dict) and sorted(basis) == ["kind", "ref"] and basis["kind"] in V1_BASIS_KINDS
+            and _v1_ref(basis["ref"])):
+        return "its authority_basis is not {kind, ref} of a known kind"
+    if not (isinstance(requester, dict) and sorted(requester) == ["id", "type", "user_id"]
+            and requester["type"] in V1_PRINCIPAL_TYPES and isinstance(requester["id"], str) and requester["id"] != ""
+            and (requester["user_id"] is None or _v1_id(requester["user_id"]))):
+        return "its requester is not {type, id, user_id} of a known type"
+    if not (isinstance(seats, list) and isinstance(records, list) and isinstance(classes, list)
+            and len(records) == len(seats) and len(classes) == len(seats) and all(_v1_id(s) for s in seats)
+            and all(_v1_hash(r) for r in records) and all(c in V1_AUTHENTICATOR_CLASSES for c in classes)):
+        return ("its sanctioners, approval_records and approver_authenticators are not one entry per seat, each of its "
+                "form")
+    if len(set(records)) != len(records):
+        return "two of its seats name one approval record"
+    user = requester["user_id"]
+    seated = isinstance(user, str) and user in seats
+    given = basis["kind"] == "given" and _v1_id(basis["ref"])
+    if rule == "record_only":
+        held = seats == [] and basis["kind"] in ("assumed", "observation")
+    elif rule == "self_authorized":
+        held = requester["type"] == "human" and isinstance(user, str) and seats == [user] and basis["kind"] == "assumed"
+    elif rule == "one_approver":
+        held = len(seats) == 1 and given and not seated
+    else:
+        held = len(seats) == 2 and seats[0] != seats[1] and given and not seated
+    if not held:
+        return "its seats and basis are not what its approval_rule %r requires" % rule
+    return None
+
+
+def v1_authority_fault(signed, metadata):
+    """THE AUTHORITY GROUP of a record of version 1 of the family: None when it holds, else what does not."""
+    if "hands_evidence" in metadata:
+        return "it carries hands_evidence, a member no record signs"
+    kind, verdict = signed.get("receipt_type"), metadata.get("verdict")
+    # a member verdict is signed by its kind only (V1_VERDICTS): a refusal or an outcome that signs "allow" is no allow
+    verdicts = V1_VERDICTS.get(kind, ())
+    if verdicts and verdict not in verdicts:
+        return "a %s signs the verdict %s, and it signs %r" % (kind, " or ".join(verdicts), str(verdict)[:64])
+    if not verdicts and "verdict" in metadata:
+        return "a %s signs no verdict (a decision and a refusal do), and it signs %r" % (str(kind)[:64], str(verdict)[:64])
+    authority = kind == V1_AUTHORITY_KINDS[0] or (kind == V1_AUTHORITY_KINDS[1] and verdict == "allow")
+    present = [name for name in V1_GROUP if name in metadata]
+    if not authority:
+        return None if not present else (
+            "an evidence record (a %s%s) signs no member of the authority group, and it signs %s"
+            % (str(kind)[:64], " whose verdict is deny" if verdict == "deny" else "", ", ".join(present)))
+    missing = [name for name in V1_GROUP if name not in metadata]
+    if missing:
+        return "an authority record carries the whole authority group, and it lacks %s" % ", ".join(missing)
+    return v1_group_fault(metadata)
+
+
+def v1_family_fault(signed, metadata):
+    """THE FAMILY of a record of version 1: None when it is of the family, else what is not."""
+    if (signed.get("schema_version") != V1_SCHEMA or signed.get("receipt_type") not in V1_KINDS
+            or metadata.get("profile") != V1_PROFILE):
+        return ("the record of version 1 is of a family this release does not read (signed schema_version %r, "
+                "receipt_type %r, profile %r): this release does not read it, so its chain is not ok"
+                % (str(signed.get("schema_version"))[:64], str(signed.get("receipt_type"))[:128],
+                   str(metadata.get("profile"))[:64]))
+    return None
+
+
+def _metadata(item):
+    md = _member(item.signed, "metadata")
+    return md if isinstance(md, dict) else {}
+
+
+def seat_fault(item, placed):
+    """THE SEATS OF A RECORD OF VERSION 1 (the module docstring) for one valid row of version 1: None when every seat its
+    signed metadata.approval_records names holds, else (code, detail, the rows named) for the first that does not.
+    `placed` is the chain's rows; only valid ones before the row (by signed sequence) are read."""
+    records = _metadata(item).get("approval_records")
+    if records is None:
+        return None
+    if not isinstance(records, list):
+        return ("seat_record_absent", "the record at sequence %s signs approval_records that is not a list"
+                % item.sequence, [])
+    rule = _metadata(item).get("approval_rule")
+    wanted = SEAT_COUNT.get(rule) if isinstance(rule, str) else None
+    if wanted != len(records):
+        return ("seat_record_absent", "the record at sequence %s names %d seat(s), and its signed approval_rule %r "
+                "requires %s" % (item.sequence, len(records), str(rule)[:64],
+                                 "a known number" if wanted is None else wanted), [])
+    if len(set(map(json.dumps, records))) != len(records):
+        return ("seat_record_shared", "two seats of the record at sequence %s name one approval" % item.sequence, [])
+    before = lambda at: [i for i in placed if i.valid and i.sequence is not None and i.sequence < at]
+    held = []
+    for index, named in enumerate(records, 1):
+        approval = next((i for i in before(item.sequence) if i.hash == named), None)
+        if approval is None:
+            return ("seat_record_absent", "seat %d of the record at sequence %s names %s, which this chain does not "
+                    "hold before it" % (index, item.sequence, str(named)[:16] + "..."), [])
+        if not approval.v1:
+            return ("seat_record_version_0", "seat %d of the record at sequence %s names the record of version 0 at "
+                    "sequence %s: a record of version 0 never counts as a seat of version 1"
+                    % (index, item.sequence, approval.sequence), [approval])
+        if _member(approval.signed, "receipt_type") != SEAT_APPROVAL_KIND:
+            return ("seat_record_absent", "seat %d of the record at sequence %s names the record at sequence %s, which "
+                    "is not an approval of version 1" % (index, item.sequence, approval.sequence), [approval])
+        md = _metadata(approval)
+        passkey = _member(md.get("credential"), "passkey_record_id")
+        key = (_member(md.get("credential"), "public_key_sha256"),
+               _member(md.get("approval_context"), "credential_id_sha256"))
+        enrolments = [i for i in before(approval.sequence)
+                      if _member(i.signed, "receipt_type") in SEAT_ENROLMENT_KINDS
+                      and passkey is not None and _member(i.signed, "subject_id") == passkey
+                      and (_metadata(i).get("public_key_sha256"), _metadata(i).get("credential_id_sha256")) == key]
+        if any(i.v1 for i in enrolments):
+            principal = _member(md.get("approval_context"), "principal_id")
+            for other_index, other, other_passkey, other_key, other_principal in held:
+                if (passkey == other_passkey or key[0] == other_key[0] or key[1] == other_key[1]
+                        or (principal is not None and principal == other_principal)):
+                    return ("seat_record_shared", "seats %d and %d of the record at sequence %s are the approvals at "
+                            "sequences %s and %s, which rest on one key or are given by one approver: two seats are "
+                            "two keys of two approvers" % (other_index, index, item.sequence, other.sequence,
+                                                            approval.sequence), [other, approval])
+            held.append((index, approval, passkey, key, principal))
+            continue
+        if enrolments:
+            return ("seat_record_version_0", "seat %d of the record at sequence %s is the approval at sequence %s, whose "
+                    "key this chain enrols under version 0 only (sequence %s): a key enrolled before the switch is "
+                    "enrolled again" % (index, item.sequence, approval.sequence, enrolments[0].sequence),
+                    [approval, enrolments[0]])
+        return ("seat_record_absent", "seat %d of the record at sequence %s is the approval at sequence %s, whose key no "
+                "enrolment of this chain before it holds" % (index, item.sequence, approval.sequence), [approval])
+    return None
+
+
+_SEAT_INSTANT = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]{1,9})?Z\Z")
+
+
+def _seat_instant(value):
+    """An approval context's instant (``YYYY-MM-DDTHH:MM:SS[.fraction]Z``, a real date and time): (its whole second as
+    an instant, True when it has a fraction above zero), else None."""
+    match = _SEAT_INSTANT.match(value) if isinstance(value, str) else None
+    if match is None or not _is_instant(match.group(1) + "Z"):
+        return None
+    return match.group(1) + "Z", bool(match.group(2)) and match.group(2).strip(".0") != ""
+
+
+def _is_int(value, wanted):
+    return type(value) is int and value == wanted
+
+
+def statement_of(item, placed):
+    """The valid statement of version 1 of the chain before ``item`` that an allow decision's statement_id names (its
+    SHA-384 receipt hash), else None."""
+    named = _metadata(item).get("statement_id")
+    return next((i for i in placed if i.valid and i.v1 and i.sequence is not None and i.sequence < item.sequence
+                 and isinstance(named, str) and i.hash == named
+                 and _member(i.signed, "receipt_type") == V1_AUTHORITY_KINDS[0]), None)
+
+
+def statement_refused(item, placed):
+    """True when an allow decision's statement_id names a row of version 1 of the chain before it that does not verify:
+    that row is refused by its own code (the chain is a FAIL), and, as a row that does not verify holds no seat, it is
+    no statement the decision is judged against: neither its group nor its seats' binding is judged through it."""
+    named = _metadata(item).get("statement_id")
+    return (_member(item.signed, "receipt_type") == V1_AUTHORITY_KINDS[1] and isinstance(named, str)
+            and any(not i.valid and i.v1 and i.sequence is not None and i.sequence < item.sequence and i.hash == named
+                    for i in placed))
+
+
+def group_fault(item, placed):
+    """THE SEATS OF A RECORD OF VERSION 1 (the module docstring), first: an allow decision's authority group is the one
+    its statement signs. None when it is, or when the row is not an allow decision; else (code, detail, rows named)."""
+    md = _metadata(item)
+    if _member(item.signed, "receipt_type") != V1_AUTHORITY_KINDS[1] or md.get("verdict") != "allow":
+        return None
+    statement = statement_of(item, placed)
+    if statement is None and statement_refused(item, placed):
+        return None
+    if statement is None:
+        return ("authority_group_mismatch", "the allow decision at sequence %s names as its statement_id %s, which is "
+                "no valid statement of version 1 of this chain before it" % (item.sequence,
+                                                                             str(md.get("statement_id"))[:16] + "..."),
+                [])
+    theirs = _metadata(statement)
+    same = lambda name: (name in md) == (name in theirs) and (
+        json.dumps(md.get(name), sort_keys=True) == json.dumps(theirs.get(name), sort_keys=True))
+    differs = [name for name in V1_GROUP if not same(name)]
+    if differs:
+        return ("authority_group_mismatch", "the allow decision at sequence %s signs another %s than its statement at "
+                "sequence %s: a decision carries its statement's authority group" % (item.sequence,
+                                                                                      ", ".join(differs),
+                                                                                      statement.sequence),
+                [statement])
+    return None
+
+
+def binding_fault(item, placed):
+    """THE SEATS OF A RECORD OF VERSION 1 (the module docstring), last: for a row whose every seat holds (seat_fault is
+    None), None when each seat is bound to it (seat_unbound), else (code, detail, the rows named) for the first that is
+    not."""
+    records = _metadata(item).get("approval_records")
+    if not isinstance(records, list) or statement_refused(item, placed):
+        return None
+    before = lambda at: [i for i in placed if i.valid and i.sequence is not None and i.sequence < at]
+    for index, named in enumerate(records, 1):
+        approval = next(i for i in before(item.sequence) if i.hash == named)
+        md = _metadata(approval)
+        passkey = _member(md.get("credential"), "passkey_record_id")
+        key = (_member(md.get("credential"), "public_key_sha256"),
+               _member(md.get("approval_context"), "credential_id_sha256"))
+        enrolments = [i for i in before(approval.sequence)
+                      if i.v1 and _member(i.signed, "receipt_type") in SEAT_ENROLMENT_KINDS
+                      and _member(i.signed, "subject_id") == passkey
+                      and (_metadata(i).get("public_key_sha256"), _metadata(i).get("credential_id_sha256")) == key]
+        unbound = seat_unbound(item, placed, index, len(records), approval, enrolments)
+        if unbound is not None:
+            return ("seat_record_unbound", "seat %d of the record at sequence %s is the approval at sequence %s, which "
+                    "is not bound to it: %s" % (index, item.sequence, approval.sequence, unbound), [approval])
+    return None
+
+
+def seat_unbound(item, placed, index, seats, approval, enrolments):
+    """THE SEATS OF A RECORD OF VERSION 1 (the module docstring), the binding of seat ``index`` (from 1) of ``seats``:
+    None when the approval is bound to the record that seats it, else what is not. The record is a statement, or an
+    allow decision held through its statement (its window is the statement's iat)."""
+    md, seat = _metadata(item), _metadata(approval)
+    context = seat.get("approval_context") if isinstance(seat.get("approval_context"), dict) else {}
+    act_hash, request = md.get("act_hash"), md.get("approval_request_id")
+    if not (isinstance(act_hash, str) and context.get("act_hash") == act_hash
+            and context.get("act_hash_alg") == md.get("act_hash_alg")):
+        return "its act_hash and act_hash_alg are not the record's"
+    if not (isinstance(request, str) and context.get("act_id") == request):
+        return "its act_id is not the record's approval_request_id"
+    event = "approved" if index == 1 else "coapproved"
+    if context.get("event_type") != event:
+        return "its event_type is %r, and seat %d's is %r" % (str(context.get("event_type"))[:32], index, event)
+    principal, sanctioners = context.get("principal_id"), md.get("sanctioners")
+    if not (isinstance(principal, str) and isinstance(sanctioners, list) and len(sanctioners) >= index
+            and sanctioners[index - 1] == principal):
+        return "its principal_id is not the record's sanctioner of seat %d" % index
+    if principal == _member(md.get("requester"), "user_id"):
+        return "its principal_id is the record's requester's user_id"
+    if not (_is_int(context.get("seat_index"), index) and _is_int(context.get("seats_required"), seats)):
+        return "its seat_index and seats_required are not %d of %d" % (index, seats)
+    kind = _member(item.signed, "receipt_type")
+    statement = item if kind == V1_AUTHORITY_KINDS[0] else statement_of(item, placed)
+    iat = _metadata(statement).get("iat") if statement is not None else None
+    issued, expires = _seat_instant(context.get("issued_at")), _seat_instant(context.get("expires_at"))
+    # the statement's iat is a whole second (the instant it was formed, cut to the second): the approval was issued
+    # within or before that second, and it expires after the instant iat names
+    if not (_is_instant(iat) and issued is not None and expires is not None and issued[0] <= iat
+            and (iat < expires[0] or (iat == expires[0] and expires[1]))):
+        return "its window (issued_at %r, expires_at %r) does not hold the statement's iat %r" % (
+            str(context.get("issued_at"))[:40], str(context.get("expires_at"))[:40], str(iat)[:40])
+    if not enrolments or any(_metadata(i).get("principal_id") != principal for i in enrolments):
+        return "the enrolment of its passkey names another principal_id"
+    return None
+
+
+def _occurred_before(item, previous):
+    """True when the row's signed occurred_at is an instant earlier than the previous row's (both instants)."""
+    mine = _member(item.signed, "occurred_at")
+    theirs = _member(previous.signed, "occurred_at")
+    return _is_instant(mine) and _is_instant(theirs) and mine < theirs
+
+
 def verify(export_rows, held_rows, verifiers, require_pq, allow_classical_only=False):
     report = Report()
     # PQ-EXPECT: from the pinned key file and the flags alone; --require-pq wins over --allow-classical-only
@@ -861,15 +1654,24 @@ def verify(export_rows, held_rows, verifiers, require_pq, allow_classical_only=F
         report.fail("signed_payload_unreadable", None, "the signed bytes are not read by the reading rule as a JSON "
                     "object (%s)" % item.unread, [item])
     export = [i for i in export if i not in unread]
-    scopes = {i.scope for i in export if i.scope is not None}
-    if not scopes and unread:
+    scoped = [i for i in export if i.scope is not None]
+    if not scoped and unread:
         return None, report
-    if len(scopes) != 1:
-        raise Usage("the export must hold exactly one chain scope (found %d)" % len(scopes))
-    (scope,) = scopes
-    if not ACCOUNT_SCOPE.match(scope):
-        raise Usage("chain scope %r is not an account chain (requisition-lab:account:<id>); permit chains may skip "
-                    "sequences, so this check refuses them" % scope)
+    for item in scoped:
+        if account_of(item) is None:
+            raise Usage("chain scope %r is not an account chain of a record of version %d (%s); permit chains may skip "
+                        "sequences, so this check refuses them" % (item.scope, 1 if item.v1 else 0,
+                                                                   "requisition:account:<id>" if item.v1
+                                                                   else "requisition-lab:account:<id>"))
+    accounts = {account_of(i) for i in scoped}
+    if len(accounts) != 1:
+        raise Usage("the export must hold exactly one chain scope (found %d)" % len(accounts))
+    (account,) = accounts
+    # the chain's scope as its records of version 0 sign it, else as its records of version 1 do
+    scope = next((i.scope for i in scoped if not i.v1), None) or scoped[0].scope
+    if any(i.v1 for i in scoped) and any(not i.v1 for i in scoped):
+        report.notes.append("the chain holds records of version 0 (scope requisition-lab:account:%s) and of version 1 "
+                            "(scope requisition:account:%s): one account's chain" % (account, account))
 
     for item in export:
         if not item.valid:
@@ -907,11 +1709,29 @@ def verify(export_rows, held_rows, verifiers, require_pq, allow_classical_only=F
                         report.equivocation(seq, a, b, "within the export")
         previous = by_seq.get(seq - 1)
         if previous:
-            linked = {p.actual_hash for p in previous}
             for item in group:
-                if item.previous_hash not in linked:
-                    report.fail("link_broken", seq, "sequence %d names previous_hash %s, which is not the SHA-256 of "
-                                "the row before it" % (seq, str(item.previous_hash)[:16] + "..."), previous + [item])
+                if item.previous_hash not in {item.link_of(p) for p in previous}:
+                    report.fail("link_broken", seq, "sequence %d names previous_hash %s, which is not the %s of "
+                                "the row before it" % (seq, str(item.previous_hash)[:16] + "...",
+                                                       "SHA-384" if item.v1 else "SHA-256"), previous + [item])
+                elif item.v1 and any(_occurred_before(item, p) for p in previous):
+                    report.fail("occurred_at_backwards", seq, "the record of version 1 at sequence %d is dated before "
+                                "the row it follows" % seq, previous + [item])
+    # A CHAIN NEVER GOES BACK FROM VERSION 1: its first record of version 1 is read from the chain itself; a record of
+    # version 0 at any later sequence is a FAIL (the issuing system refuses to append one, and its own chain walk
+    # refuses it: record_version_downgrade)
+    first_v1 = next((i.sequence for i in placed if i.v1), None)
+    for item in placed:
+        if first_v1 is not None and not item.v1 and item.sequence > first_v1:
+            report.fail("record_version_downgrade", item.sequence, "a record of version 0 at sequence %d, after the "
+                        "chain's first record of version 1 at sequence %d" % (item.sequence, first_v1), [item])
+    # THE SEATS OF A RECORD OF VERSION 1 (the module docstring): no record of version 0 counts as one
+    for item in placed:
+        if item.v1 and item.valid:
+            fault = group_fault(item, placed) or seat_fault(item, placed) or binding_fault(item, placed)
+            if fault is not None:
+                code, detail, named = fault
+                report.fail(code, item.sequence, detail, named + [item])
 
     held, seen = [], set()
     for path, rows in held_rows:
@@ -926,7 +1746,7 @@ def verify(export_rows, held_rows, verifiers, require_pq, allow_classical_only=F
         if not item.valid:
             report.fail("held_record_invalid", item.sequence, item.why + " (it accuses nothing)", [item])
             continue
-        if item.scope != scope:
+        if item.scope is None or account_of(item) != account:
             report.fail("held_other_scope", item.sequence, "held record of scope %r, not the export's %r"
                         % (item.scope, scope), [item])
             continue
@@ -963,7 +1783,7 @@ def verify(export_rows, held_rows, verifiers, require_pq, allow_classical_only=F
 # carry is reported as what the record says, never compared with a clock, for two kinds of record and no other. The
 # kind is read from the signed bytes (window_kind): a decision that allowed carries the verdict "allow" in its
 # metadata (WINDOW_DECISION: its deadline is exec_not_after, or not_after when that is absent, and its start is
-# decided_at); a statement is a record whose signed receipt_type is WINDOW_STATEMENT_TYPE and whose metadata carries
+# decided_at); a statement is a record whose signed receipt_type is in WINDOW_STATEMENT_TYPES and whose metadata carries
 # no verdict member and carries exp (WINDOW_STATEMENT: its deadline is exp, its start nbf). Every other record has no
 # window: a verdict that is not "allow" allowed nothing, a record of another kind that signs exp and no verdict is no
 # statement, and a record with no verdict and no exp is neither kind (a caller grant signs not_after, the day the
@@ -978,8 +1798,9 @@ PASS_LINE = (
 # each kind: (the sentence its deadline is reported in, the members read as its end, the members read as its start)
 WINDOW_DECISION = ("This decision allowed execution until %s.", ("exec_not_after", "not_after"), ("decided_at",))
 WINDOW_STATEMENT = ("This statement was valid until %s.", ("exp",), ("nbf",))
-# the signed receipt_type of a statement record, the only kind whose exp is reported
-WINDOW_STATEMENT_TYPE = "requisition.lab.statement.v0"
+# the signed receipt_type of a statement record, the only kind whose exp is reported: a lab statement (record
+# version 0) or a statement of record version 1
+WINDOW_STATEMENT_TYPES = ("requisition.lab.statement.v0", "requisition.statement.v1")
 WINDOW_INSTANT_SHAPE = "dddd-dd-ddTdd:dd:ddZ"
 
 
@@ -999,11 +1820,11 @@ def window_instant(value):
 def window_kind(signed, metadata):
     """WINDOW_DECISION, WINDOW_STATEMENT or None: the kind of record a deadline is reported for. A signed verdict
     decides alone: a record that carries one is a decision, and it allowed only when the verdict is the text
-    "allow". A record that carries none is a statement when its signed receipt_type is WINDOW_STATEMENT_TYPE and it
+    "allow". A record that carries none is a statement when its signed receipt_type is in WINDOW_STATEMENT_TYPES and it
     carries exp, and is neither kind otherwise."""
     if "verdict" in metadata:
         return WINDOW_DECISION if metadata["verdict"] == "allow" else None
-    if signed.get("receipt_type") != WINDOW_STATEMENT_TYPE:
+    if signed.get("receipt_type") not in WINDOW_STATEMENT_TYPES:
         return None
     return WINDOW_STATEMENT if "exp" in metadata else None
 
@@ -1060,7 +1881,9 @@ def _signer_label(value):
 def main(argv):
     # allow_abbrev=False: a flag is taken only by its whole name, as in every other Requisition verifier
     parser = argparse.ArgumentParser(prog="verify_chain.py", description=__doc__.split("\n\n")[0], allow_abbrev=False)
-    parser.add_argument("--registry", required=True)
+    parser.add_argument("--registry", default=None)
+    parser.add_argument("--registry-v1", default=None)
+    parser.add_argument("--floor", default=None)
     parser.add_argument("--export", required=True)
     parser.add_argument("--held", action="append", default=[])
     parser.add_argument("--require-pq", action="store_true")
@@ -1073,18 +1896,34 @@ def main(argv):
     except SystemExit as exit_:
         return EXIT_USAGE if exit_.code else EXIT_OK
     try:
-        registry = _json(read_input(args.registry))
+        if args.registry is None and args.registry_v1 is None:
+            raise Usage("a key file is given: --registry (records of version 0), --registry-v1 (records of version "
+                        "1), or both")
+        registry = {"entries": []} if args.registry is None else _json(read_input(args.registry))
         form = key_file_form(registry)
         if form is not None:
             raise Usage(form, "key_algorithm_unknown")
+        registry_v1 = None if args.registry_v1 is None else _json(read_input(args.registry_v1))
         if args.accept_signer is not None and "any" in args.accept_signer and len(set(args.accept_signer)) > 1:
             raise Usage("--accept-signer any is every signer: it is given alone, never beside a signer label")
         # ONE DEFAULT ACCEPT SET: no --accept-signer is kms alone; --accept-signer any is every signer (None)
         signers = (DEFAULT_ACCEPT_SIGNERS if args.accept_signer is None
                    else None if set(args.accept_signer) == {"any"} else frozenset(args.accept_signer))
-        verifiers = Verifiers(registry, signers)
         export_rows = read_export(args.export)
         held_rows = [(path, read_held(path)) for path in args.held]
+        rows = export_rows + [row for _, held in held_rows for row in held]
+        v1_rows = [row for row in rows if row.get("v1")]
+        if args.registry is None and len(v1_rows) < len(rows):
+            raise Usage("the export or a held file holds a record of version 0, and no --registry was given")
+        if v1_rows and registry_v1 is None:
+            raise Usage("the export or a held file holds a record of version 1, and no --registry-v1 was given")
+        if v1_rows and args.floor is None:
+            raise Usage("a record of version 1 is judged under the floor the relying party gives, and none was given: "
+                        "--floor nss or --floor commercial", "floor_missing")
+        if args.floor is not None and args.floor not in FLOORS:
+            raise Usage("the floor %s is neither nss nor commercial" % repr(args.floor)[:64], "floor_unknown")
+        instant = args.at or "%04d-%02d-%02dT%02d:%02d:%02dZ" % time.gmtime()[:6]
+        verifiers = Verifiers(registry, signers, registry_v1, args.floor, instant)
         scope, report = verify(export_rows, held_rows, verifiers, args.require_pq, args.allow_classical_only)
     except (Usage, OSError, ValueError) as error:
         sys.stderr.write("verify_chain: %s\n" % error)
@@ -1108,6 +1947,9 @@ def main(argv):
             if lines:
                 windows.append({"sequence": signed.get("sequence"), "receipt_hash": row["record"]["receipt_hash"],
                                 "lines": lines})
+    if args.accept_signer is not None and any(row.get("v1") for row in export_rows):
+        report.notes.append("--accept-signer judges the records of version 0 only; a record of version 1 is "
+                            "judged under --registry-v1 and the floor, as the kit's verifier of version 1 judges it")
     if args.json:
         sys.stdout.write(json.dumps({"result": result, "chain_scope": scope, "failures": report.failures,
                                      "notes": report.notes, "export_rows": len(export_rows),

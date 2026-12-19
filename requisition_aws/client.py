@@ -258,7 +258,7 @@ class _UnixHTTPConnection(http.client.HTTPConnection):
         self.sock = sock
 
 
-#: Plain http may go here always: the name ``localhost`` and these loopback networks.
+#: Plain http may go here always: an IP literal in these loopback networks (never a name, ``localhost`` included).
 PLAINTEXT_LOOPBACK = tuple(ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128"))
 #: ... and, with the private opt-in, to an IP literal in one of these: RFC 1918, IPv4 link-local, unique local
 #: (fc00::/7) and IPv6 link-local. The list is explicit, not ``ipaddress``'s ``is_private`` (which also counts
@@ -273,8 +273,6 @@ def plaintext_allowed(host: str, allow_private: bool) -> bool:
     (``PLAINTEXT_LOOPBACK``), or, with ``allow_private`` (REQUISITION_ALLOW_PLAINTEXT_PRIVATE=1, the VPC case), to an
     IP LITERAL in ``PLAINTEXT_PRIVATE``: a name could resolve anywhere. Every other address is refused, the unspecified
     ones, IPv4-mapped IPv6 and the NAT64 prefixes (which a gateway forwards to a public IPv4 address) included."""
-    if host == "localhost":
-        return True
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:

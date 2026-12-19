@@ -19,6 +19,14 @@
    "same_as": null
   },
   {
+   "code": "authority_group_mismatch",
+   "meaning": "an allow decision of version 1 whose authority group (approval_rule, authority_basis, requester, sanctioners, approval_records, approver_authenticators, hands) is not the one the statement its statement_id names signs, or whose statement_id names no valid statement of version 1 of the chain before it",
+   "printed_by": [
+    "chain"
+   ],
+   "same_as": null
+  },
+  {
    "code": "chain_position_absent",
    "meaning": "the signed record carries no chain position",
    "printed_by": [
@@ -61,6 +69,14 @@
   {
    "code": "checkpoint_inclusion_invalid",
    "meaning": "the inclusion proof does not hold",
+   "printed_by": [
+    "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "checkpoint_key_fork",
+   "meaning": "two key changes from one log key: a log key has one successor",
    "printed_by": [
     "receipt"
    ],
@@ -225,9 +241,11 @@
   },
   {
    "code": "envelope_malformed",
-   "meaning": "a record of version 1 whose envelope is not of its form (signed_payload text, receipt_hash text, signatures a list of lines each with a text key_id, algorithm and signature; no member signature or key_id beside them)",
+   "meaning": "a record of version 1 whose envelope is not of its form: exactly signed_payload (text), receipt_hash (text) and signatures (a list of lines each with a text key_id, algorithm and signature); the envelope is closed, so any other member beside the three (a displayed verdict, kind, status or sequence, a co-signature, a note, a member signature or key_id of version 0) refuses it",
    "printed_by": [
-    "receipt"
+    "chain",
+    "receipt",
+    "ts_lib"
    ],
    "same_as": null
   },
@@ -267,6 +285,7 @@
    "code": "floor_missing",
    "meaning": "usage: a record of version 1 given with no --floor: nothing was judged",
    "printed_by": [
+    "chain",
     "receipt"
    ],
    "same_as": null
@@ -275,6 +294,7 @@
    "code": "floor_unknown",
    "meaning": "usage: the --floor given is neither nss nor commercial: nothing was judged",
    "printed_by": [
+    "chain",
     "receipt"
    ],
    "same_as": null
@@ -321,7 +341,9 @@
    "code": "key_algorithm_not_v1",
    "meaning": "a signature line names an Ed25519 key: no Ed25519 key signs a record of version 1",
    "printed_by": [
-    "receipt"
+    "chain",
+    "receipt",
+    "ts_lib"
    ],
    "same_as": null
   },
@@ -490,7 +512,9 @@
    "code": "key_verification_ended",
    "meaning": "the key rule of version 1: the instant of verification is at or after the key's verify_until",
    "printed_by": [
-    "receipt"
+    "chain",
+    "receipt",
+    "ts_lib"
    ],
    "same_as": null
   },
@@ -537,6 +561,17 @@
     "lab"
    ],
    "same_as": "act_hash_mismatch"
+  },
+  {
+   "code": "lab_authority_group_inconsistent",
+   "meaning": "a record of version 1 whose authority group is not the record format's: the statement or the allow decision without the whole group, or with one its consistency table refuses (the hands its approval_rule requires, its seats, basis and requester, one distinct approval record per seat); an evidence record (any other kind, a deny decision) that carries a member of it; hands_evidence; a verdict its kind does not sign (a decision signs allow or deny, a refusal signs refuse, no other kind signs one)",
+   "printed_by": [
+    "chain",
+    "lab",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
   },
   {
    "code": "lab_checkpoint_unchecked_mldsa87",
@@ -740,7 +775,10 @@
    "code": "lab_record_family_unsupported",
    "meaning": "lab-verify's spelling of record_family_unsupported",
    "printed_by": [
-    "lab"
+    "chain",
+    "lab",
+    "receipt",
+    "ts_lib"
    ],
    "same_as": "record_family_unsupported"
   },
@@ -813,6 +851,16 @@
    "same_as": "signer_not_accepted"
   },
   {
+   "code": "lab_v1_verified",
+   "meaning": "a record of version 1 whose signatures the kit's verifier of version 1 verified under the floor given, of a kind lab-verify reads, bound to the act hash given (exit 0, from lab-verify; verify_offline accepts it)",
+   "pass": true,
+   "printed_by": [
+    "lab",
+    "offline"
+   ],
+   "same_as": null
+  },
+  {
    "code": "lab_verifier_unavailable",
    "meaning": "lab-verify's spelling of verifier_unavailable",
    "printed_by": [
@@ -824,7 +872,9 @@
    "code": "line_algorithm_mismatch",
    "meaning": "a signature line's algorithm is not the algorithm of the key it names",
    "printed_by": [
-    "receipt"
+    "chain",
+    "receipt",
+    "ts_lib"
    ],
    "same_as": null
   },
@@ -832,13 +882,15 @@
    "code": "line_algorithm_unknown",
    "meaning": "a signature line under a key the key file names carries an algorithm the verifier does not know",
    "printed_by": [
-    "receipt"
+    "chain",
+    "receipt",
+    "ts_lib"
    ],
    "same_as": null
   },
   {
    "code": "link_broken",
-   "meaning": "a row's signed previous_hash is not the SHA-256 of the row before it",
+   "meaning": "a row's signed previous_hash is not the hash of the row before it (its signed bytes' SHA-256 for a row of version 0, their SHA-384 for a row of version 1)",
    "printed_by": [
     "chain"
    ],
@@ -849,6 +901,14 @@
    "meaning": "usage: the verdict needs an ML-DSA-87 signature checked and this runtime cannot check one (the Elixir receipt verifier on an Erlang/OTP without ML-DSA-87; the Python one when its pinned ML-DSA file is absent or changed): nothing was judged",
    "printed_by": [
     "receipt"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "occurred_at_backwards",
+   "meaning": "a record of version 1 whose signed occurred_at is before the signed occurred_at of the row it follows",
+   "printed_by": [
+    "chain"
    ],
    "same_as": null
   },
@@ -868,7 +928,9 @@
    "code": "public_key_malformed",
    "meaning": "a key of version 1 is not of its algorithm's form (ML-DSA-87: 2,592 bytes; ECDSA P-384: the 97 bytes 0x04 || X || Y of a point on the curve)",
    "printed_by": [
-    "receipt"
+    "chain",
+    "receipt",
+    "ts_lib"
    ],
    "same_as": null
   },
@@ -877,6 +939,7 @@
    "meaning": "receipt_hash is not the SHA-256 of signed_payload (a record of version 1: not the SHA-384)",
    "printed_by": [
     "aws_lib",
+    "chain",
     "offline",
     "receipt",
     "ts_lib"
@@ -903,7 +966,7 @@
   },
   {
    "code": "record_family_unsupported",
-   "meaning": "a record of a family this release does not read (profile not lab, or a non-lab requisition.<kind>.v<n>): not judged",
+   "meaning": "a record of a family this release does not read: not judged (a lab record whose profile is not lab, or a non-lab requisition.<kind>.v<n>; a record of version 1 whose kind is not one of the record kinds of version 1, whose schema is not requisition.receipt.v1 or whose profile is not production)",
    "printed_by": [],
    "same_as": null
   },
@@ -911,7 +974,9 @@
    "code": "record_form_ambiguous",
    "meaning": "the record file holds more than one record form (usage)",
    "printed_by": [
-    "offline"
+    "aws_lib",
+    "offline",
+    "ts_lib"
    ],
    "same_as": null
   },
@@ -921,6 +986,14 @@
    "printed_by": [
     "aws_lib",
     "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "record_version_downgrade",
+   "meaning": "a record of version 0 in a chain after its first record of version 1: a chain never goes back from version 1",
+   "printed_by": [
+    "chain"
    ],
    "same_as": null
   },
@@ -940,6 +1013,7 @@
    "meaning": "the key file does not name the record's key_id",
    "printed_by": [
     "aws_lib",
+    "chain",
     "receipt",
     "ts_lib"
    ],
@@ -957,7 +1031,41 @@
    "code": "required_line_missing",
    "meaning": "the floor's required lines are not all present and valid (nss: ML-DSA-87; commercial: ML-DSA-87 and ECDSA P-384)",
    "printed_by": [
-    "receipt"
+    "chain",
+    "receipt",
+    "ts_lib"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "seat_record_absent",
+   "meaning": "a record of version 1 whose seat is not a valid approval of version 1 of the chain before it, or an approval whose key no valid enrolment of the chain before it holds, or whose seats are not as many as its signed approval_rule requires",
+   "printed_by": [
+    "chain"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "seat_record_shared",
+   "meaning": "a record of version 1 two of whose seats name one approval, or approvals that rest on one key (one passkey record, public key digest or credential digest) or are given by one approver",
+   "printed_by": [
+    "chain"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "seat_record_unbound",
+   "meaning": "a record of version 1 whose seat is not bound to it: the approval's signed act_hash and act_hash_alg, its act_id (the record's approval_request_id), its event_type (approved for the first seat, coapproved for each later one), its principal_id (the record's sanctioner of that seat, never its requester's user_id), its seat_index and seats_required, its window (issued_at to expires_at, holding the statement's iat), or the enrolment of its passkey (the same principal_id)",
+   "printed_by": [
+    "chain"
+   ],
+   "same_as": null
+  },
+  {
+   "code": "seat_record_version_0",
+   "meaning": "a record of version 1 whose seat (its signed approval_records) is an approval of version 0, or an approval whose key the chain enrols under version 0 only: no record of version 0 counts as a seat of version 1",
+   "printed_by": [
+    "chain"
    ],
    "same_as": null
   },
@@ -1005,7 +1113,9 @@
    "code": "signed_bytes_over_bound",
    "meaning": "the signed bytes of a record of version 1 are over 4,096 bytes",
    "printed_by": [
-    "receipt"
+    "chain",
+    "receipt",
+    "ts_lib"
    ],
    "same_as": null
   },
@@ -1050,7 +1160,7 @@
   },
   {
    "code": "signed_payload_unreadable",
-   "meaning": "the signed bytes are not read by the reading rule as a JSON object",
+   "meaning": "the signed bytes are not read by the reading rule as a JSON object (the chain check reads a row's signed bytes before its signatures, to place it: a row of version 1 whose bytes the reading rule refuses answers this, where the receipt verifiers and lab-verify, which judge the signatures first, answer signed_instant_unreadable)",
    "printed_by": [
     "aws_lib",
     "chain",

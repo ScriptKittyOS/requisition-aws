@@ -4,14 +4,17 @@ AWS demo adapters for Requisition: a Strands Agents hook, an AgentCore Gateway R
 and an offline check. They let an agent's tool call run only on Requisition's signed `allow` for
 that call's exact arguments.
 
-Every Requisition feature these adapters use belongs to Requisition's evaluation environment: the
+Every Requisition feature these adapters use is served by Requisition's evaluation environment: the
 `/v1` API, the records it signs (Ed25519, with an ML-DSA-87 co-signature when one is configured,
-under development keys or AWS KMS keys), and its single-use execute. A production release of
-Requisition does not serve `/v1`, and it signs its own receipts with Ed25519 under a key it reads
-from its environment.
+under development keys or AWS KMS keys), and its single-use execute. By default a production release
+of Requisition does not serve `/v1`, and it signs its own receipts with Ed25519 under a key it reads
+from its environment. An install can switch on the `/v1` execute API and records of version 1
+(signed with ML-DSA-87, alone or with ECDSA P-384); both are off by default.
 
 **Licence:** Apache License 2.0 (`LICENSE`, `NOTICE`). Third-party files keep their own licences; they are
 listed in `THIRD-PARTY.md`.
+
+**Project documents** (in the repository): `SECURITY.md` (how to report a vulnerability privately), `CONTRIBUTING.md`, `GOVERNANCE.md`.
 
 ## The pieces
 
@@ -47,7 +50,7 @@ The package is `requisition_aws`; its one dependency outside the standard librar
 carries the vendored ML-DSA verifier (`bin/vendor/mldsa.py`) inside the package. From PyPI:
 
 ```sh
-python3 -m pip install requisition-aws==0.4.0
+python3 -m pip install requisition-aws==0.5.0
 ```
 
 On a machine without network access, use the release's offline bundle: the wheel, the wheel of every dependency,
@@ -62,14 +65,57 @@ pip installs only files whose SHA-256 is listed, and `--no-index` keeps it off t
 says how to check the bundle itself before installing. The scripts in `bin/` and `demo/` are not in the wheel; they
 are in the source archive and in this repository.
 
-### The offline verifiers' answers (0.4.0)
+### The offline verifiers' answers (0.5.0)
 
 Records of version 1 (ML-DSA-87 and ECDSA P-384 signature lines, judged under `--floor nss` or `--floor commercial`)
 and the cutover instant `--pq-required-from` are read by the offline verifier kit's receipt verifier from its release
 0.4.0 (`verifier/verify_receipt.py`); its release 0.3.0 answers usage (exit 2) on a record of version 1. The verifiers
-of this package do not read records of version 1 in release 0.4.0.
+of this package did not read records of version 1 in release 0.4.0. From release 0.5.0 they do, with the kit's
+verdict:
 
-One default accept set: `bin/verify_offline.py`, `bin/verify_chain.py`, `bin/lab-verify` and `KeyRegistry` (its
+- `bin/verify_offline.py --registry KEYS-V1.json --floor nss|commercial` reads a record of version 1 (bare, or under
+  `statement`, `decision` or `record`): the binding as for version 0 (a statement's display digest, a decision's
+  projection digest; the approval and the enrolment record bind no act, `act_hash_mismatch`, exit 1), and the
+  signatures by
+  the kit's verifier through Requisition's `bin/lab-verify` (its path is given with `--lab-verify`; the tests use the byte copy under `tests/fixtures/requisition/bin/`), which must answer `lab_v1_verified`; any other answer of it is FAIL
+  exit 3 with the kit's code (`envelope_malformed`, `receipt_hash_mismatch`, `signature_invalid`, `key_revoked`,
+  `key_verification_ended`, `required_line_missing`, ...), and its usage answer exit 2. A pass is exit 0: no signer
+  set applies to a record of version 1. `--cosignature`, `--accept-signer` and the log checkpoint's flags given with
+  one are usage.
+- `bin/verify_chain.py --registry-v1 KEYS-V1.json --floor nss|commercial` reads a chain that holds rows of version 1
+  (the export's column `signatures`, which `bin/export_chain.sh` now writes), each judged as the kit judges it, with
+  the kit's codes. `--registry` is needed only for rows of version 0. A row of version 1 links by the SHA-384 of the
+  row before it, of either version; a row of version 0 after the chain's first row of version 1 is
+  `record_version_downgrade`, and a row of version 1 dated before the row it follows `occurred_at_backwards`. The rows
+  of version 0 sign the scope `requisition-lab:account:<id>`, those of version 1 `requisition:account:<id>`: one
+  account. `--accept-signer` judges the rows of version 0 only. At the switch to version 1 every approver enrols
+  again, so no record of version 0 counts as a seat of a record of version 1: each approval a row of version 1 names in
+  its signed `approval_records` must be an approval of version 1 of the chain before it, and the key it names must be
+  enrolled by an enrolment record of version 1 of the chain before the approval; a seat of version 0 (the approval, or
+  the only enrolment of its key) is `seat_record_version_0`, a seat the chain does not hold, or a count of seats other
+  than the signed `approval_rule` requires (none, one, two), `seat_record_absent`, and two seats that name one approval,
+  rest on one key or credential, or are given by one approver `seat_record_shared`. A seat is also bound to the record
+  that seats it, else `seat_record_unbound`: the approval's signed act hash and `act_id` are the record's act and
+  approval request, its event is an approving one (`approved` for the first seat, `coapproved` for each later one),
+  its principal is the record's sanctioner of that seat and not its requester, its seat index and count are the
+  record's, its window holds the statement's `iat`, and its passkey is enrolled for the same principal. An allow
+  decision carries the authority group of the statement its `statement_id` names, else `authority_group_mismatch`.
+  Every row of version 1 must also be
+  of the family of version 1 (its signed `schema_version` `requisition.receipt.v1`, a `receipt_type` of the closed list
+  of its kinds, the profile `production`: else `lab_record_family_unsupported`) and hold to the authority group of the
+  record format (the statement and the allow decision carry the whole group and meet its consistency table, any other
+  record carries none of it: else `lab_authority_group_inconsistent`), the same two rules and codes as Requisition's `bin/lab-verify`.
+- `tests/test_record_v1_readers.py` runs both over every case of `tests/vectors/record_v1_reader_vectors.v1.json`
+  (records the issuing system's lab path wrote under two worlds, the provider signer on `commercial` and the kms signer
+  on `nss`, and 509 cases: the records as issued, mutations of them and of their key file, and other floors, each
+  with the kit's answer) and finds the kit's answer on every case; `bin/verify_chain.py` reads the real account chains
+  across the boundary from version 0 to version 1, and refuses the issuing system's forgeries of them (signed by the
+  world's own keys) at their forged rows; both refuse every forged record of the file (signed by the issuing system's
+  keys, and the kit refuses each as well) with its class's code, and `bin/verify_chain.py`'s group rule gives the issuing
+  system's answer on each of the file's 318 authority groups. The gate (`requisition_aws/gate.py`) does not read records of version 1: it refuses
+  one `record_malformed` (it reads the four-field envelope of version 0 only).
+
+One default accept set: `bin/verify_offline.py`, `bin/verify_chain.py`, Requisition's `bin/lab-verify` (named with `--lab-verify`) and `KeyRegistry` (its
 constructor, `from_bytes` and `from_file`, as `from_env` already did) accept the signer `kms` alone unless they are
 told otherwise (`--accept-signer LABEL`, repeatable, or `--accept-signer any`; `accept_signers=[...]`, or `None` for
 every signer): a development key's record is refused `signer_not_accepted` unless `--accept-signer dev` is given. A
@@ -79,7 +125,9 @@ pass under a key that is not a lab KMS key is a lab pass, never exit 0: `bin/ver
 `--allow-classical-only` lifts the post-quantum expectation only.
 
 One record, one answer: the gate, `bin/verify_offline.py` and `bin/verify_chain.py` read a record's co-signature by
-one rule (`requisition_aws.gate.cosignature_of`; `gate.read_record_file` reads a record file's bytes by it). A member
+one rule (`requisition_aws.gate.cosignature_of`; `gate.read_record_file` reads a record file's bytes by it, and takes
+the record forms `bin/verify_offline.py` takes: the bare four-field envelope, or the envelope under `decision`,
+`statement` or `record`; a file holding two records is not read, a `ValueError`). A member
 `cosignature` beside the four fields of the record's own envelope is its co-signature when it is a four-field envelope
 itself; otherwise the one beside the record (a `/v1` answer's member) is. A value that is not a four-field envelope of
 text members (null, `false`, `""`, `[]`, `{}`, a partial envelope) is no co-signature, wherever it sits. One inside the
@@ -87,11 +135,11 @@ envelope and a different one beside it are two: the gate refuses them `cosignatu
 says); the same one in both places is one.
 
 `bin/verify_offline.py` exits 0 PASS when every key that signed is a lab KMS key, and 8 for the same pass under a
-key that is not (a LAB PASS, ending `verdict_code: lab_dev_key`, the status bin/lab-verify gives its own: a
+key that is not (a LAB PASS, ending `verdict_code: lab_dev_key`, the status Requisition's bin/lab-verify gives its own: a
 development key is exportable); 1 the record is refused (the binding, its signed bytes not read, no `receipt_hash`,
 or the `--expect-receipt-type` / `--expect-statement-id` checks); 2 usage: nothing was judged (an input not read, one over
 1,048,576 bytes, a record file holding two record forms such as a receipt beside a decision, an unknown key file
-algorithm, an empty `--act-type`); 3 `bin/lab-verify` answered otherwise (its own code is passed on); 4 the
+algorithm, an empty `--act-type`); 3 Requisition's `bin/lab-verify` answered otherwise (its own code is passed on); 4 the
 post-quantum half (`pq_missing`, the co-signature's codes, the record's own ML-DSA-87 signature); 6 the log
 checkpoint. `bin/verify_chain.py` exits 0 ok, 8 ok under a key that is not a lab KMS key (`lab_dev_key`), 1 FAIL,
 2 usage (every input file within the same bound); it takes `--allow-classical-only`. Every refusal ends with `verdict_code: <code>`, and so does a usage error that names the
@@ -102,13 +150,13 @@ by every public verifier of these records, `tests/vectors/conformance/codes.json
 not rows of that table. The codes of each checker of this package, as the table lists them (`tests/test_readme_codes.py`
 checks these lines against it):
 
-- `offline` (`bin/verify_offline.py`): `act_hash_alg_unknown`, `act_hash_mismatch`, `checkpoint_not_established`, `cosignature_invalid`, `cosignature_malformed`, `cosignature_stripped`, `inner_answer_unexpected`, `key_algorithm_unknown`, `key_fingerprint_mismatch`, `key_not_valid_at_signing`, `key_public_key_malformed`, `key_revoked`, `key_status_unusable`, `key_window_unreadable`, `lab_cosignature_stripped`, `lab_dev_key`, `lab_kms_key`, `lab_recorded_no_authority`, `lab_signature_unchecked_mldsa87`, `pq_missing`, `receipt_hash_mismatch`, `receipt_hash_missing`, `receipt_type_unexpected`, `record_form_ambiguous`, `signature_invalid`, `signature_malformed`, `signed_instant_unreadable`, `signed_payload_unreadable`, `signer_not_accepted`, `statement_id_mismatch`.
-- `chain` (`bin/verify_chain.py`): `cosignature_invalid`, `cosignature_malformed`, `cosignature_stripped`, `displayed_field_mismatch`, `equivocation`, `export_not_from_genesis`, `export_short`, `held_other_scope`, `held_record_differs`, `held_record_invalid`, `key_algorithm_unknown`, `key_file_malformed`, `key_fingerprint_mismatch`, `key_id_mismatch`, `key_not_prime_order`, `key_not_valid_at_signing`, `key_revoked`, `key_status_unusable`, `key_window_unreadable`, `lab_dev_key`, `link_broken`, `pq_missing`, `registry_duplicate_key`, `sequence_duplicate`, `sequence_gap`, `signature_invalid`, `signature_malformed`, `signed_instant_unreadable`, `signed_metadata_missing`, `signed_payload_unreadable`, `signer_not_accepted`.
-- `aws_lib` (the gate and `KeyRegistry`): `act_hash_mismatch`, `chain_position_absent`, `cosignature_invalid`, `cosignature_malformed`, `cosignature_stripped`, `displayed_field_mismatch`, `exec_not_after_absent`, `key_algorithm_unknown`, `key_config_invalid`, `key_file_absent`, `key_file_malformed`, `key_file_unreadable`, `key_fingerprint_mismatch`, `key_id_mismatch`, `key_not_prime_order`, `key_not_valid_at_signing`, `key_public_key_malformed`, `key_revoked`, `key_status_unusable`, `key_window_unreadable`, `pq_missing`, `receipt_hash_mismatch`, `receipt_type_unexpected`, `record_malformed`, `registry_duplicate_key`, `registry_missing_key`, `signature_invalid`, `signature_malformed`, `signed_instant_unreadable`, `signed_metadata_missing`, `signed_payload_unreadable`, `signer_not_accepted`, `statement_id_mismatch`, `verifier_unavailable`.
+- `offline` (`bin/verify_offline.py`): `act_hash_alg_unknown`, `act_hash_mismatch`, `checkpoint_not_established`, `cosignature_invalid`, `cosignature_malformed`, `cosignature_stripped`, `inner_answer_unexpected`, `key_algorithm_unknown`, `key_fingerprint_mismatch`, `key_not_valid_at_signing`, `key_public_key_malformed`, `key_revoked`, `key_status_unusable`, `key_window_unreadable`, `lab_cosignature_stripped`, `lab_dev_key`, `lab_kms_key`, `lab_recorded_no_authority`, `lab_signature_unchecked_mldsa87`, `lab_v1_verified`, `pq_missing`, `receipt_hash_mismatch`, `receipt_hash_missing`, `receipt_type_unexpected`, `record_form_ambiguous`, `signature_invalid`, `signature_malformed`, `signed_instant_unreadable`, `signed_payload_unreadable`, `signer_not_accepted`, `statement_id_mismatch`.
+- `chain` (`bin/verify_chain.py`): `authority_group_mismatch`, `cosignature_invalid`, `cosignature_malformed`, `cosignature_stripped`, `displayed_field_mismatch`, `envelope_malformed`, `equivocation`, `export_not_from_genesis`, `export_short`, `floor_missing`, `floor_unknown`, `held_other_scope`, `held_record_differs`, `held_record_invalid`, `key_algorithm_not_v1`, `key_algorithm_unknown`, `key_file_malformed`, `key_fingerprint_mismatch`, `key_id_mismatch`, `key_not_prime_order`, `key_not_valid_at_signing`, `key_revoked`, `key_status_unusable`, `key_verification_ended`, `key_window_unreadable`, `lab_authority_group_inconsistent`, `lab_dev_key`, `lab_record_family_unsupported`, `line_algorithm_mismatch`, `line_algorithm_unknown`, `link_broken`, `occurred_at_backwards`, `pq_missing`, `public_key_malformed`, `receipt_hash_mismatch`, `record_version_downgrade`, `registry_duplicate_key`, `registry_missing_key`, `required_line_missing`, `seat_record_absent`, `seat_record_shared`, `seat_record_unbound`, `seat_record_version_0`, `sequence_duplicate`, `sequence_gap`, `signature_invalid`, `signature_malformed`, `signed_bytes_over_bound`, `signed_instant_unreadable`, `signed_metadata_missing`, `signed_payload_unreadable`, `signer_not_accepted`.
+- `aws_lib` (the gate and `KeyRegistry`): `act_hash_mismatch`, `chain_position_absent`, `cosignature_invalid`, `cosignature_malformed`, `cosignature_stripped`, `displayed_field_mismatch`, `exec_not_after_absent`, `key_algorithm_unknown`, `key_config_invalid`, `key_file_absent`, `key_file_malformed`, `key_file_unreadable`, `key_fingerprint_mismatch`, `key_id_mismatch`, `key_not_prime_order`, `key_not_valid_at_signing`, `key_public_key_malformed`, `key_revoked`, `key_status_unusable`, `key_window_unreadable`, `pq_missing`, `receipt_hash_mismatch`, `receipt_type_unexpected`, `record_form_ambiguous`, `record_malformed`, `registry_duplicate_key`, `registry_missing_key`, `signature_invalid`, `signature_malformed`, `signed_instant_unreadable`, `signed_metadata_missing`, `signed_payload_unreadable`, `signer_not_accepted`, `statement_id_mismatch`, `verifier_unavailable`.
 
 The corpus beside it (`tests/vectors/conformance/`, its `README.md` says how to
 read it) is run through all three checkers of this package by `tests/test_conformance.py`. `CHANGELOG.md` lists
-what changed from 0.2.1.
+what changed in each release from 0.2.0.
 
 ## Tests
 
@@ -267,17 +315,17 @@ The tool runs **only** on a checked allow, before its `exec_not_after`, and **at
 | `REQUISITION_ALLOW_LEGACY_SESSION_CALLER` | `1` or `0`; unset means `0`. **Required to start with `legacy_session`** (and, on the target, to start without `REQUISITION_CALLER_HEADER`). The `Mcp-Session-Id` text is not a caller identity: a second caller sending the first caller's text spends the first caller's approval. With `1` it starts and logs `UNVERIFIED CALLER` at WARNING on every start. |
 | `REQUISITION_SEED` | The lab seed file holding each act type's `display_schema`. |
 | `REQUISITION_STORE` | The idempotency store path, in a folder of this account that no other account may write (refused otherwise). |
-| `REQUISITION_ALLOW_SINGLE_INSTANCE_STORE` | **Required to start today, on the interceptor and on the target**: exactly `1`. The store is one local file, seen by one instance (a Lambda execution environment, a Runtime microVM), and this package has no shared conditional-write store. Unset or `0`, the entry point refuses to start (the Lambda refuses every call). `1` is for a local run or a demo, where one instance runs; it is logged at WARNING on every start. With several instances an approval still runs the tool at most once, but a retry that reaches another instance is refused there and needs a new approval, and the rollback memory (F1) is per instance. |
+| `REQUISITION_ALLOW_SINGLE_INSTANCE_STORE` | **Required to start, on the interceptor and on the target**: exactly `1`. The store is one local file, seen by one instance (a Lambda execution environment, a Runtime microVM), and this package has no shared conditional-write store. Unset or `0`, the entry point refuses to start (the Lambda refuses every call). `1` is for a local run or a demo, where one instance runs; it is logged at WARNING on every start. With several instances an approval still runs the tool at most once, but a retry that reaches another instance is refused there and needs a new approval, and the rollback memory (F1) is per instance. |
 | `REQUISITION_STORE_BACKEND` | The store's kind. `file` is the default and the only one built; any other value refuses to start. A shared backend would be added here (`requisition_aws/store.py`, `BACKENDS`) and would start without the opt-in above. |
 | `REQUISITION_AGENT` | The `agent` member of the arguments object. |
 | `REQUISITION_APPROVAL_BASE` | The console base URL used in approval links. |
 | `REQUISITION_KEYS_FILE` | **Required.** The pinned lab key file. Without it the handler refuses every call. Every statement and decision signature is checked against it, and an allow whose signature was not checked is never passed through. |
 | `REQUISITION_REQUIRE_PQ` | Default `1`: every record must carry an ML-DSA-87 signature checked here (the record's own, or its co-signature). Set `0` only against a server without co-signatures. |
 | `REQUISITION_ALLOW_CLASSICAL_ONLY` | `1` or `0`; unset means `0`. `1` lifts the post-quantum policy of the evaluation environment's pinned key file. |
-| `REQUISITION_ALLOW_PLAINTEXT_PRIVATE` | `1` or `0`; unset means `0`. `1` allows `http://` to an IP literal in 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, fc00::/7 or fe80::/10 (the VPC case). Otherwise `REQUISITION_URL` must be `https`, unless the host is loopback (`localhost`, 127.0.0.0/8, `::1`). Every other address is refused, with or without the switch: a host name other than `localhost`, `0.0.0.0` and `::`, IPv4-mapped IPv6, the NAT64 prefixes, and the shared, documentation, reserved and multicast ranges. The list is requisition-ts's too (`tests/vectors/plaintext_hosts_vectors.v1.json`, the same file in both). |
+| `REQUISITION_ALLOW_PLAINTEXT_PRIVATE` | `1` or `0`; unset means `0`. `1` allows `http://` to an IP literal in 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, fc00::/7 or fe80::/10 (the VPC case). Otherwise `REQUISITION_URL` must be `https`, unless the host is loopback (an IP literal in 127.0.0.0/8, or `::1`). Every other address is refused, with or without the switch: a host name (`localhost` included), `0.0.0.0` and `::`, IPv4-mapped IPv6, the NAT64 prefixes, and the shared, documentation, reserved and multicast ranges. The list is requisition-ts's too (`tests/vectors/plaintext_hosts_vectors.v1.json`, the same file in both). |
 | `REQUISITION_CA_FILE` | Optional: a PEM file, the only trust anchors of an `https` `REQUISITION_URL`. Unset, the client trusts the system store at the paths this Python's OpenSSL was built with (the OpenSSL CA file and CA directory that `ssl.get_default_verify_paths()` reports; the Windows store on Windows). `SSL_CERT_FILE` and `SSL_CERT_DIR` change nothing, and neither does `PYTHONHTTPSVERIFY`. Set and empty, or naming a file that cannot be read, refuses to start. |
 | `REQUISITION_TIMEOUT`, `REQUISITION_KEYS_MAX_AGE_SECONDS`, `REQUISITION_CRED_REREAD_SECONDS` | Seconds, written in decimal digits with an optional fraction (`5`, `0.5`), above zero and at most 86400 (one day). Unset means 5, 300 and 60. |
-| `REQUISITION_PRINCIPAL_EXPECTED` | **Required by the deployed Lambda entry** (`deploy/lambda/interceptor_entry.py`): the principal id the caller secret must name, `rqp_` and 32 lower-case hex digits. Unset, empty or in any other form, every request is refused before the secret is read. A stack template must pass a principal id here: an empty default refuses every call. |
+| `REQUISITION_PRINCIPAL_EXPECTED` | **Required by the Lambda entry** (`deploy/lambda/interceptor_entry.py`): the principal id the caller secret must name, `rqp_` and 32 lower-case hex digits. Unset, empty or in any other form, every request is refused before the secret is read. A stack template must pass a principal id here: an empty default refuses every call. |
 
 **Known names only.** The interceptor and the target refuse to start on a `REQUISITION_*` variable this package does
 not read (a misspelling such as `REQUISITION_REQUIRE_PQQ`), naming it; a name read by another form or a demo of this
@@ -291,11 +339,11 @@ setting. The same holds for the seconds and for `REQUISITION_TOOLS`, which is re
 twice is refused). On the target, `REQUISITION_CALLER_HEADER` is required (unless
 `REQUISITION_ALLOW_LEGACY_SESSION_CALLER=1`); the target trusts that header as-is (it says so at WARNING on start),
 which is sound only when it accepts traffic solely from the gateway and the gateway's interceptor sets the header
-(unmeasured live). It and it and `REQUISITION_SESSION_HEADER` must be HTTP header names when
+(unmeasured live). `REQUISITION_CALLER_HEADER` and `REQUISITION_SESSION_HEADER` must be HTTP header names when
 they are set, and `MCP_HOST` must be a host name or an IP literal (unset: `127.0.0.1`); set and empty is
 refused. `REQUISITION_ACCEPT_SIGNERS` is exactly `any` or lower-case signer labels joined by commas with no spaces
 (unset: `kms`; a padded ` any ` is refused, never read as `any`); `REQUISITION_GATEWAY_ID` and `REQUISITION_TARGET_ID`
-are printable ASCII without spaces; `MCP_PORT` is decimal digits, 1 to 65535. The deployed forms log the refused variable and what it accepts, never its value.
+are printable ASCII without spaces; `MCP_PORT` is decimal digits, 1 to 65535. The Lambda entry and the Runtime target log the refused variable and what it accepts, never its value.
 
 **When the caller is verified.** The `sigv4` default is a verified caller only on an `AWS_IAM` gateway with
 `passRequestHeaders: true` (the Gateway checked the SigV4 signature and forwards the original `Authorization`; this
@@ -309,7 +357,7 @@ The interceptor needs `passRequestHeaders: true`. Without the caller's header (`
 closed.
 
 Every `tools/call` logs the names of the request's headers, never their values. Whether the Gateway
-forwards the SigV4 `Authorization` under AWS_IAM has not been measured yet. Until one live call shows it, a
+forwards the SigV4 `Authorization` under AWS_IAM has not been measured. Until one live call shows it, a
 deployment on the default (`sigv4`) may refuse every `tools/call` with `caller_identity_absent` (availability, not
 safety). The 0.2.0 default `legacy_session` let one caller spend another's approval and now starts only
 acknowledged.
@@ -344,8 +392,8 @@ For a v2 act type that pins tool digests (G2, `requisition_aws/catalog.py`):
   Each clear is appended to `catalog_marks_cleared` as `<mark key>:<n>` and never overwritten.
   Clearing approves nothing. The tool waits as `catalog_recheck_pending`, and calls are refused, until the next
   `tools/list` re-checks it: a tool still drifted is re-marked, and the registered definition is served.
-- The deployed gateway has no RESPONSE point yet. Adding it is part of
-  `deploy/gateway/g12-change-set.sh`, run by the operator of the Gateway's stack.
+- The interceptor here is a REQUEST interceptor. A RESPONSE point is added by
+  `deploy/gateway/g12-change-set.sh`, which the operator of the Gateway's stack runs.
 
 The fixtures under `tests/fixtures/interceptor/` are each labelled "AWS documented shape, fetched
 2026-11-09, not a live Gateway", with their source URLs.
@@ -423,9 +471,9 @@ The fixtures under `tests/fixtures/interceptor/` are each labelled "AWS document
   `approval_already_used` otherwise). Not covered:
   - **a different executor** with its own store never saw the first use (open until decisions name their one
     audience);
-  - **the deployed Lambda interceptor and the AgentCore Runtime target make NO rollback claim**: their
-    store is `/tmp`, per execution environment or microVM, so the memory is lost with it (until their
-    store is durable). The claim holds for the Strands hook and the local
+  - **the Lambda form of the interceptor and the AgentCore Runtime target make NO rollback claim**: their
+    store is `/tmp`, per execution environment or microVM, so the memory is lost with it (their
+    store is not durable). The claim holds for the Strands hook and the local
     target and interceptor runs, whose store survives;
   - the evidence is two records signed by **the lab key** at one position: it shows that the holder of
     that key signed two histories (lab profile), not a general proof of rollback.

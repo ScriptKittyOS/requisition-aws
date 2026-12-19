@@ -63,7 +63,7 @@ EXPORT_SCRIPT = ROOT / "bin" / "export_chain.sh"
 REAL = pathlib.Path(__file__).parent / "fixtures" / "real_lab_chain"
 VERIFY_RECEIPT_SHA256 = "6414bcb3f4a4a02c14a70ffe7e74dc6bb5b5725d6dc9f83ead38f5bd5286db8c"
 CSV_COLUMNS = ["chain_scope", "sequence", "signature", "key_id", "signed_payload", "receipt_hash", "cosignature",
-               "cosignature_key_id"]
+               "cosignature_key_id", "signatures"]
 
 
 # --- running it ---------------------------------------------------------------------------------
@@ -234,6 +234,15 @@ def test_a_good_export_with_held_records_is_ok(chain, tmp_path):
     text, _ = run(tmp_path, chain.fake.registry, write(tmp_path, "e.json", chain.export), [held], as_json=False)
     assert text.returncode == LAB_PASS and text.stdout.strip().splitlines()[-3:] == [
         "RESULT ok", PASS_LINE, "verdict_code: lab_dev_key"]
+
+
+def test_the_seat_rule_reads_records_of_version_1_only(chain, tmp_path):
+    # a record of version 0 that signs approval_records (the lab's statement of version 0 signs its seats) naming a
+    # record this chain does not hold and one of version 0: the seats of version 1 are no rule of version 0
+    chain.fake._record("requisition.lab.statement.v0", "requisition.sanction_request", "rq-seat",
+                       {"approval_records": ["ab" * 48, chain.S["receipt_hash"]]})
+    proc, report = run(tmp_path, chain.fake.registry, write(tmp_path, "e.json", chain.fake.export()))
+    assert proc.returncode == LAB_PASS and report["result"] == "ok" and report["failures"] == [], report
 
 
 def test_the_sql_export_csv_form_is_read(chain, tmp_path):
@@ -462,7 +471,7 @@ def fake_psql(tmp_path):
     log = tmp_path / "psql.log"
     script = bindir / "psql"
     script.write_text("#!/bin/sh\n{ printf '%s\\n' \"$@\"; echo '--- stdin'; cat; } >> " + str(log) + "\n"
-                      "echo 'chain_scope,sequence,signature,key_id,signed_payload,receipt_hash,cosignature,cosignature_key_id'\n")
+                      "echo 'chain_scope,sequence,signature,key_id,signed_payload,receipt_hash,cosignature,cosignature_key_id,signatures'\n")
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
     return bindir, log
 

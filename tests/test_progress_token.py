@@ -3,7 +3,7 @@
 """``_meta.progressToken`` is passed on only as a token: a string of at most 256 UTF-8 bytes, or an integer in the
 JSON safe-integer range (not a boolean). Anything else is dropped (the TypeScript proxy's rule).
 
-The review found the token passed on whatever its type and size: ``{"progressToken": {"account": "acct-ATTACKER",
+Before, the token was passed on whatever its type and size: ``{"progressToken": {"account": "acct-ATTACKER",
 "amount_minor": 99999999, "_meta": {...}}}`` reached the target, unsigned. MCP says a progress token is a string or
 an integer."""
 

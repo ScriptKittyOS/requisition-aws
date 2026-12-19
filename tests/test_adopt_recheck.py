@@ -2,7 +2,7 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """Every form re-checks at each call that its gate does not adopt, and the gate takes only True or False.
 
-The round-2 review: the forms checked ``adopt_open_requests`` once, when built; setting it on the gate afterwards (or
+Before: the forms checked ``adopt_open_requests`` once, when built; setting it on the gate afterwards (or
 swapping the form's gate) turned adoption on under a built form. And ``Gate(adopt_open_requests=1)`` passed the
 ``in (True, False)`` check (``1 == True``). Now each call refuses when its gate's ``adopt_open_requests`` is not
 ``False`` (nothing proposed), and the gate accepts only the bool objects."""

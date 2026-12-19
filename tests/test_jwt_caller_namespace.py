@@ -2,11 +2,11 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """A JWT caller key keeps a subject and a client id apart; the README says when a caller source is verified.
 
-The review found the JWT caller key was ``jwt:<iss>|<sub, else client_id>``: a token with no ``sub`` whose
+Before, the JWT caller key was ``jwt:<iss>|<sub, else client_id>``: a token with no ``sub`` whose
 ``client_id`` equals another token's ``sub`` was the same caller. Now the key names which claim it is:
 ``jwt:<iss>|sub:<sub>`` or ``jwt:<iss>|client:<client_id>``.
 
-The review also noted that the ``sigv4`` default is a verified caller only on an ``AWS_IAM`` gateway that forwards the
+Also: the ``sigv4`` default is a verified caller only on an ``AWS_IAM`` gateway that forwards the
 original ``Authorization`` (``passRequestHeaders`` true), and that on a gateway whose inbound authorizer is ``NONE``
 no caller source is verified (the interceptor cannot tell which gateway it is behind): the README says so now."""
 

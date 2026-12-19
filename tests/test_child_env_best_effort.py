@@ -2,7 +2,7 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """The credential-value check is best-effort, said so, and the rollback demo runs it on what the child gets.
 
-The round-2 review: the check is a substring check (as in TypeScript): an encoded (base64, percent) or split copy of
+Before: the check is a substring check (as in TypeScript): an encoded (base64, percent) or split copy of
 the credential passes; TypeScript calls it best-effort, Python said such a variable "refuses" without that caveat.
 And ``demo/run_rollback_local.child_env`` added the PG* names and per-call extras AFTER the check, so a PG* variable
 holding the credential value reached the child. Now the check runs on the final environment, and the docs say the

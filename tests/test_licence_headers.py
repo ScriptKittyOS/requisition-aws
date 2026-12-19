@@ -24,6 +24,10 @@ COMMENT_LEADERS = ("#", "%%", "%")
 
 THIRD_PARTY = {
     "bin/vendor/mldsa.py": "mldsa-py 1.0.1 by Filippo Valsorda, CC0-1.0 OR 0BSD, byte for byte (bin/vendor/VENDORED.md)",
+    "tests/fixtures/requisition/bench/holytrinity-v2/verifier/vendor/mldsa.py":
+        "the same file, beside the fixture's receipt verifier, which loads it (tests/fixtures/requisition/PROVENANCE.md)",
+    "tests/fixtures/kit-verifier/vendor/mldsa.py":
+        "the same file, beside the kit's receipt verifier, which loads it (tests/fixtures/kit-verifier/PROVENANCE.md)",
 }
 PINNED_COPIES = {
     "tests/fixtures/verify_receipt_r4/verify_receipt.py":

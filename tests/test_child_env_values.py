@@ -2,7 +2,7 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """The caller credential never reaches a child process, under any name.
 
-The review found ``settings.child_environment`` refused ``REQUISITION_CRED`` by NAME only: a listed variable that
+Before, ``settings.child_environment`` refused ``REQUISITION_CRED`` by NAME only: a listed variable that
 holds the same value (``REQUISITION_CHILD_ENV=DEMO_CRED_COPY``) was passed on; the TypeScript proxy refuses any value
 that holds the credential. And ``demo/run_rollback_local.py`` still started its children (pg_dump, pg_restore, psql,
 bin/export_chain.sh, the scratch server) with ``{**os.environ}``, the credential included.

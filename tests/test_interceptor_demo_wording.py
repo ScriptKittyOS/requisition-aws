@@ -2,8 +2,8 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """The local interceptor demo says what the interceptor does now.
 
-The review found ``demo/run_interceptor_local.py`` printing ``caller source: legacy_session`` when none was set (the
-default is ``sigv4`` since 0.2.1), and summarising an allowed ``tools/call`` as "PASSED THROUGH UNCHANGED" (the call
+Before, ``demo/run_interceptor_local.py`` printed ``caller source: legacy_session`` when none was set (the
+default is ``sigv4`` since 0.2.1), and summarised an allowed ``tools/call`` as "PASSED THROUGH UNCHANGED" (the call
 passed on is now built from the approved record, with the target's caller header)."""
 
 import importlib.util

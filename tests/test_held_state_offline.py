@@ -20,11 +20,22 @@ from .lab_pass import lab_pass
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "bin" / "verify_offline.py"
-LAB_VERIFY = ROOT / "tests" / "fixtures" / "requisition" / "bin" / "lab-verify"
+# the offline verifier kit's own lab-verify (its pass names the log key that signed: the held-state file carries it)
+LAB_VERIFY = ROOT / "tests" / "fixtures" / "kit-verifier" / "lab-verify"
 CORPUS = ROOT / "tests" / "vectors" / "conformance" / "cases"
 CASE = CORPUS / "c10-offline-pass-writes"
 NOTE = (CASE / "note.txt").read_text(encoding="utf-8").split("\n")
-STATE = {"origin": NOTE[0], "root": NOTE[2], "size": int(NOTE[1])}
+
+
+def _log_key_digest():
+    """The SHA-384 (hex) of the log key the case's policy names: what a pass writes as log_keys."""
+    import base64
+    import hashlib
+    line = next(l for l in (CASE / "policy.txt").read_text(encoding="utf-8").splitlines() if l.startswith("log "))
+    return hashlib.sha384(base64.b64decode(line.rsplit("+", 1)[1])[1:]).hexdigest()
+
+
+STATE = {"log_keys": [_log_key_digest()], "origin": NOTE[0], "root": NOTE[2], "size": int(NOTE[1])}
 LARGER = dict(STATE, size=STATE["size"] + 2)
 
 INJECT = ("import json, os, runpy, sys\n"

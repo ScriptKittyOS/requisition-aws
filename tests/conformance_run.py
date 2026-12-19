@@ -41,11 +41,11 @@ import sys
 PY = sys.executable
 
 # the one exit table (verify_receipt, lab-verify, verify_offline, verify_chain)
-LAB_PASS = {"lab_dev_key": 8, "lab_kms_key": 8, "lab_recorded_no_authority": 0}
+LAB_PASS = {"lab_dev_key": 8, "lab_kms_key": 8, "lab_recorded_no_authority": 0, "lab_v1_verified": 0}
 ACCUSE = {"signature_malformed", "signature_invalid", "signature_non_canonical", "receipt_hash_missing",
           "receipt_hash_mismatch", "displayed_field_mismatch", "receipt_malformed", "key_id_mismatch",
           # a record of version 1 (VERDICTS.md)
-          "envelope_malformed", "line_algorithm_mismatch", "signed_bytes_over_bound"}
+          "envelope_malformed", "line_algorithm_mismatch", "signed_bytes_over_bound", "lab_authority_group_inconsistent"}
 LAB_TRUST = {"lab_helper_hash_mismatch", "lab_record_family_unsupported", "lab_key_revoked",
              "lab_key_status_not_active", "lab_key_window_unreadable", "lab_signed_instant_unreadable",
              "lab_key_not_valid_at_signing", "lab_signer_not_accepted", "lab_key_not_prime_order",
@@ -57,7 +57,9 @@ OFFLINE_RECORD = {"act_hash_mismatch", "signed_payload_unreadable", "receipt_typ
 # verify_offline's pass: under a development key a lab pass, exit 8 and lab_dev_key (as lab-verify's); else 0, no code
 OFFLINE_PASS = {"lab_dev_key": 8, None: 0}
 CHECKPOINT_FLAGS = (("checkpoint", "--checkpoint"), ("inclusion_proof", "--inclusion-proof"),
-                    ("witness_policy", "--witness-policy"), ("held_state", "--held-state"))
+                    ("witness_policy", "--witness-policy"), ("held_state", "--held-state"),
+                    ("consistency_proof", "--consistency-proof"), ("key_transition", "--key-transition"),
+                    ("held_to_transition_proof", "--held-to-transition-proof"))
 
 
 def receipt_exit(code):
@@ -194,6 +196,8 @@ class Corpus:
 
 
 def checkpoint_args(corpus, row, scratch):
+    """The checkpoint flags of a row. `@scratch:NAME` is a file in the row's own empty folder; where the row names
+    `held_state_before`, that corpus file is copied there first (the held state the relying party starts with)."""
     out = []
     for key, flag in CHECKPOINT_FLAGS:
         value = row["inputs"].get(key)
@@ -201,6 +205,11 @@ def checkpoint_args(corpus, row, scratch):
             continue
         if value.startswith("@scratch:"):
             out += [flag, os.path.join(scratch, value.split(":", 1)[1])]
+            if key == "held_state" and "held_state_before" in row["inputs"]:
+                with open(corpus.path(row, row["inputs"]["held_state_before"]), "rb") as source:
+                    content = source.read()
+                with open(out[-1], "wb") as target:
+                    target.write(content)
         else:
             out += [flag, corpus.path(row, value)]
     return out
@@ -230,8 +239,9 @@ def cli_argv(opts, corpus, row, scratch):
                 "--record", corpus.path(row, i["record"]), "--registry", corpus.path(row, i["registry"]),
                 "--lab-verify", opts["offline-lab"]] + checkpoint_args(corpus, row, scratch) + flags
     if surface == "chain":
+        v1 = ["--registry-v1", corpus.path(row, i["registry_v1"])] if "registry_v1" in i else []
         return [PY, "-I", opts["chain"], "--registry", corpus.path(row, i["registry"]),
-                "--export", corpus.path(row, i["export"])] + flags
+                "--export", corpus.path(row, i["export"])] + v1 + flags
     if surface == "kit":
         return ["sh", os.path.join(kit_copy(opts["kit"], row, scratch), i["script"])] + flags
     raise ValueError(surface)

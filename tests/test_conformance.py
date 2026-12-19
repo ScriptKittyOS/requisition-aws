@@ -2,8 +2,8 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """The offline verifiers' conformance corpus (tests/vectors/conformance/, a byte copy of the corpus every public
 verifier runs; its README.md states the format and its tools/build.py --check regenerates it), run through this
-package's three record checkers: the `offline` rows through bin/verify_offline.py with Requisition's bin/lab-verify
-(the committed copy, tests/fixtures/requisition/), the `chain` rows through bin/verify_chain.py, and the `record` rows
+package's three record checkers: the `offline` rows through bin/verify_offline.py with the offline verifier kit's lab-verify
+(the committed copy, tests/fixtures/kit-verifier/), the `chain` rows through bin/verify_chain.py, and the `record` rows
 through the gate's record path (gate._signed, the binding, KeyRegistry.check, Gate._cosigned).
 
 The runner is tests/conformance_run.py (the same file Requisition runs its Python verifiers with). It exits 0 only when
@@ -24,12 +24,13 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CORPUS = ROOT / "tests" / "vectors" / "conformance"
 RUNNER = ROOT / "tests" / "conformance_run.py"
-LAB_VERIFY = ROOT / "tests" / "fixtures" / "requisition" / "bin" / "lab-verify"
+# the offline verifier kit's lab-verify (with its verify_receipt.py): the verifier a relying party pairs with bin/verify_offline.py
+LAB_VERIFY = ROOT / "tests" / "fixtures" / "kit-verifier" / "lab-verify"
 SURFACES = ["--offline", str(ROOT / "bin" / "verify_offline.py"), "--offline-lab", str(LAB_VERIFY),
             "--chain", str(ROOT / "bin" / "verify_chain.py"), "--record-aws", str(ROOT)]
 
 # the classes whose offline, chain and record rows this package answers as cases.json says
-CLASSES = ("hands", "C14", "C8", "C7", "C5", "C4", "C10", "F", "C1", "W", "K", "R", "Q", "D")
+CLASSES = ("hands", "C14", "C8", "C7", "C5", "C4", "C10", "F", "C1", "W", "K", "R", "Q", "D", "V1D", "LK")
 
 
 def run(out, *args, corpus=CORPUS):
@@ -57,7 +58,7 @@ def test_every_offline_chain_and_record_row_of_the_corpus_answers_as_cases_json_
     """The whole corpus for this package's three surfaces, no class named: every row ran and answered."""
     done = run(tmp_path / "out", *SURFACES)
     assert done.returncode == 0 and "every row answered as cases.json says" in done.stdout, done.stdout[-6000:]
-    assert "rows run: 1767 (chain 565, offline 608, record 594)" in done.stdout, done.stdout[-600:]
+    assert "rows run: 1834 (chain 587, offline 653, record 594)" in done.stdout, done.stdout[-600:]
 
 
 def test_every_class_of_the_corpus_has_one_definition_in_its_readme():

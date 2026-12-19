@@ -29,14 +29,57 @@ resolves the tag once, to its tag object, and checks that object only: Gate 1 re
 object, the commit the run was started for and the tree checked out; the publish job requires the object the build job
 resolved, and, before it publishes anything, that the tag on origin still names it.
 
+The judge job: the workflow is first judged in a job of its own, `judge` (the pinned checkout, then the same step that pins
+the checkers and runs the judge), on a runner that holds the permission `contents: read`, no secret and no environment.
+The publish job needs it, so a step planted in the publish job before its own first check never ran on the runner that
+refuses the workflow. The judge job does not use the environment `release`, so it reads `RELEASE_CHECKERS_SHA256` as a
+repository variable: set the repository variable to the same value as the environment's (section 3).
+
+One of the pinned files judges the workflow itself: the same first step runs the pinned copy of
+`.github/release/check_workflow.py` on the tag's `.github/workflows/release.yml` and stops the job unless it admits it.
+It reads the workflow with a parser of the YAML subset the file is written in and each `run:` block with a lexer of the
+shell forms it is written in, and refuses any other form (a parameter expansion other than `${NAME}`, `${NAME[@]}` and
+its prefix or suffix removal by a literal pattern, a command substitution inside one, arithmetic, process
+substitution, here-documents, ANSI-C quoting, a quoted or spaced key, a flow mapping, a plain value on two lines, and
+more). Before Gate 1 the publish job may run exactly the steps written in the check, token for token (comments and
+spacing aside); from Gate 1 on only the commands, actions, inputs and environment its rules admit: no file of the
+runner (`GITHUB_ENV`, `GITHUB_PATH` and the like) is written after the pin, a secret reaches only a step that runs only
+pinned copies, and npm runs only from the runner's temporary folder with empty configuration files and the registry
+named, never in the checkout, where a `.npmrc` of the tag would decide where the job's OIDC token goes. A change to
+the release path that the check does not admit is a change to the check, reviewed with it (section 3).
+
 `V` below is the version to publish, already set in `version` in `pyproject.toml` in the commit to release.
 
 ## 1. Build the reviewed files and record their digests
 
+Before anything below is signed, the tools that make, wrap and check what the release key signs are reviewed and
+taken out of the tree. Run the review of section 3 first (every change since the last release to the workflow, the
+manifest and each file it lists, read line by line) and note the manifest's SHA-256 it prints. Then copy the files the
+manifest lists, from the commit to release as git holds it, into a folder outside the tree and check them against the
+manifest. Every command of sections 1, 2, 6, 7 and 9 that makes a statement for the release key to sign, wraps what
+it signs or checks its signature (`wrap_release_signature.py` and `verify_release_sums.py`) runs those copies (`$T`), never a file of
+the checkout: a change merged after the review cannot choose the bytes the key signs or the check that passes them.
+The build (`build.sh`) and the check of the tag's OpenPGP signature (`verify-tag.sh`) run from the checkout, as the commands
+show.
+
+```sh
+T=$(cd .. && pwd)/release-tools-V
+mkdir "$T"
+git show HEAD:.github/release/CHECKERS.sha256 > "$T/CHECKERS.sha256"
+sha256sum < "$T/CHECKERS.sha256"        # must be the SHA-256 the review of section 3 printed
+cut -c67- "$T/CHECKERS.sha256" | while IFS= read -r f; do
+  mkdir -p "$T/$(dirname "$f")"
+  case $f in node_modules/*) cp "$f" "$T/$f" ;; *) git show "HEAD:$f" > "$T/$f" ;; esac
+done
+(cd "$T" && sha256sum --strict --quiet -c CHECKERS.sha256) && echo "tools: PASS"
+```
+
+It must print `tools: PASS`. Run sections 1 and 2 in that shell, or set `T` again to the same folder.
+
 From a clean checkout of the commit to release (the same scripts the workflow runs):
 
 ```sh
-.github/release/build.sh HEAD ../release-out          # uv 0.10.8; the wheel and the source distribution
+.github/release/build.sh HEAD ../release-out          # uv 0.13.4; the wheel and the source distribution
 python3 -I .github/release/offline_bundle.py V ../release-out/requisition_aws-V-py3-none-any.whl ../release-out
 (cd ../release-out && sha256sum -- * | LC_ALL=C sort -k2) > RELEASE-SHA256SUMS
 (cd ../release-out && sha384sum -- * | LC_ALL=C sort -k2) > RELEASE-SHA384SUMS
@@ -54,24 +97,38 @@ aws kms get-public-key --key-id KEY --output text --query PublicKey | base64 -d 
 for list in RELEASE-SHA256SUMS RELEASE-SHA384SUMS; do
   aws kms sign --key-id KEY --signing-algorithm ML_DSA_SHAKE_256 --message-type RAW \
       --message "fileb://$list" --output text --query Signature | base64 -d > "$list.sig"
-  python3 -I .github/release/wrap_release_signature.py wrap --sums "$list" \
+  python3 -I "$T/.github/release/wrap_release_signature.py" wrap --sums "$list" \
       --public-key RELEASE-KEY.pub.der --raw-signature "$list.sig" > "$list.mldsa87.json"
 done
-python3 -I .github/release/verify_release_sums.py --mldsa bin/vendor/mldsa.py --keys RELEASE-KEYS.json \
+python3 -I "$T/.github/release/verify_release_sums.py" --mldsa "$T/bin/vendor/mldsa.py" --keys RELEASE-KEYS.json \
     --sums RELEASE-SHA256SUMS --signature RELEASE-SHA256SUMS.mldsa87.json --expect-key e3a5a8901d97f2b6e7f4d8c9d3e56ea2ce254c6bd6415a556b9bfdabd77f98f2
-python3 -I .github/release/verify_release_sums.py --mldsa bin/vendor/mldsa.py --keys RELEASE-KEYS.json \
+python3 -I "$T/.github/release/verify_release_sums.py" --mldsa "$T/bin/vendor/mldsa.py" --keys RELEASE-KEYS.json \
     --sums RELEASE-SHA384SUMS --signature RELEASE-SHA384SUMS.mldsa87.json --expect-key e3a5a8901d97f2b6e7f4d8c9d3e56ea2ce254c6bd6415a556b9bfdabd77f98f2
 ```
 
-Each check must print `PASS: ...`. Commit `RELEASE-SHA256SUMS`, `RELEASE-SHA384SUMS` and their two
-`.mldsa87.json` files (and, when the release keys change, `RELEASE-KEYS.json`, `RELEASE-KEY-TRANSITION.json` with its
-signature, `RELEASE-SIGNERS` and `RELEASE-SIGNERS.asc`; a key with the status `test` or `standby` is refused by the
-workflow, and a retired key only verifies the digest lists its entry names).
+Each check must print `PASS: ...`. Commit `RELEASE-SHA256SUMS`, `RELEASE-SHA384SUMS` and their two `.mldsa87.json` files
+(and, when the release keys change, `RELEASE-KEYS.json`, `RELEASE-KEY-TRANSITION.json` with its signature,
+`RELEASE-SIGNERS` and `RELEASE-SIGNERS.asc`; the workflow refuses a key file that lists a `test` key, and refuses a
+signature made on a release by a key with the status `standby` or `test`; a listed `standby` key is expected, and a
+retired key only verifies the digest lists its entry names).
 
 ## 2. The signed tag, and the release key's signature of it
 
 The tag carries two signatures. The OpenPGP signature in the tag object is the classical one: an Ed25519 or ECDSA
 P-384 key that `RELEASE-SIGNERS` lists with the status `release` (the hardware keys sign with ECDSA P-384, SHA-384).
+
+Before the tag is made, check that the AWS sign-in that signs it below (section 1's, the owner's administrator
+sign-in) is live and reaches the release key: a session that ends after `git tag -s` leaves a tag here without the
+signature that counts. `KEY` is that of section 1:
+
+```sh
+aws sts get-caller-identity --query Arn --output text
+aws kms describe-key --key-id KEY --query 'KeyMetadata.[KeyState,KeySpec]' --output text
+```
+
+The first must print the ARN of that sign-in, the second `Enabled` and `ML_DSA_87`. When either fails (an expired
+session answers `ExpiredToken`, or asks for a new sign-in), sign in again and run both again; make the tag only
+after both pass.
 
 ```sh
 git tag -s vV -m "requisition-aws V"
@@ -111,14 +168,35 @@ other objects or another history than the objects hold: make the tag in a full c
 the whole history). `KEY` and `RELEASE-KEY.pub.der` are those of section 1:
 
 ```sh
-python3 -I .github/release/wrap_release_signature.py tag-statement --tag vV > ../RELEASE-TAG.json
-aws kms sign --key-id KEY --signing-algorithm ML_DSA_SHAKE_256 --message-type RAW \
-    --message fileb://../RELEASE-TAG.json --output text --query Signature | base64 -d > ../RELEASE-TAG.sig
-python3 -I .github/release/wrap_release_signature.py wrap-tag --statement ../RELEASE-TAG.json \
-    --public-key RELEASE-KEY.pub.der --raw-signature ../RELEASE-TAG.sig > ../RELEASE-TAG.mldsa87.json
-python3 -I .github/release/verify_release_sums.py --mldsa bin/vendor/mldsa.py --keys RELEASE-KEYS.json \
-    --tag-statement ../RELEASE-TAG.json --tag-signature ../RELEASE-TAG.mldsa87.json --tag vV \
-    --expect-key e3a5a8901d97f2b6e7f4d8c9d3e56ea2ce254c6bd6415a556b9bfdabd77f98f2
+python3 -I "$T/.github/release/wrap_release_signature.py" tag-statement --tag vV > ../RELEASE-TAG.json
+cat ../RELEASE-TAG.json; echo        # read it before it is signed: one JSON object, the members above
+STATEMENT_OK=no
+python3 -I - ../RELEASE-TAG.json vV "$(git rev-parse refs/tags/vV)" "$(git rev-parse 'vV^{commit}')" "$(git rev-parse 'vV^{tree}')" <<'PY' && STATEMENT_OK=yes
+import json, re, sys
+path, tag, tag_object, commit, tree = sys.argv[1:]
+def once(pairs):
+    if len({k for k, _ in pairs}) != len(pairs):
+        raise SystemExit("STOP: a member is given twice")
+    return dict(pairs)
+statement = json.loads(open(path, "rb").read().decode("utf-8"), object_pairs_hook=once)
+members = ["format", "tag", "tag_object", "tag_object_sha384", "commit", "tree", "tree_sha384"]
+if not (isinstance(statement, dict) and list(statement) == members and statement["format"] == "requisition-release-tag/v1"
+        and [statement["tag"], statement["tag_object"], statement["commit"], statement["tree"]] == [tag, tag_object, commit, tree]
+        and all(isinstance(statement[k], str) and re.fullmatch("[0-9a-f]{96}", statement[k]) for k in ("tag_object_sha384", "tree_sha384"))):
+    raise SystemExit("STOP: ../RELEASE-TAG.json is not the requisition-release-tag/v1 statement of %s on %s" % (tag, commit))
+print("statement: PASS: requisition-release-tag/v1, %s, tag object %s, commit %s, tree %s" % (tag, tag_object, commit, tree))
+PY
+if [ "$STATEMENT_OK" = yes ]; then
+  aws kms sign --key-id KEY --signing-algorithm ML_DSA_SHAKE_256 --message-type RAW \
+      --message fileb://../RELEASE-TAG.json --output text --query Signature | base64 -d > ../RELEASE-TAG.sig
+  python3 -I "$T/.github/release/wrap_release_signature.py" wrap-tag --statement ../RELEASE-TAG.json \
+      --public-key RELEASE-KEY.pub.der --raw-signature ../RELEASE-TAG.sig > ../RELEASE-TAG.mldsa87.json
+  python3 -I "$T/.github/release/verify_release_sums.py" --mldsa "$T/bin/vendor/mldsa.py" --keys RELEASE-KEYS.json \
+      --tag-statement ../RELEASE-TAG.json --tag-signature ../RELEASE-TAG.mldsa87.json --tag vV \
+      --expect-key e3a5a8901d97f2b6e7f4d8c9d3e56ea2ce254c6bd6415a556b9bfdabd77f98f2
+else
+  echo "STOP: the statement was not checked as the one of vV; nothing was signed"
+fi
 git ls-remote --exit-code origin refs/notes/release-mldsa87 >/dev/null; echo "notes reference on origin: $?"
 git fetch origin refs/notes/release-mldsa87:refs/notes/release-mldsa87
 git notes --ref=release-mldsa87 add -C "$(git hash-object -w ../RELEASE-TAG.mldsa87.json)" refs/tags/vV
@@ -142,12 +220,11 @@ git push origin refs/notes/release-mldsa87
 git push origin vV
 ```
 
-The workflow starts when the tag arrives; it fetches the note with the tag and refuses a tag without it (pushing
-the note and running the workflow again is enough). The build job checks the ML-DSA-87 signature on the tag first,
-then the signatures on `RELEASE-SHA256SUMS` and `RELEASE-SHA384SUMS`
-(and the transition statement, when the tree holds one), the tag, runs the tests, rebuilds every file from the tag and
-compares it with both lists; its summary shows the digests. Approve
-the `release` environment only when all of these hold:
+The workflow starts when the tag arrives; it fetches the note with the tag and refuses a tag without it (pushing the
+note and running the workflow again is enough). The build job checks the ML-DSA-87 signature on the tag first, then the
+signatures on `RELEASE-SHA256SUMS` and `RELEASE-SHA384SUMS` (and the transition statement, when the tree holds one),
+then the tag's OpenPGP signature, runs the tests, rebuilds every file from the tag and compares it with both lists; its
+summary shows the digests. Approve the `release` environment only when all of these hold:
 
 - the build job passed and its summary shows the digests you committed;
 - the run is of the tag and the commit you made, and its `.github/workflows/release.yml` is the reviewed one;
@@ -207,6 +284,8 @@ curl -s https://pypi.org/pypi/requisition-aws/V/json \
 
 Expected: exactly the two PyPI lines of `RELEASE-SHA256SUMS` (the offline bundles are on the GitHub release only).
 
+Last, bring the files the release changed back into the branch the next change is made on, before that change is made: the digest lists and their signatures (`RELEASE-SHA256SUMS`, `RELEASE-SHA384SUMS` and their `.mldsa87.json` files) and, when the release keys changed, `RELEASE-KEYS.json`, `RELEASE-KEY-TRANSITION.json` with its signature, `RELEASE-SIGNERS`, `RELEASE-SIGNERS.asc` and the statement of section 8 with its signature. A tree cut from the branch without them carries the key files of an earlier release, and the checks of section 1 refuse a tag signed by the current keys. Check each file against the published tag: `git diff TAG -- FILE` prints nothing.
+
 Then the checks of `SECURITY.md`, "Verify this release", on the published files.
 
 ## 5. Where the release keys are, and who can use them
@@ -215,16 +294,16 @@ Then the checks of `SECURITY.md`, "Verify this release", on the published files.
   `e3a5a8901d97f2b6e7f4d8c9d3e56ea2ce254c6bd6415a556b9bfdabd77f98f2`. It is an AWS KMS key (key spec `ML_DSA_87`,
   signing algorithm `ML_DSA_SHAKE_256`, message type `RAW`) in an account of the company's AWS organisation, in
   us-east-2. Its key policy allows `kms:Sign` only to that account's administrator sign-in role, which the owner holds,
-  and only with `ML_DSA_SHAKE_256` on a `RAW` message; the key policy's other statements grant key administration
-  and `kms:Verify`, never `kms:Sign`. No step of the release workflow calls AWS: it only verifies.
-  It signs the digest lists of all four release lines: the offline verifier kit, the Hex package
-  `requisition_receipt_verifier` (built from the kit's `elixir/` folder and released with the kit), `requisition-aws`
-  and `requisition-ts`. The same value is the environment variable `RELEASE_MLDSA87_KEY_SHA256` and is printed in the
+  and only with `ML_DSA_SHAKE_256` on a `RAW` message; the key policy's other statements grant key administration and
+  `kms:Verify`, never `kms:Sign`. No step of the release workflow calls AWS: it only verifies. It signs the digest lists
+  of all four release lines: the offline verifier kit, the Hex package `requisition_receipt_verifier` (built from the
+  kit's `elixir/` folder and released with the kit), `requisition-aws` and `requisition-ts`, and the statement of each
+  release tag (section 2). The same value is the environment variable `RELEASE_MLDSA87_KEY_SHA256` and is printed in the
   notes of each GitHub release.
-- **The retired ML-DSA-87 key**, SHA-256 `f9f126a107bf1be822f4c5be069ddbd5778b421e25ba4c7619293348c153ec3e`: a key
-  file held offline by the owner, on no server. `RELEASE-KEYS.json` lists it with the status `retired` and the SHA-256
-  of each digest list it signed; the checks accept its signature on those lists only, so it signs no new release. It
-  is used once more, to sign the transition statement of section 6.
+- **The retired ML-DSA-87 key**, SHA-256 `f9f126a107bf1be822f4c5be069ddbd5778b421e25ba4c7619293348c153ec3e`: a key file
+  held offline by the owner, on no server. `RELEASE-KEYS.json` lists it with the status `retired` and the SHA-256 of
+  each digest list it signed; the checks accept its signature on those lists only, so it signs no new release. It signed
+  the transition statement of section 6 once (2026-12-06) and signs nothing else.
 - **The ML-DSA-87 standby key**, SHA-256 of its DER SubjectPublicKeyInfo
   `25d0c4b7202f2d78f3897fc1a74831087c5da0fed7e09bc3ee453868eaa16172`: an AWS KMS key (key spec `ML_DSA_87`)
   in another account of the company's AWS organisation than the release key. It signs only the revocation of the
@@ -232,12 +311,14 @@ Then the checks of `SECURITY.md`, "Verify this release", on the published files.
 - **The OpenPGP tag keys (classical)**: `RELEASE-SIGNERS` and `RELEASE-SIGNERS.asc`; the environment variable
   `RELEASE_OPENPGP_FPRS`, which may name several keys (separated by spaces), any one of which may sign a tag. Each is an
   Ed25519 or ECDSA P-384 key; `verify-tag.sh` refuses any other kind. OpenPGP is the classical line of the tag's two
-  signatures; the ML-DSA-87 release key's signature (section 2) is checked first. Until the change of section 8 the one
-  tag key is the Ed25519 key `D7680C0A98097814BEA0D39041CF37DDAE6B3873`. The hardware tag keys that follow it are two,
-  either of which may sign: `C771A5665D5CF034B41C088F30B6E419A791420A` and `EB19574E7D29DA1CFF689BF0E134CB4A761F7132`,
-  each an ECDSA P-384 primary key that signs itself (with an authentication and an encryption subkey beside it), made
-  2026-12-04 and expiring 2028-12-03. The value of `RELEASE_OPENPGP_FPRS` is set at the release step, from the keys
-  themselves (`gpg --fingerprint`), never copied from this file: there, the two fingerprints separated by a space.
+  signatures; the ML-DSA-87 release key's signature (section 2) is checked first. The tag keys are the two hardware
+  keys, either of which may sign: `C771A5665D5CF034B41C088F30B6E419A791420A` and
+  `EB19574E7D29DA1CFF689BF0E134CB4A761F7132`, each an ECDSA P-384 primary key that signs itself (with an authentication
+  and an encryption subkey beside it), made 2026-12-04 and expiring 2028-12-03. The earlier tag key, the Ed25519 key
+  `D7680C0A98097814BEA0D39041CF37DDAE6B3873`, is retired: it signed the tag of release 0.3.0 and, once, the statement
+  `RELEASE-SIGNERS-TRANSITION` (2026-12-06), and it signs no tag now. The value of `RELEASE_OPENPGP_FPRS` is set at the
+  release step, from the keys themselves (`gpg --fingerprint`), never copied from this file: there, the two fingerprints
+  separated by a space.
 
 A tag key's expiry: `verify-tag.sh` accepts a signature by a key that has expired since, when the signature is dated
 before the expiry of the key and of its primary key, so the tags of past releases keep checking. The date of a
@@ -256,9 +337,7 @@ and the publish job refuses a key file that lists a retired key unless the state
 statement is the same file in each of the three repositories: make and sign it once, then copy the two files into
 each.
 
-At the first release under the key `e3a5a8901d97f2b6e7f4d8c9d3e56ea2ce254c6bd6415a556b9bfdabd77f98f2`, after
-`RELEASE-KEYS.json` lists it with the status `release` and the retired key with the status `retired`, the owner signs
-the statement with the retired key's file (`OLD-RELEASE-KEY.pem`, the PEM private key; OpenSSL 3.5 or later makes the
+When the release key changes (release 0.4.0 was the first under the key `e3a5a8901d97f2b6e7f4d8c9d3e56ea2ce254c6bd6415a556b9bfdabd77f98f2`), the owner signs the statement, after `RELEASE-KEYS.json` lists the new key with the status `release` and the retired key with the status `retired`, with the retired key's file (`OLD-RELEASE-KEY.pem`, the PEM private key; OpenSSL 3.5 or later makes the
 pure ML-DSA-87 signature with the empty context over the file's exact bytes). The `openssl` a system provides may be
 older (OpenSSL 3.0 has no ML-DSA): set `OPENSSL` to the full path of an OpenSSL 3.5 or later binary and check it
 first. If it prints a line that starts with `STOP`, do not go on; use another binary. The next block signs nothing
@@ -280,14 +359,14 @@ Then, in the same shell, with `DATE` the day it is signed, `YYYY-MM-DD`:
 
 ```sh
 if [ "${OPENSSL_OK:-}" = yes ]; then
-  python3 -I .github/release/wrap_release_signature.py transition --keys RELEASE-KEYS.json \
+  python3 -I "$T/.github/release/wrap_release_signature.py" transition --keys RELEASE-KEYS.json \
       --retired-key-sha256 f9f126a107bf1be822f4c5be069ddbd5778b421e25ba4c7619293348c153ec3e \
       --new-key-sha256 e3a5a8901d97f2b6e7f4d8c9d3e56ea2ce254c6bd6415a556b9bfdabd77f98f2 \
       --date DATE > RELEASE-KEY-TRANSITION.json
   "$OPENSSL" pkeyutl -sign -rawin -inkey OLD-RELEASE-KEY.pem -in RELEASE-KEY-TRANSITION.json -out transition.sig
-  python3 -I .github/release/wrap_release_signature.py wrap-transition --statement RELEASE-KEY-TRANSITION.json \
+  python3 -I "$T/.github/release/wrap_release_signature.py" wrap-transition --statement RELEASE-KEY-TRANSITION.json \
       --raw-signature transition.sig > RELEASE-KEY-TRANSITION.mldsa87.json
-  python3 -I .github/release/verify_release_sums.py --mldsa bin/vendor/mldsa.py --keys RELEASE-KEYS.json \
+  python3 -I "$T/.github/release/verify_release_sums.py" --mldsa "$T/bin/vendor/mldsa.py" --keys RELEASE-KEYS.json \
       --transition RELEASE-KEY-TRANSITION.json --transition-signature RELEASE-KEY-TRANSITION.mldsa87.json \
       --expect-retired-key f9f126a107bf1be822f4c5be069ddbd5778b421e25ba4c7619293348c153ec3e \
       --expect-key e3a5a8901d97f2b6e7f4d8c9d3e56ea2ce254c6bd6415a556b9bfdabd77f98f2
@@ -306,8 +385,7 @@ new key, and the outgoing key signs the new statement.
 A second ML-DSA-87 key, held apart from the release key (section 5), for the day the release key is lost or exposed.
 It signs one thing only: the revocation of the release key (section 9). `RELEASE-KEYS.json` lists it with the status
 `standby`, so that users record its SHA-256 before they need it; the checks refuse any tag, digest list or transition
-statement it signs. It is listed at the first release under the release key above, from its public key
-`STANDBY-RELEASE-KEY.pem`, written outside the tree. `STANDBY_KEY` is the standby key's alias or key id; the first
+statement it signs. It was listed at release 0.4.0, the first under the release key above, from its public key `STANDBY-RELEASE-KEY.pem`, written outside the tree; a new standby key is listed the same way. `STANDBY_KEY` is the standby key's alias or key id; the first
 command runs with the administrator sign-in of the standby key's account (as in section 9) and writes the PEM from
 the DER SubjectPublicKeyInfo that `aws kms get-public-key` returns in base64; the second refuses a public key whose DER
 SubjectPublicKeyInfo does not have the SHA-256 recorded in section 5:
@@ -316,7 +394,7 @@ SubjectPublicKeyInfo does not have the SHA-256 recorded in section 5:
 { echo "-----BEGIN PUBLIC KEY-----"
   aws kms get-public-key --key-id STANDBY_KEY --output text --query PublicKey | fold -w 64
   echo "-----END PUBLIC KEY-----"; } > ../STANDBY-RELEASE-KEY.pem
-python3 -I .github/release/wrap_release_signature.py add --keys RELEASE-KEYS.json \
+python3 -I "$T/.github/release/wrap_release_signature.py" add --keys RELEASE-KEYS.json \
     --public-key ../STANDBY-RELEASE-KEY.pem \
     --expect-spki-sha256 25d0c4b7202f2d78f3897fc1a74831087c5da0fed7e09bc3ee453868eaa16172 \
     --status standby --label "Standby release key of Sudo Apt Holdings LLC (Script Kitty OS & Labs), ML-DSA-87" \
@@ -330,14 +408,12 @@ longer sign a transition statement, the release notes say so.
 
 ## 8. Changing the OpenPGP tag keys (the classical line): the old key's statement
 
-When the classical OpenPGP tag keys change (at the first release with the hardware keys, ECDSA P-384), the old tag key signs,
+When the classical OpenPGP tag keys change (release 0.4.0 was the first with the hardware keys, ECDSA P-384), the old tag key signs,
 once, a statement that names the new ones: `RELEASE-SIGNERS-TRANSITION` (text, format
 `requisition-release-openpgp-transition/v1`) with its detached signature `RELEASE-SIGNERS-TRANSITION.asc`.
 `RELEASE-SIGNERS` lists the old key with the status `retired` (its public key stays in `RELEASE-SIGNERS.asc`) and the
 new keys with the status `release`; `verify-tag.sh` then refuses the tag unless the statement is there, signed by the
-retired key, and names exactly the release keys; a retired key signs no tag. At the first release with the hardware keys
-the old key is `D7680C0A98097814BEA0D39041CF37DDAE6B3873` and the new keys are the two of section 5, in ascending order;
-check each against `gpg --fingerprint` before signing. `DATE` is the day, `YYYY-MM-DD`:
+retired key, and names exactly the release keys; a retired key signs no tag. At release 0.4.0 the old key was `D7680C0A98097814BEA0D39041CF37DDAE6B3873` and the new keys were the two of section 5, in ascending order; for a later change, check each against `gpg --fingerprint` before signing. `DATE` is the day, `YYYY-MM-DD`:
 
 ```sh
 printf 'requisition-release-openpgp-transition/v1\nretired %s\nnew %s\nnew %s\ndate %s\n' \
@@ -370,15 +446,15 @@ a digest list signed by the revoked key. `STANDBY_KEY` is the standby key's alia
 key's account:
 
 ```sh
-python3 -I .github/release/wrap_release_signature.py revocation --keys RELEASE-KEYS.json \
+python3 -I "$T/.github/release/wrap_release_signature.py" revocation --keys RELEASE-KEYS.json \
     --revoked-key-sha256 e3a5a8901d97f2b6e7f4d8c9d3e56ea2ce254c6bd6415a556b9bfdabd77f98f2 \
     --standby-key-sha256 STANDBY_SHA256 \
     --date DATE > RELEASE-KEY-REVOCATION.json
 aws kms sign --key-id STANDBY_KEY --signing-algorithm ML_DSA_SHAKE_256 --message-type RAW \
     --message fileb://RELEASE-KEY-REVOCATION.json --output text --query Signature | base64 -d > revocation.sig
-python3 -I .github/release/wrap_release_signature.py wrap-revocation --statement RELEASE-KEY-REVOCATION.json \
+python3 -I "$T/.github/release/wrap_release_signature.py" wrap-revocation --statement RELEASE-KEY-REVOCATION.json \
     --raw-signature revocation.sig > RELEASE-KEY-REVOCATION.mldsa87.json
-python3 -I .github/release/verify_release_sums.py --mldsa bin/vendor/mldsa.py --keys RELEASE-KEYS.json \
+python3 -I "$T/.github/release/verify_release_sums.py" --mldsa "$T/bin/vendor/mldsa.py" --keys RELEASE-KEYS.json \
     --revocation RELEASE-KEY-REVOCATION.json --revocation-signature RELEASE-KEY-REVOCATION.mldsa87.json \
     --expect-standby-key STANDBY_SHA256
 ```

@@ -40,7 +40,7 @@ vo = _module()
 def test_script_imports_only_the_standard_library():
     text = SCRIPT.read_text()
     imports = sorted({line.split()[1] for line in text.splitlines() if line.startswith("import ")})
-    assert imports == ["base64", "binascii", "hashlib", "json", "os", "subprocess", "sys", "tempfile", "types"]
+    assert imports == ["base64", "binascii", "hashlib", "json", "os", "re", "subprocess", "sys", "tempfile", "types"]
     # the one non-stdlib file it may reach is the vendored verifier, loaded by path under a pin
     assert 'os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor", "mldsa.py")' in text
     assert "from " not in "".join(l for l in text.splitlines() if l.startswith("from "))

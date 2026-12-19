@@ -1,0 +1,11 @@
+{
+  "agent": "demo-agent",
+  "args": {
+    "account": "acct-42",
+    "amount_minor": 1250,
+    "currency": "USD",
+    "reason": "duplicate charge"
+  },
+  "session": "session-1",
+  "tool": "payments.refund_send"
+}

@@ -2,7 +2,7 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """The Strands hook runs a tool only through its own ExecuteToolStage handler, as the innermost Wrap.
 
-The review found: (a) a Wrap middleware added after the hook's first callback sits inside the hook's handler and
+Before: (a) a Wrap middleware added after the hook's first callback sits inside the hook's handler and
 can hand the tool a new input (``dataclasses.replace``): the tool ran with the attacker's input and the run was
 reported a success, with no event; (b) when the hook's handler is not in the chain at all (the app rebuilt the
 agent's middleware registry), the before-hook only staged, nothing claimed, and a retry hook ran the tool three

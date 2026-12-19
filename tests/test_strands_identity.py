@@ -2,7 +2,7 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """The chain check recognises the hook's own handler by identity, never by equality.
 
-The round-2 review: ``_chain_problem`` compared the innermost Wrap with ``!=``. A Wrap handler whose ``__eq__`` says
+Before: ``_chain_problem`` compared the innermost Wrap with ``!=``. A Wrap handler whose ``__eq__`` says
 True (and ``__ne__`` False), added after the hook through the public ``add_middleware``, passed as the hook's own and
 ran innermost: the tool ran with the attacker's input, reported a success. Now the handler must BE this hook's bound
 ``execute_stage`` (``__self__ is`` the hook and ``__func__ is`` ``RequisitionHook.execute_stage``), in the
@@ -86,8 +86,8 @@ def test_the_hooks_own_handler_is_recognised(gate, registry):
 
 
 class Spoof:
-    """A Wrap handler OBJECT carrying ``__self__`` and ``__func__`` attributes that name the hook and its method (the
-    round-3 review's case a2): not a bound method."""
+    """A Wrap handler OBJECT carrying ``__self__`` and ``__func__`` attributes that name the hook and its method (a
+    spoofed handler): not a bound method."""
 
     def __init__(self, hook):
         self.__self__ = hook

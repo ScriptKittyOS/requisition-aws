@@ -2,7 +2,7 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """A result that did not pass the hook's admission is reported in true words, still as a failure.
 
-The round-2 review: an outer Wrap (added at construction) that answers from a cache without calling the tool was
+Before: an outer Wrap (added at construction) that answers from a cache without calling the tool was
 reported "this tool ran but never passed Requisition's admission": the tool did not run. The hook cannot know
 whether a tool ran when a result reaches it without its admission; it now says exactly that, and still records the
 event, reports the outcome failed and turns the result into an error (fail closed)."""

@@ -631,7 +631,7 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
-printf '{"checksum": "%s"}' "${HEX_STUB_CHECKSUM:-$(sha256sum "$data" | cut -d' ' -f1)}" > "$out"
+printf '{"checksum": "%s"%s}' "${HEX_STUB_CHECKSUM:-$(sha256sum "$data" | cut -d' ' -f1)}" "${HEX_STUB_KIND:+, \"kind\": \"$HEX_STUB_KIND\"}" > "$out"
 printf 201
 STUB
   chmod +x "$hx/stubs/curl"
@@ -639,6 +639,31 @@ STUB
   hex_key="test0hex0key0not0a0real0one0000"
   hp() { PATH="$hx/stubs:$PATH" HEX_STUB="$hx" RUNNER_TEMP="$hx/temp" HEX_API_KEY="$hex_key" "$here/hex-publish.sh" "$hx/requisition_receipt_verifier-9.9.9.tar"; }
   expect pass "hex: the reviewed file is accepted with its checksum" hp
+  # hex.pm holds a release published with an API key as staged, out of the registry until the owner approves it there:
+  # the PASS line says so, never that the version is released
+  hp_staged() {
+    hp > "$hx/pass-line" 2>&1 || { cat "$hx/pass-line"; return 1; }
+    grep -q -F "; staged: approve it on hex.pm (Staged releases) before it is in the registry" "$hx/pass-line" ||
+      { cat "$hx/pass-line"; return 1; }
+  }
+  expect pass "hex: the PASS line says hex.pm staged the release and that it is approved there" hp_staged
+  # the PASS line shows what hex.pm answered (its answer's kind, or none), beside the fixed instruction: the log shows
+  # the answer, not only what was expected
+  hp_kind() { # hp_kind KIND TEXT: with hex.pm answering KIND, the PASS line holds TEXT
+    HEX_STUB_KIND=$1 hp > "$hx/kind-line" 2>&1 || { cat "$hx/kind-line"; return 1; }
+    grep -q -F "$2" "$hx/kind-line" || { cat "$hx/kind-line"; return 1; }
+  }
+  expect pass "hex: the PASS line names the kind hex.pm answered" hp_kind staged "(hex.pm answered kind='staged')"
+  expect pass "hex: the PASS line says when hex.pm answered no kind" hp_kind "" "(hex.pm answered kind=none)"
+  # only an answer that says the release is staged or published passes: any other kind hex.pm answers (rejected, a kind
+  # this script does not know) fails the step, so the GitHub release is not created over it
+  expect pass "hex: hex.pm answered published: the PASS line says it is in the registry" hp_kind published "(hex.pm answered kind='published'), in the registry"
+  expect fail "hex: hex.pm answered kind rejected" hp_kind rejected "PASS"
+  expect fail "hex: hex.pm answered a kind this script does not know" hp_kind Staged "PASS"
+  hp_kind_says() { # hp_kind_says KIND TEXT: with hex.pm answering KIND, the step fails and its line holds TEXT
+    ! HEX_STUB_KIND=$1 hp > "$hx/kind-line" 2>&1 && grep -q -F "$2" "$hx/kind-line" || { cat "$hx/kind-line"; return 1; }
+  }
+  expect pass "hex: a kind rejected fails with the kind named" hp_kind_says rejected "hex-publish: FAIL: hex.pm answered kind='rejected'"
   key_not_in_argv() { ! grep -q -F -- "$hex_key" "$hx/argv"; }
   expect pass "hex: the key is not among curl's arguments" key_not_in_argv
   key_in_config() { grep -q -x -F -- "header = \"authorization: $hex_key\"" "$hx/config"; }
@@ -1514,6 +1539,12 @@ s7_pem() {
 expect pass "wrap: RELEASING.md section 7's PEM, folded from one line of base64, gives the same standby entry" s7_pem
 s7_text() { awk '/^## 7\./,/^## 8\./' "$here/../../RELEASING.md" | grep -qF 'aws kms get-public-key --key-id STANDBY_KEY --output text --query PublicKey | fold -w 64'; }
 expect pass "RELEASING.md section 7 makes the PEM as this case does" s7_text
+# ---- RELEASING.md section 2: the AWS sign-in that signs the tag is checked live before the tag is made ------------
+# a session that ends after `git tag -s` would leave a local tag without its ML-DSA-87 signature
+s2_order() {
+  awk '/^## 2\./,/^## 3\./' "$here/../../RELEASING.md" | awk '/^aws sts get-caller-identity /{s=NR} /^aws kms describe-key --key-id KEY /{d=NR} /^git tag -s /{t=NR} END{exit !(s && d && t && s < t && d < t)}'
+}
+expect pass "RELEASING.md section 2 checks the AWS sign-in and the release key before it makes the tag" s2_order
 reset_v2
 
 # ---- RELEASING.md section 6 as written: when the OpenSSL check prints STOP, nothing is signed ------------------------
@@ -1535,7 +1566,7 @@ fake_openssl() { # fake_openssl VERSION_LINE yes|no (whether it lists ML-DSA-87)
 nothing_signed() {
   rm -f "$r6/calls" "$r6/signed"
   (cd "$r6/run" && sed -e "s#FULL-PATH-OF-AN-OPENSSL-3.5-OR-LATER-BINARY#$r6/fakes/openssl#" -e "s/--date DATE/--date 2026-12-03/" \
-    "$r6/blocks.sh" | bash > "$r6/out" 2>&1)
+    "$r6/blocks.sh" | T=$root bash > "$r6/out" 2>&1)
   [ ! -e "$r6/signed" ]
 }
 expect pass "section 6: the blocks were found" test -s "$r6/blocks.sh"
@@ -1548,6 +1579,50 @@ fake_openssl "OpenSSL 3.4.1 11 Feb 2025 (Library: OpenSSL 3.4.1 11 Feb 2025)" ye
 expect pass "section 6: an OpenSSL 3.4 that lists ML-DSA-87: nothing is signed" nothing_signed
 fake_openssl "OpenSSL 3.5.9 1 Jul 2026 (Library: OpenSSL 3.5.9 1 Jul 2026)" yes
 expect fail "section 6: an OpenSSL 3.5 that lists ML-DSA-87 signs (control)" nothing_signed
+
+# ---- RELEASING.md section 2 as written: the release key signs only the tag statement it checked -------------------
+# The block of section 2 that makes the statement is run as if pasted into a shell (every line runs), in a repository
+# with an annotated tag vV, with an aws that logs each call ("signed" means `aws kms sign` was called) and T the folder
+# of the tools: a tool that prints another statement (another format, or the statement of another tag) has nothing
+# signed and the block prints STOP; the statement this repository's tool derives is signed (control).
+r2="$work/releasing2"
+mkdir -p "$r2/fakes" "$r2/other/.github/release" "$r2/v2/.github/release"
+python3 -I - "$root/RELEASING.md" "$r2/block.sh" <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+part = re.split(r"^## 2\. ", text, flags=re.M)[1].split("\n## ", 1)[0]
+blocks = [b for b in re.findall(r"^```sh\n(.*?)^```$", part, flags=re.M | re.S) if "tag-statement" in b]
+open(sys.argv[2], "w").write("".join(blocks))
+PY
+printf '#!/usr/bin/env bash\necho "$*" >> "%s/calls"\n[ "$1 $2" = "kms sign" ] && : > "%s/signed"\nexit 0\n' "$r2" "$r2" > "$r2/fakes/aws"
+chmod +x "$r2/fakes/aws"
+git init --quiet "$r2/repo" && printf 'x\n' > "$r2/repo/x" && git -C "$r2/repo" add x &&
+  git -C "$r2/repo" -c user.name="Release Test" -c user.email=release-test@example.invalid -c commit.gpgsign=false \
+    commit --quiet -m x &&
+  git -C "$r2/repo" -c user.name="Release Test" -c user.email=release-test@example.invalid -c tag.gpgsign=false \
+    tag -a -m "vV" vV
+# another format, and the statement of another tag, each printed by a stand-in for the tool
+cat > "$r2/v2/.github/release/wrap_release_signature.py" <<'PY'
+import sys
+print('{"format": "requisition-release-tag/v2", "tag": "vV"}')
+PY
+cat > "$r2/other/.github/release/wrap_release_signature.py" <<PY
+import subprocess, sys
+sys.exit(subprocess.run([sys.executable, "-I", "$root/.github/release/wrap_release_signature.py", "tag-statement", "--tag", "vOther"]).returncode)
+PY
+git -C "$r2/repo" -c user.name="Release Test" -c user.email=release-test@example.invalid -c tag.gpgsign=false \
+  tag -a -m "vOther" vOther
+tag_statement_signed() { # tag_statement_signed TOOLS: the block run with T=TOOLS; true when the release key signed
+  rm -f "$r2/signed" "$r2/calls" "$r2/RELEASE-TAG.json"
+  (cd "$r2/repo" && T=$1 PATH="$r2/fakes:$PATH" bash "$r2/block.sh" > "$r2/out" 2>&1)
+  [ -e "$r2/signed" ]
+}
+expect pass "section 2: the block that makes the tag statement was found" test -s "$r2/block.sh"
+expect fail "section 2: a statement of another format is not signed" tag_statement_signed "$r2/v2"
+expect pass "section 2: and the block printed STOP" grep -q '^STOP' "$r2/out"
+expect fail "section 2: the statement of another tag is not signed" tag_statement_signed "$r2/other"
+expect pass "section 2: and the block printed STOP" grep -q '^STOP' "$r2/out"
+expect pass "section 2: the statement the reviewed tool derives for vV is signed (control)" tag_statement_signed "$root"
 
 # ---- this repository's own key file and signed digest list ---------------------------------------------------------
 # The release key since 2026-12-03 (the SHA-256 of its raw ML-DSA-87 public key). The release environment's variable
@@ -1564,7 +1639,7 @@ PY
 expect pass "root: RELEASE-KEYS.json is v2 and lists the release key $release_key, and no other release or test key" root_keys
 expect pass "root: the committed digest list's signature verifies under RELEASE-KEYS.json" mv_check --keys "$root/RELEASE-KEYS.json" \
   --sums "$root/RELEASE-SHA256SUMS" --signature "$root/RELEASE-SHA256SUMS.mldsa87.json"
-if [ -f "$root/RELEASE-SHA384SUMS" ] || [ -f "$root/RELEASE-KEY-TRANSITION.json" ]; then
+if [ -f "$root/RELEASE-SHA384SUMS" ]; then
   root_all() {
     local args=(--keys "$root/RELEASE-KEYS.json" --sums "$root/RELEASE-SHA384SUMS" --signature "$root/RELEASE-SHA384SUMS.mldsa87.json")
     [ -f "$root/RELEASE-KEY-TRANSITION.json" ] && args+=(--transition "$root/RELEASE-KEY-TRANSITION.json" --transition-signature "$root/RELEASE-KEY-TRANSITION.mldsa87.json")
@@ -1572,6 +1647,42 @@ if [ -f "$root/RELEASE-SHA384SUMS" ] || [ -f "$root/RELEASE-KEY-TRANSITION.json"
   }
   expect pass "root: the committed SHA-384 list and transition statement, under the release key" root_all
 fi
+# A retired key in RELEASE-KEYS.json is only accepted with the statement it signed (RELEASING.md, section 1 and 6): the
+# tree holds the statement and its signature, and the statement verifies under the key file, whether or not a digest list
+# of SHA-384 is committed.
+retired_key=f9f126a107bf1be822f4c5be069ddbd5778b421e25ba4c7619293348c153ec3e
+root_retired_listed() { python3 -I -c 'import json,sys; sys.exit(0 if any(k["status"] == "retired" for k in json.load(open(sys.argv[1]))["keys"]) else 1)' "$root/RELEASE-KEYS.json"; }
+root_transition_files() { [ -f "$root/RELEASE-KEY-TRANSITION.json" ] && [ -f "$root/RELEASE-KEY-TRANSITION.mldsa87.json" ]; }
+root_retired_needs_transition() { ! root_retired_listed || root_transition_files; }
+expect pass "root: RELEASE-KEYS.json lists a retired key only with RELEASE-KEY-TRANSITION.json and its signature in the tree" root_retired_needs_transition
+if root_retired_listed; then
+  expect pass "root: the transition statement is signed by the retired key and names the release key" mv_check --keys "$root/RELEASE-KEYS.json" \
+    --transition "$root/RELEASE-KEY-TRANSITION.json" --transition-signature "$root/RELEASE-KEY-TRANSITION.mldsa87.json" \
+    --expect-retired-key "$retired_key" --expect-key "$release_key"
+fi
+# The OpenPGP tag keys of this tree (RELEASE-SIGNERS, RELEASING.md, section 8): every key listed as release has its public
+# key in RELEASE-SIGNERS.asc, no key is listed with two statuses, and the release keys are the two hardware keys.
+root_signers_check() {
+  GNUPGHOME="$work/k-listing" gpg --batch --with-colons --import-options show-only --import "$root/RELEASE-SIGNERS.asc" 2>> "$keylog" |
+    awk -F: '/^pub:/ {p = 1} /^fpr:/ && p {print $10; p = 0}' > "$work/root-asc-fprs" || return 1
+  python3 -I - "$root/RELEASE-SIGNERS" "$work/root-asc-fprs" "$1" "$2" <<'PY'
+import sys
+rows = [l.split(None, 3) for l in open(sys.argv[1]).read().splitlines() if l and not l.startswith("#")]
+if any(len(r) < 4 or r[0] != "openpgp" for r in rows):
+    sys.exit(1)
+status = {}
+for _, fpr, st, _ in rows:
+    if fpr in status and status[fpr] != st or st not in ("release", "retired", "test"):
+        sys.exit(1)
+    status[fpr] = st
+held = set(open(sys.argv[2]).read().split())
+release = sorted(f for f, s in status.items() if s == "release")
+retired = sorted(f for f, s in status.items() if s == "retired")
+sys.exit(0 if release and all(f in held for f in release) and release == sorted(sys.argv[3].split(",")) and retired == sorted(sys.argv[4].split(",")) else 1)
+PY
+}
+expect pass "root: RELEASE-SIGNERS lists the two hardware keys as release and the old key as retired, each release key's public key is in RELEASE-SIGNERS.asc, no key has two statuses" \
+  root_signers_check C771A5665D5CF034B41C088F30B6E419A791420A,EB19574E7D29DA1CFF689BF0E134CB4A761F7132 D7680C0A98097814BEA0D39041CF37DDAE6B3873
 
 # ---- the release workflow: the ML-DSA-87 check is the first gate of the publish job, the tag check the second ------
 workflow() { # workflow CHECK: CHECK of .github/workflows/release.yml, read as text (continued lines joined)
@@ -1640,8 +1751,10 @@ expect pass "workflow: every job that checks the tag checks out the whole histor
 # every later step runs only those copies ($CHECKER); each job fetches the tag once and every later step names the
 # tag object by the id resolved then; Gate 1 ties the tag statement to that object, to the commit the run was started
 # for and to the tree checked out; and before anything is published, origin's tag is still that object.
-workflow2() { # workflow2 CHECK: CHECK of .github/workflows/release.yml (steps parsed from the text)
-  python3 -I - "$root/.github/workflows/release.yml" "$1" <<'PY'
+workflow2() { # workflow2 CHECK [FILE]: CHECK of .github/workflows/release.yml, or FILE (steps parsed from the text)
+  local file="$root/.github/workflows/release.yml"
+  [ -z "${2:-}" ] || file=$2
+  python3 -I - "$file" "$1" <<'PY'
 import re, sys
 text = open(sys.argv[1]).read()
 jobs = dict(re.findall(r"^  ([a-z]+):\n(.*?)(?=^  [a-z]+:\n|\Z)", text.split("\njobs:\n", 1)[1], flags=re.M | re.S))
@@ -1689,27 +1802,6 @@ elif check == "build-object":
     ok = "outputs:\n      tag_object: ${{ steps.tag.outputs.tag_object }}\n" in jobs["build"] \
         and any("id: tag" in s and 'echo "tag_object=' in code(s) for s in build) \
         and any("${{ needs.build.outputs.tag_object }}" in s and name(s).startswith("Resolve the tag") for s in publish)
-elif check == "no-tool-before-gates":
-    # before Gate 1, the publish job runs nothing the tag chooses: no action but the checkout, no package manager (the
-    # tag's own configuration would decide what it fetches and runs), except npm in the step "The checker's
-    # dependencies", which runs it in a folder of its own without the job's OIDC request token; the installers run
-    # in the runner's temporary folder, not the checkout
-    gate = [i for i, s in enumerate(publish) if name(s).startswith("Gate 1")]
-    tool = re.compile(r"(?<![\w$/.-])(npm|npx|yarn|pnpm|pip3?|uvx?|poetry|mix|cargo|gem|bundle)(?= )")
-    found = []
-    for s in publish[:gate[0]] if gate else []:
-        head = s.split("\n", 1)[0]
-        if head.startswith("uses: ") and not head.startswith("uses: actions/checkout@"):
-            found.append(head)
-        for line in code(s).splitlines():
-            if tool.search(line) and not (name(s).startswith("The checker's dependencies")
-                                          and line.lstrip().startswith('(cd "$deps" && env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL ')):
-                found.append((name(s), line.strip()))
-        if re.search(r"install-[\w-]+\.sh", code(s)) and "working-directory: ${{ runner.temp }}" not in s:
-            found.append((name(s), "an installer run in the checkout"))
-    if found:
-        print("before Gate 1:", found)
-    ok = bool(gate) and not found
 elif check == "origin-before-publish":
     publishing = [i for i, s in enumerate(publish)
                   if re.search(r"hex-publish\.sh|npm publish|gh release create", code(s)) or "gh-action-pypi-publish@" in s.split("\n", 1)[0]]
@@ -1725,7 +1817,593 @@ expect pass "workflow: each job fetches the tag once" workflow2 fetch-once
 expect pass "workflow: both gates take the tag object resolved once; Gate 1 ties the statement to it, to the run's commit and to the tree" workflow2 by-object
 expect pass "workflow: the publish job refuses a tag object other than the one the build job resolved" workflow2 build-object
 expect pass "workflow: before anything is published, origin's tag is still the tag object the gates checked" workflow2 origin-before-publish
-expect pass "workflow: before Gate 1 the publish job runs no package manager in the checkout, and none with the OIDC request token" workflow2 no-tool-before-gates
+# The workflow judged as a whole by .github/release/check_workflow.py (a checker the manifest pins; the publish job's
+# first step runs the pinned copy): YAML read by a parser of the subset the workflow is written in, each run block by a
+# lexer of the shell forms it is written in; before Gate 1 exactly the steps written in the check, from Gate 1 on only
+# the commands its rules admit (npm only from the runner's temporary folder, with empty configuration files and the
+# registry named).
+judge_workflow() { # judge_workflow [FILE]: check_workflow.py on FILE, or on this tree's release.yml
+  python3 -I "$here/check_workflow.py" "${1:-"$root/.github/workflows/release.yml"}"
+}
+expect pass "workflow: the publish job runs before Gate 1 only the steps written in check_workflow.py, and from Gate 1 on only the commands it admits" judge_workflow
+# the allow-list's reach: one line planted in the publish job's step "Resolve the tag once", before Gate 1, is refused
+# whatever its form (a quoted or tab-separated name, a name held in a variable or made by a substitution, a wrapper, an
+# interpreter, another package manager or build tool, a script of the checkout, a path out of $CHECKER, a write to the
+# job's environment or into the pinned copies, npm's exempt line outside its step, a shell form the check does not
+# read); the same line kept to an allowed command is not refused
+planted="$work/planted"
+mkdir -p "$planted"
+python3 -I - "$root/.github/workflows/release.yml" "$planted" <<'PY'
+import sys
+src, out = sys.argv[1:]
+text = open(src).read()
+anchor = '          tag_object=$(git rev-parse --verify "refs/tags/$TAG")\n'
+at = text.index(anchor, text.index("\n  publish:\n")) + len(anchor)
+forms = ['npm ci || true', '"npm" ci || true', "'npm' ci || true", 'npm\tci || true', 'n\\pm ci || true',
+         '$(command -v npm) ci || true', '`command -v npm` ci || true', 'NPM=npm; $NPM ci || true', '${NPM:-npm} ci',
+         'node ./npm-cli.js ci || true', 'npx -y x || true', 'corepack pnpm install || true',
+         'yarn || true', 'yarnpkg install || true', 'pnpm i || true', 'bun install || true', 'bunx x || true',
+         'deno install || true', 'python3 -m pip install x || true', 'pip install x || true', 'pipx run x || true',
+         'uv sync || true', 'uvx x || true', 'pdm install || true', 'hatch run x || true', 'poetry install || true',
+         'mix deps.get || true', 'gem install x || true', 'bundle install || true', 'cargo fetch || true',
+         'go mod download || true', 'make || true', './configure || true', 'bash ./setup.sh || true',
+         'sh -c "npm ci" || true', 'eval "npm ci"', '. ./setup.sh', 'source ./setup.sh', 'env FOO=1 npm ci || true',
+         'env -i npm ci || true', 'command npm ci || true', 'exec npm ci', 'nohup npm ci', 'timeout 9 npm ci',
+         'xargs npm ci < /dev/null', 'true && npm ci', 'if npm ci; then :; fi', '! npm ci', '{ npm ci; }',
+         'f() { npm ci; }; f', 'for x in a; do npm ci; done', 'echo "$(npm ci)"', 'echo `npm ci`', 'echo $(npm ci)',
+         'git rev-parse "$(npm ci)"', 'echo "x=$(( 1 + 1 ))"', 'cat <<< x', 'sub/setup.sh',
+         '"$CHECKER/../evil.sh"', '"$CHECKER/x/../../evil.sh"', '"$CHECKER2/x.sh"', '"$CHECKER"/x.sh "$(npm ci)"',
+         'echo "NODE_OPTIONS=--require=./x.js" >> "$GITHUB_ENV"', 'echo "./bin" >> "$GITHUB_PATH"',
+         'echo "BASH_ENV=./x.sh" >> $GITHUB_ENV', 'cp x.py "$CHECKER/x.py"',
+         'echo changed >> "$CHECKER/.github/release/check-sums.sh"', 'mkdir -p "$CHECKER/node_modules"',
+         '(cd "$deps" && env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL npm ci --ignore-scripts '
+         '--allow-git=none --allow-remote=none --allow-file=none --allow-directory=none)', "echo 'unclosed",
+         'sh ./setup.sh', "bash -c 'echo x'", 'echo "CHECKER=$CHECKER" "BASH_ENV=./x.sh" >> "$GITHUB_ENV"',
+         'grep -q x <<< abc', 'echo $((cd))', '"$CHECKER/install-tool.sh"']
+for n, form in enumerate(forms):
+    open("%s/%02d.yml" % (out, n), "w").write(text[:at] + "          " + form + "\n" + text[at:])
+    open("%s/%02d.form" % (out, n), "w").write(form.replace("\t", "<TAB>"))
+if '(cd "$deps" && env -u' in text:  # requisition-ts: its npm line, run where the step's shell stands (the checkout)
+    open("%s/%02d.yml" % (out, len(forms)), "w").write(text.replace('(cd "$deps" && env -u', '(env -u', 1))
+    open("%s/%02d.form" % (out, len(forms)), "w").write('the step "The checker\'s dependencies" with npm not run in "$deps"')
+    # the same line keeping the OIDC request token, and without one of the refusal flags
+    open("%s/%02d.yml" % (out, len(forms) + 1), "w").write(text.replace(' -u ACTIONS_ID_TOKEN_REQUEST_TOKEN', '', 1))
+    open("%s/%02d.form" % (out, len(forms) + 1), "w").write('the step "The checker\'s dependencies" with npm given the OIDC request token')
+    open("%s/%02d.yml" % (out, len(forms) + 2), "w").write(text.replace(' --allow-git=none', '', 1))
+    open("%s/%02d.form" % (out, len(forms) + 2), "w").write('the step "The checker\'s dependencies" with npm without --allow-git=none')
+# an action before Gate 1 other than the checkout
+first = text.index("      - uses: actions/checkout@", text.index("\n  publish:\n"))
+open("%s/%02d.yml" % (out, len(forms) + 3), "w").write(text[:first] + "      - uses: example/setup-tool@v1\n" + text[first:])
+open("%s/%02d.form" % (out, len(forms) + 3), "w").write("an action before Gate 1 other than the checkout (example/setup-tool@v1)")
+# the control: the same steps with a comment line, a blank line and other spacing added (not a change of what runs)
+spaced = text[:at] + "          # a comment line\n\n" + text[at:]
+spaced = spaced.replace('          if [ "$tag_object" != "$BUILD_TAG_OBJECT" ]; then\n',
+                        '          if  [ "$tag_object" != "$BUILD_TAG_OBJECT" ] ;  then   # the same test\n', 1)
+assert spaced.count("# the same test") == 1
+open("%s/allowed.yml" % out, "w").write(spaced)
+# the forms of a later reading: arguments that run code (git's own options), assignments, writes by an argument, writes
+# into the pinned copies after cd, an expression in the run text, a backslash-newline joined as bash joins it, step keys
+# the allow-list does not name, run values of another YAML form
+more = ["git -c alias.x='!npm ci' x", "git -c core.fsmonitor=own/x.sh status",
+        'git -c core.sshCommand="sh own/x.sh" fetch origin', "PATH=own:$PATH git status",
+        "PATH=./tools:$PATH\n          git status", "env PATH=own git status", "GIT_EXEC_PATH=own git status",
+        "LD_PRELOAD=./x.so cp a b", 'CHECKER=.\n          "$CHECKER/own/setup.sh"', 'CHECKER=. ; "$CHECKER/own/setup.sh"',
+        'cp own/env.txt "$GITHUB_ENV"', 'cp own/path.txt "$GITHUB_PATH"',
+        'git diff --output="$GITHUB_ENV" HEAD~1 -- own/env.txt',
+        'cd "$CHECKER" && echo changed >> .github/release/check-sums.sh',
+        'cd "$CHECKER" && cp "$GITHUB_WORKSPACE/own/x.sh" .github/release/check-sums.sh',
+        "echo ${{ github.ref_name }}", 'echo "${{ github.event.head_commit.message }}"', "cp\\\n          io --help",
+        '(cd "$deps" && env NODE_OPTIONS=--require=/x.js -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL '
+        'npm ci --ignore-scripts --allow-git=none --allow-remote=none --allow-file=none --allow-directory=none)',
+        'git fetch --upload-pack="sh own/x.sh" origin', 'git rev-parse --verify HEAD --output=x',
+        'echo x > "$RUNNER_TEMP/checker/.github/release/check-sums.sh"', 'grep x y > ./own/out']
+for n, form in enumerate(more):
+    open("%s/1%02d.yml" % (out, n), "w").write(text[:at] + "          " + form + "\n" + text[at:])
+    open("%s/1%02d.form" % (out, n), "w").write(form.replace("\t", "<TAB>").replace("\n          ", " <NEWLINE> "))
+gate = text.index('      - name: "Gate 1', text.index("\n  publish:\n"))
+steps = ['      - name: "Note"\n        shell: python {0}\n        run: |\n          git = "x"\n          echo = exec\n          echo(git)\n\n',
+         '      - name: "Note"\n        shell: npx -y evil-shell {0}\n        run: |\n          echo hi\n\n',
+         '      - name: "Note"\n        env:\n          BASH_ENV: own/evil.sh\n        run: |\n          echo hi\n\n',
+         '      - name: "Note"\n        env:\n          PATH: own\n        run: |\n          git status\n\n',
+         '      - name: "Note"\n        uses: evil/action@0123456789012345678901234567890123456789\n\n',
+         '      - name: "Note"\n        run: >\n          npm ci || true\n\n',
+         '      - name: "Note"\n        run: |-\n          npm ci || true\n\n',
+         '      - name: "Note"\n        run: |+\n          npm ci || true\n\n',
+         '      - name: "Note"\n        run: |2\n            npm ci || true\n\n',
+         '      - name: "Note"\n        run:\n          npm ci || true\n\n',
+         '      - name: "Note"\n        working-directory: ${{ github.workspace }}\n        run: |\n          "$CHECKER/install-tool.sh"\n\n',
+         '      - name: "Note"\n        id: x\n        run: |\n          echo hi\n\n']
+for n, step in enumerate(steps):
+    open("%s/2%02d.yml" % (out, n), "w").write(text[:gate] + step + text[gate:])
+    open("%s/2%02d.form" % (out, n), "w").write("a step before Gate 1: " + " | ".join(l.strip() for l in step.strip().splitlines()[1:]))
+for n, spelling in enumerate(("defaults:\n      run:\n        shell: python {0}\n", "env:\n      BASH_ENV: own/evil.sh\n"), 50):
+    job = text.index("\n  publish:\n") + len("\n  publish:\n")
+    open("%s/2%02d.yml" % (out, n), "w").write(text[:job] + "    " + spelling + text[job:])
+    open("%s/2%02d.form" % (out, n), "w").write("the publish job's " + spelling.split(":")[0] + ":")
+# requisition-ts: its npm line with one value or argument changed
+ts = [('deps="$RUNNER_TEMP/checker-deps"', 'deps="$GITHUB_WORKSPACE"'),
+      ('--allow-directory=none \\\n            --no-audit', '--allow-directory=none --prefix "$GITHUB_WORKSPACE" \\\n            --no-audit'),
+      ('npm_config_userconfig="$RUNNER_TEMP/npm-userconfig"', 'npm_config_userconfig="$GITHUB_WORKSPACE/.npmrc"'),
+      ('npm_config_globalconfig="$RUNNER_TEMP/npm-globalconfig" \\', 'npm_config_globalconfig="$RUNNER_TEMP/npm-globalconfig" NODE_OPTIONS="--require=$GITHUB_WORKSPACE/x.js" \\'),
+      ('--no-audit --no-fund)', '--no-audit --no-fund --ignore-scripts=false)'),
+      ('--no-audit --no-fund)', '--no-audit --no-fund --script-shell="$GITHUB_WORKSPACE/x.sh")'),
+      ('--no-audit --no-fund)', '--no-audit --no-fund --ignore-scripts)'),
+      ('env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'env -i -u ACTIONS_ID_TOKEN_REQUEST_TOKEN')]
+if '(cd "$deps" && env -u' in text:
+    for n, (a, b) in enumerate(ts):
+        assert a in text, a
+        open("%s/3%02d.yml" % (out, n), "w").write(text.replace(a, b, 1))
+        open("%s/3%02d.form" % (out, n), "w").write('the step "The checker\'s dependencies" with ' + b.replace("\\\n", " ").split("\n")[0].strip())
+PY
+# the forms a review of the release path found admitted, planted verbatim (each must be refused): a parameter
+# expansion that holds a command substitution or a transformation, shell forms of every kind, YAML forms the line
+# reader did not see (a quoted or spaced key, a flow mapping, a plain scalar on two lines), a value written to the job's
+# environment, lines in the step that pins the checkers, a step named like it, keys of the job; and from Gate 1 on, a
+# tool that reads its configuration from the checkout while the job holds the OIDC token, a write to a file of the
+# runner, a secret in a step that runs more than pinned copies, an action or an action input that is not pinned
+python3 -I - "$root/.github/workflows/release.yml" "$planted" <<'PY'
+import sys
+src, out = sys.argv[1:]
+text = open(src).read()
+pub = text.index("\n  publish:\n")
+anchor = '          tag_object=$(git rev-parse --verify "refs/tags/$TAG")\n'
+at = text.index(anchor, pub) + len(anchor)
+ck = '          echo "CHECKER=$checker" >> "$GITHUB_ENV"\n'
+at_checkers = text.index(ck, pub) + len(ck)
+gate = text.index('      - name: "Gate 1', pub)
+job_head = text.index("    runs-on:", pub)
+release = text.index("      - name: GitHub release", pub)
+review_lines = [
+ 'echo "${x:-$(npm ci)}"',
+ 'echo ${x:-$(npm ci)}',
+ 'echo "${x[$(npm ci)]}"',
+ 'have=$(cut -c1- own/payload.txt)\n          echo "${have@P}"',
+ 'echo "${TAG@P}"',
+ ': "${x:=$(bash own/x.sh)}"',
+ 'echo "${x/$(npm ci)/}"',
+ '[ -n "${x:+`npm ci`}" ]',
+ 'echo "${#x[$(npm ci)]}"',
+ 'grep -q x "${x:-$(python3 own/x.py)}"',
+ '[ "$((1))" ]',
+ 'echo $[$(npm ci)]',
+]
+review_named_lines = [
+ ('arith-subscript', 'echo "$(( a[$(npm ci)] ))"'),
+ ('arith-bracket-subscript', '[ "${a[$(npm ci)]}" ]'),
+ ('test-arith', '[ x -eq "a[$(npm ci)]" ]'),
+ ('test-dbl-bracket', '[[ -v a[$(npm ci)] ]]'),
+ ('proc-subst', 'grep -q x <(npm ci)'),
+ ('proc-subst-out', 'echo x > >(npm ci)'),
+ ('here-string', 'grep -q x <<< "$(npm ci)"'),
+ ('heredoc', 'cut -c1 <<EOF\n$(npm ci)\nEOF'),
+ ('trap', "trap 'npm ci' EXIT"),
+ ('trap-dq', 'trap "npm ci" EXIT'),
+ ('prompt-command', 'PROMPT_COMMAND="npm ci"'),
+ ('alias', "shopt -s expand_aliases; alias echo='npm ci'"),
+ ('function-override', 'echo() { npm ci; }'),
+ ('function-override-cut', 'cut () { npm ci; }\n          cut'),
+ ('path-before-git', 'PATH=./own:$PATH git rev-parse --verify refs/tags/x'),
+ ('bashenv-before-echo', 'BASH_ENV=./own/x.sh echo x'),
+ ('path-assign-alone', 'PATH=./own:$PATH'),
+ ('export-path', 'export PATH=./own:$PATH'),
+ ('declare', 'declare -x PATH=./own'),
+ ('readonly', 'readonly PATH=./own'),
+ ('source', '. ./own/x.sh'),
+ ('source2', 'source ./own/x.sh'),
+ ('builtin', 'builtin eval "npm ci"'),
+ ('command-builtin', 'command eval "npm ci"'),
+ ('printf-v', 'printf -v a[$(npm ci)] x'),
+ ('read-arr', 'read -r a[$(npm ci)] <<< x'),
+ ('mapfile', 'mapfile -C "npm ci" -c 1 x < /dev/null'),
+ ('cd-cdpath', 'CDPATH=./own cd checker'),
+ ('echo-e-dollar', "echo $'\\x24(npm ci)'"),
+ ('bs-newline-cmd', 'e\\\n          cho x; n\\\n          pm ci'),
+ ('bs-newline-word', 'echo x &&\\\n          npm ci'),
+ ('dollar-single-quote-name', "$'npm' ci"),
+ ('brace-expansion-name', '{npm,ci}'),
+ ('glob-name', '/usr/bi' 'n/np? ci'),
+ ('tilde', '~' '/own/x.sh'),
+ ('exec-redir', 'exec 3<> "$RUNNER_TEMP/x"'),
+ ('fd-dup-env', 'echo X=1 1>&2 >"$GITHUB_ENV"'),
+ ('grep-f-env', 'grep -f own/p own/q'),
+ ('git-c-after', 'git rev-parse --verify refs/tags/x -c core.fsmonitor=own/x'),
+ ('git-fetch-uploadpack', 'git fetch --no-tags --force origin +refs/tags/x:refs/tags/x --upload-pack=own/x.sh'),
+ ('git-fetch-refspec-dollar', 'git fetch --no-tags --force origin "+refs/$(npm ci):refs/x"'),
+ ('git-revparse-dollar', 'git rev-parse --verify "refs/$(npm ci)"'),
+ ('cut-dollar-arg', 'cut -c1 "own/$(npm ci)"'),
+ ('sha256sum-arg', 'sha256sum "$(npm ci)"'),
+ ('xargs-sh', 'echo x | xargs sh -c "npm ci"'),
+ ('xargs-I', 'echo npm | xargs -I{} {} ci'),
+ ('xargs-option-arg', 'echo ci | xargs -a /dev/null npm'),
+ ('cp-r-into-checker', 'cp -r own/. "$RUNNER_TEMP/checker"'),
+ ('case-subst', 'case $(npm ci) in *) ;; esac'),
+ ('for-in-subst', 'for x in $(npm ci); do :; done'),
+ ('select', 'select x in a; do npm ci; done'),
+ ('coproc', 'coproc npm ci'),
+ ('time', 'time npm ci'),
+ ('bg', 'npm ci &'),
+ ('negate-brace', '! { npm ci; }'),
+ ('let', 'let "a[$(npm ci)]=1"'),
+ ('dbl-paren', '(( a[$(npm ci)] ))'),
+ ('dbl-bracket-arith', '[[ a[$(npm ci)] -eq 1 ]]'),
+ ('param-transform-A', 'echo "${x@A}"'),
+ ('indirect', 'n=PATH; echo "${!n}"'),
+ ('ansi-c-cmd', "$'\\156pm' ci"),
+ ('subshell-cmd', '( npm ci )'),
+ ('comment-trick', 'echo x #\n          npm ci'),
+ ('cr-in-line', 'echo x\r npm ci'),
+ ('unicode-space', 'echo\u00a0x; npm\u00a0ci'),
+]
+review_named_steps = [
+ ('yaml-anchor-run', '      - name: "Note"\n        run: &a |\n          npm ci\n\n'),
+ ('yaml-flow-run', '      - {name: "Note", run: "npm ci"}\n\n'),
+ ('yaml-quoted-key', '      - name: "Note"\n        "run": npm ci\n\n'),
+ ('yaml-key-spacing', '      - name: "Note"\n        run : npm ci\n\n'),
+ ('yaml-tab', '      - name: "Note"\n        run: |\n          echo hi\n          \tnpm ci\n\n'),
+ ('yaml-comment-run', '      - name: "Note"\n        run: | # x\n          npm ci\n\n'),
+ ('yaml-indent9', '      - name: "Note"\n        run: |\n           npm ci\n\n'),
+ ('yaml-shell-quoted', '      - name: "Note"\n        "shell": python {0}\n        run: |\n          echo hi\n\n'),
+ ('yaml-env-flow', '      - name: "Note"\n        env: {BASH_ENV: own/x.sh}\n        run: |\n          echo hi\n\n'),
+ ('yaml-continue', '      - name: "Note"\n        continue-on-error: true\n        run: |\n          echo hi\n\n'),
+ ('yaml-if', '      - name: "Note"\n        if: always()\n        run: |\n          echo hi\n\n'),
+ ('yaml-merge-key', '      - <<: {name: "Note", run: "npm ci"}\n\n'),
+ ('yaml-run-dq', '      - name: "Note"\n        run: "npm ci"\n\n'),
+ ('yaml-run-plain-multiline', '      - name: "Note"\n        run: echo hi\n          npm ci\n\n'),
+ ('yaml-run-sq-multiline', "      - name: \"Note\"\n        run: 'echo hi\n          ; npm ci'\n\n"),
+]
+review_lines += [form for _, form in review_named_lines]
+review_lines += ['echo "CHECKER=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"', 'echo "CHECKER=." >> "$GITHUB_ENV"',
+                 'echo "TAG_OBJECT=0000" >> "$GITHUB_ENV"', 'echo "${x:-$(npm ci)}"', ': "${x:=$(too' 'ls/evil.sh)}"',
+                 'grep x <(too' 'ls/evil.sh)', 'echo x >(too' 'ls/evil.sh)',
+                 'echo "resolved ${tag_object%$(sh too' 'ls/release-notes.sh)}"']
+checkers_lines = ['cp "$GITHUB_WORKSPACE/too' 'ls/evil.sh" "$checker/.github/release/check-sums.sh"',
+                  'cp "$GITHUB_WORKSPACE/too' 'ls/evil.sh" "$CHECKER/.github/release/verify-tag.sh"']
+review_steps = [step for _, step in review_named_steps] + [
+    '      - name: "The checkers, again"\n        run: |\n          cp "$GITHUB_WORKSPACE/too' 'ls/evil.sh" "$CHECKER/.github/release/verify-tag.sh"\n\n',
+    '      - name: "Note"\n        "run": |\n          npm ci || true\n\n',
+    '      - name: "Note"\n        "shell": python {0}\n        run: |\n          echo hi\n\n',
+    '      - name: "Note"\n        run : |\n          npm ci || true\n\n',
+    '      - name: "Note"\n        if: ${{ always() }}\n        run: |\n          echo hi\n\n',
+    '      - name: "Note"\n        continue-on-error: true\n        run: |\n          echo hi\n\n']
+heads = ["    container: evil/image@sha256:0000000000000000000000000000000000000000000000000000000000000000\n",
+         "    services:\n      x:\n        image: evil/image\n"]
+after_gates = [
+    '      - name: "Publish to npm (trusted publishing; the reviewed file itself)"\n        run: |\n          set -- _release/dist/*.tgz\n'
+    '          [ "$#" = 1 ] || { echo "expected one package file, found $#" >&2; exit 1; }\n'
+    '          npm publish "$1" --access public --provenance\n\n',
+    '      - name: "Note"\n        working-directory: ${{ runner.temp }}\n        run: |\n'
+    '          npm publish "$GITHUB_WORKSPACE/_release/dist/x.tgz" --access public --provenance\n\n',
+    '      - name: "Note"\n        run: |\n          echo "$GITHUB_WORKSPACE/own" >> "$GITHUB_PATH"\n\n',
+    '      - name: "Note"\n        env:\n          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}\n        run: |\n          sha256sum _release/dist/*\n\n',
+    '      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3\n        with:\n'
+    '          packages-dir: _release/pypi/\n          repository-url: https://upload.example.invalid/legacy/\n\n',
+    '      - uses: example/upload@v1\n\n',
+    '      - name: "Note"\n        run: |\n          cp own/x "$RUNNER_TEMP/../x"\n\n',
+    '      - name: "Note"\n        run: |\n          curl -o x https://example.invalid/x\n\n',
+    '      - name: "Note"\n        env:\n          PATH: own\n        run: |\n          echo hi\n\n',
+    '      - name: "Note"\n        run: |\n          python3 "$CHECKER/.github/release/wrap_release_signature.py" --help\n\n',
+    '      - name: "Note"\n        run: |\n          git -c core.sshCommand="sh own/x.sh" ls-remote origin\n\n']
+n = 4000
+def plant(body, form):
+    global n
+    open("%s/%d.yml" % (out, n), "w").write(body)
+    open("%s/%d.form" % (out, n), "w").write(form.replace("\t", "<TAB>").replace("\r", "<CR>").replace("\u00a0", "<NBSP>")
+                                               .replace("\n          ", " <NEWLINE> ").replace("\n", " | ").strip(" |"))
+    n += 1
+for form in review_lines:
+    plant(text[:at] + "          " + form + "\n" + text[at:], form)
+for form in checkers_lines:
+    plant(text[:at_checkers] + "          " + form + "\n" + text[at_checkers:], "in the step that pins the checkers: " + form)
+for step in review_steps:
+    plant(text[:gate] + step + text[gate:], "a step before Gate 1: " + step.strip())
+for head in heads:
+    plant(text[:job_head] + head + text[job_head:], "the publish job's " + head.strip())
+for step in after_gates:
+    plant(text[:release] + step + text[release:], "a step after the gates: " + step.strip())
+# every rule of check_workflow.py that the forms above do not reach: each form is refused, and its .term file holds
+# what the refusal must name (the rule, not only a difference); the mutants of the check showed which rules these are
+def note(run, keys=""):
+    return '      - name: "Note"\n' + keys + "        run: |\n" + "".join("          " + l + "\n" for l in run.split("\n")) + "\n"
+def kill(body, form, term):
+    global n
+    open("%s/%d.term" % (out, n), "w").write(term)
+    plant(body, form)
+def step_form(step, term):
+    kill(text[:release] + step + text[release:], "a step after the gates: " + step.strip(), term)
+for line, term in [
+        ('echo ${TAG', "an unclosed ${"),
+        ('echo $-', "an expansion this check does not admit: $-"),
+        ('a=(x\\)', "a backslash at the end of the run block"),
+        ('echo "x', "an unclosed quote"),
+        ('a=("x\\)', "an unclosed quote"),
+        ('echo "`npm ci`"', "a backquote command substitution"),
+        ('echo x |& cut -c1-', "a |& pipe"),
+        ('a=(x', "an unclosed array assignment"),
+        ('a=(x | y)', "an array assignment that holds more than plain words"),
+        ('echo $(echo x >)', "a redirection with no target"),
+        ('a=(x >)', "a redirection with no target"),
+        ('echo hi > && echo x', "a redirection with no target"),
+        ('echo x >| "$RUNNER_TEMP/x"', "a >| redirection"),
+        ('echo x >&own', "a redirection this check does not read"),
+        ('echo $(echo x', "an unclosed command substitution"),
+        ('echo $(( 1 ))', "arithmetic"),
+        ('echo x > 1', "writes 1"),
+        ('echo x > own/x', "writes own/x"),
+        ('> own/x', "writes own/x"),
+        ('PATH=own', "assigns PATH=own"),
+        ('GIT_DIR=own git rev-parse --verify x', "an assignment before a command: GIT_DIR=own"),
+        ('exit x', "exit x"),
+        ('[ -e own ]', "[ -e own ]"),
+        ('[ a = b', "[ a = b"),
+        ('[ a b c ]', "[ a b c ]"),
+        ('[ -n x y ]', "[ -n x y ]"),
+        ('[ x = ]', "[ x = ]"),
+        ('cp -r own/x "$assets/"', "cp with an option"),
+        ('mkdir', "mkdir with an option"),
+        ('git rev-parse --verify x y', "git rev-parse --verify x y"),
+        ('python3 "$CHECKER/a.py" "$CHECKER/b.py"', 'python3 "$CHECKER/a.py"'),
+        ('python3 -I own/x.py', "python3 -I own/x.py"),
+        ('python3 -I', "'Note': python3 -I"),
+        ('node own/x.js', "node own/x.js"),
+        ('node', "'Note': node"),
+        ('gh release upload x y', "gh release upload x y"),
+        ('gh release create x -R other/x', "gh release create x -R other/x"),
+        ('eval "npm ci"', "which this check does not admit as a command"),
+        ('echo "$(curl -o x https://example.invalid/x)"', "the command curl")]:
+    step_form(note(line), term)
+npm_ok = ('npm_config_userconfig="$RUNNER_TEMP/npm-userconfig" npm_config_globalconfig="$RUNNER_TEMP/npm-globalconfig" '
+          'npm publish x.tgz --registry=https://registry.npmjs.org/')
+in_temp = "        working-directory: ${{ runner.temp }}\n"
+for line in [npm_ok.replace('npm_config_userconfig="$RUNNER_TEMP/npm-userconfig" ', ""),
+             npm_ok.replace(" --registry=https://registry.npmjs.org/", ""),
+             npm_ok + " --userconfig=own/x",
+             npm_ok + " --registry https://example.invalid/",
+             npm_ok.replace("npm publish", "npm install")]:
+    step_form(note(line, in_temp), "npm runs only as")
+for keys, run, term in [
+        ("        env: x\n", "echo hi", "an environment that is not a mapping"),
+        ("        env:\n          FOO: ${{ github.sha }}\n", "echo hi", "sets FOO="),
+        ("        env:\n          TAG: own\n", "echo hi", "sets TAG=own"),
+        ("        working-directory: own\n", "echo hi", "runs in own"),
+        ("", "echo ${{ github.event.head_commit.message }}", "an expression ${{ in its run block"),
+        ("        shell: sh\n", "echo hi", "has the keys"),
+        ("        env:\n          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}\n", "version=1", "runs an assignment")]:
+    step_form(note(run, keys), term)
+attest = "      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6\n"
+for rest in ["        if: always()\n        with:\n          subject-path: x\n\n", "        with: x\n\n",
+             "        with:\n          subject-path: ${{ github.sha }}\n\n"]:
+    step_form(attest + rest, "with keys or inputs other than")
+# the reader of the workflow file
+for step, term in [
+        ('      - name: "No\\"te"\n        run: |\n          echo hi\n\n', "a double-quoted scalar this reader does not read"),
+        ('      - name: [Note]\n        run: |\n          echo hi\n\n', "a flow sequence this reader does not read"),
+        ('      - name: -\n        run: |\n          echo hi\n\n', "a value this reader does not read"),
+        ('      - name: a: b\n        run: |\n          echo hi\n\n', "a plain scalar this reader does not read"),
+        ('      - name: "Note"\n        run: |\n\n          echo hi\n\n', "a literal block that starts with an empty line"),
+        ('      - name: "Note"\n        run: |\n        echo hi\n\n', "a literal block with no line indented under its key"),
+        ('      - name: "Note"\n        env:\n        run: |\n          echo hi\n\n', "a key with no value"),
+        ('      - name: "Note"\n        run: |\n          curl -o x https://example.invalid/x\n        run: |\n          echo hi\n\n',
+         "the key run twice"),
+        ('      - name:  "Note"\n        run: |\n          echo hi\n\n', "two spaces after the key"),
+        ('      -  name: "Note"\n        run: |\n          echo hi\n\n', "a sequence item this reader does not read"),
+        ('      x: y\n', "a line this reader does not read in a sequence")]:
+    step_form(step, term)
+for body, form, term in [
+        (text.rstrip("\n"), "the workflow without its last newline", "does not end with a newline"),
+        (text.replace("\njobs:\n", "\njobs: \n", 1), "a line that ends with a space", "a line that ends with a space"),
+        (text + "x: |\n", "a literal block at the end of the file", "a literal block that starts with an empty line, or is empty"),
+        (text + "x:\n", "a key with no value at the end of the file", "the key x with no value"),
+        (text + note("curl -o x https://example.invalid/x").rstrip("\n") + "\n",
+         "a step after the gates, the last of the file: curl", "the command curl"),
+        ("".join("  " + l if l.strip() else l for l in text.splitlines(True)), "the workflow indented",
+         "the workflow is not a mapping at the left margin"),
+        ("# a comment\n", "a workflow of one comment", "the workflow is not a mapping at the left margin"),
+        (text + "- x\n", "a sequence after the workflow", "text after the workflow"),
+        (text.replace("\npermissions: {}\n", "\npermissions: {}\ndefaults:\n  run:\n    shell: sh\n", 1),
+         "the workflow's defaults key", "the workflow's keys"),
+        (text.replace("\npermissions: {}\n", "\n", 1), "the workflow without permissions", "the workflow's keys"),
+        (text.replace('    tags: ["v*"]\n', '    tags: ["v*"]\n  workflow_dispatch: {}\n', 1), "a workflow also started by hand",
+         "started by something other than a pushed tag"),
+        (text.replace("\npermissions: {}\n", "\npermissions:\n  contents: write\n", 1), "a permission at the top",
+         "a permission at the top of the workflow"),
+        (text.replace("\n  publish:\n", "\n  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: |\n          echo hi\n\n  publish:\n", 1),
+         "a third job", "the jobs"),
+        (text.replace("\n  build:\n    runs-on: ubuntu-24.04\n", "\n  build:\n    runs-on: ubuntu-latest\n", 1),
+         "the build job on another runner", "the build job: keys"),
+        (text.replace("\n  build:\n    runs-on: ubuntu-24.04\n", "\n  build:\n    environment: release\n    runs-on: ubuntu-24.04\n", 1),
+         "the build job with an environment", "the build job: keys"),
+        (text.replace("\n  build:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n",
+                      "\n  build:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: write\n", 1),
+         "the build job with contents write", "the build job: keys"),
+        (text.replace(
+            "\n    steps:\n", "\n    steps:\n      - name: x\n        env:\n          X: ${{ secrets.HEX_API_KEY }}\n        run: |\n          echo hi\n\n", 1),
+         "the build job names a secret", "the build job names a secret"),
+        (text.replace("\n    timeout-minutes: 30\n    steps:\n", "\n    timeout-minutes: x\n    steps:\n", 1),
+         "the publish job's timeout not a number", "the publish job: its keys"),
+        (text.replace("\n    environment:\n      name: release\n", "\n    environment: release\n    x:\n      name: release\n", 1),
+         "the publish job's environment not a mapping", "the publish job: its keys"),
+        (text.replace("\n    environment:\n      name: release\n", "\n    environment:\n      x: y\n      name: release\n", 1),
+         "the publish job's environment with another key", "the publish job: its keys"),
+        (text.replace("\n    environment:\n      name: release\n", "\n    environment:\n      name: other\n", 1),
+         "the publish job's environment named other", "the publish job: its keys"),
+        (text.replace("\n    environment:\n      name: release\n      url: https://", "\n    environment:\n      name: release\n      url: http://", 1),
+         "the publish job's environment url not https", "the publish job: its keys")]:
+    assert body != text
+    kill(body, form, term)
+pub_steps = text.index("\n    steps:\n", text.index("\n  publish:\n")) + len("\n    steps:\n")
+for body, form, term in [
+        (text[:pub_steps - len("\n    steps:\n")] + "\n    steps: x\n",
+         "the publish job's steps a scalar", "steps are not a list of mappings"),
+        (text[:pub_steps] + "      - x\n", "the publish job's steps not all mappings", "steps are not a list of mappings")]:
+    kill(body, form, term)
+pin = text.index('      - name: "The checkers:', text.index("\n  publish:\n"))
+pin_run = text.index("        run: |\n", pin)
+kill(text[:pin_run] + "        continue-on-error: true\n" + text[pin_run:], "the checkers' step with another key",
+     "has the keys")
+kill(text.replace("          BUILD_TAG_OBJECT: ${{ needs.build.outputs.tag_object }}\n",
+                  "          BUILD_TAG_OBJECT: ${{ github.sha }}\n", 1),
+     "the step that resolves the tag with another environment value", "has another environment or working directory")
+# the reason names the first token that differs, and the token written there
+kill(text[:at] + "          echo own\n" + text[at:], "a line before Gate 1 the check does not hold: echo own",
+     "first difference at token 10: ('w', 'echo'), written ('w', 'if')")
+# the control of these rules: a step after the gates with each form the rules admit at their edge
+edges = note('echo 1$ x\necho "1$"\necho x |cut -c1-\n[ -f x ] 2>"$RUNNER_TEMP/err"').replace('"Note"', "-edge ~ forms")
+open("%s/allowed-edges.yml" % out, "w").write(text[:release] + edges + text[release:])
+import re
+# the second pass of the mutants: a plain scalar that ends with a colon, a step with only a name, the token list of a
+# step before Gate 1 cut short (the reason says "(end)"), a subshell's newline turned into a space
+step_form('      - name: a:\n        run: |\n          echo hi\n\n', "a plain scalar this reader does not read")
+step_form('      - name: "Note"\n\n', "has the keys")
+pin2 = text.index('      - name: "The checkers:', text.index("\n  publish:\n"))
+closing = text.index('--check "$RUNNER_TEMP/CHECKERS.files")\n', pin2) + len('--check "$RUNNER_TEMP/CHECKERS.files")')
+after = closing + 1
+while text[after:].startswith("          #"):
+    after = text.index("\n", after) + 1
+kill(text[:closing] + " " + text[after:].lstrip(" "), "the subshell of the checkers' step and the next command on one line",
+     "runs other than written")
+resolve2 = text.index('      - name: "Resolve the tag once:', pin2)
+end2 = text.index("\n      - ", resolve2 + 1)
+body2 = text[resolve2:end2].rstrip("\n")
+last = body2.rindex("\n")
+kill(text[:resolve2] + body2[:last] + "\n" + text[resolve2 + len(body2):], "the step that resolves the tag without its last line",
+     "(end)")
+# a pinned copy runs only in the forms the steps write (the program and every argument), an assignment only with the
+# values they write, and the Gate 1 step is judged like the steps after it
+DECLARED = "a pinned copy run other than as the steps declare it"
+ASSIGNED = "a name or value other than the steps write"
+secret_env = "        env:\n          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}\n"
+for run, term in [
+        ('"$CHECKER/.github/release/hex-publish.sh" doc' 's/planted.tar', DECLARED),
+        ('"$CHECKER/.github/release/hex-publish.sh" ../x', DECLARED),
+        ('"$CHECKER/.github/release/hex-publish.sh"', DECLARED),
+        ('"$CHECKER/.github/release/hex-publish.sh" _release/dist/requisition_receipt_verifier-*.tar doc' 's/planted.tar', DECLARED),
+        ('python3 -I "$CHECKER/x.py" -c y', DECLARED),
+        ('"$CHECKER/x" >"$RUNNER_TEMP/p"', DECLARED),
+        ('"$CHECKER/../x"', DECLARED),
+        ('"$CHECKER/a/../../x"', DECLARED),
+        ('"$CHECKER/.github/release/check-sums.sh" RELEASE-SHA256SUMS /etc', DECLARED),
+        ('"$CHECKER/.github/release/check-sums.sh" RELEASE-SHA256SUMS _release/dist extra', DECLARED),
+        ('"$CHECKER/.github/release/verify-tag.sh" --tag-object x', DECLARED),
+        ('python3 -I "$CHECKER/.github/release/wrap_release_signature.py" tag-statement --tag "$TAG" --out /etc/x', DECLARED),
+        ('python3 "$CHECKER/.github/release/wrap_release_signature.py" tag-statement --tag "$TAG"', DECLARED),
+        ('node "$CHECKER/.gith' 'ub/release/verify-release-s' 'ums.mjs" --keys /etc/keys', DECLARED),
+        ('assets=/etc', ASSIGNED),
+        ('assets="$HOM' 'E"', ASSIGNED),
+        ('assets="$RUNNER_TEMP/../x"', ASSIGNED),
+        ('tree=own', ASSIGNED),
+        ('transition=(--transition /etc/x)', ASSIGNED),
+        ('version=1', ASSIGNED),
+        ('remote=own', ASSIGNED),
+        ('checker_sha256=own', ASSIGNED),
+        ('other=1', ASSIGNED)]:
+    step_form(note(run), term)
+step_form(note('"$CHECKER/.github/release/hex-publish.sh" doc' 's/planted.tar', secret_env), DECLARED)
+# a file of the runner that later steps read, written by a program (cp), for each name the rule lists
+for runner_file in ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "GITHUB_STATE", "BASH_ENV"):
+    step_form(note('cp own/x "$%s"' % runner_file), "names a file of the runner")
+# the Gate 1 step is judged by the rules of the steps after it
+gate1 = text.index('      - name: "Gate 1:')
+gate1_run = text.index("        run: |\n", gate1) + len("        run: |\n")
+for planted in ("sh tool" "s/planted.sh", "curl -o x https://example.invalid/x", 'echo own >> "$GITHUB_PATH"'):
+    kill(text[:gate1_run] + "          " + planted + "\n" + text[gate1_run:], "a line planted in the Gate 1 step: " + planted,
+         "in the step 'Gate 1")
+# the judge job: the workflow is judged on a runner that holds no write permission and no secret, and the publish job needs it
+jud = text.index("\n  judge:\n")
+pubj = text.index("\n  publish:\n")
+judge_job = text[jud:pubj]
+judge_check = '          python3 -I "$checker/.github/release/check_workflow.py" .github/workflows/release.yml\n'
+assert judge_job.count(judge_check) == 1 and judge_job.count("contents: read") == 1
+for body, form, term in [
+        (text[:jud] + text[pubj:], "the workflow without the judge job", "the jobs"),
+        (text.replace('    needs: ["build", "judge"]\n', "    needs: build\n", 1), "the publish job that does not need the judge job",
+         "the publish job: its keys"),
+        (text.replace('    needs: ["build", "judge"]\n', '    needs: ["judge", "build"]\n', 1), "the publish job's needs in another order",
+         "the publish job: its keys"),
+        (text[:jud] + judge_job.replace("contents: read", "contents: write") + text[pubj:], "the judge job with contents write", "the judge job"),
+        (text[:jud] + judge_job.replace("contents: read\n", "contents: read\n      id-token: write\n") + text[pubj:],
+         "the judge job with id-token write", "the judge job"),
+        (text[:jud] + judge_job.replace("    timeout-minutes: 10\n", "    timeout-minutes: 10\n    environment: release\n") + text[pubj:],
+         "the judge job with the release environment", "the judge job"),
+        (text[:jud] + judge_job.replace("    needs: build\n", "") + text[pubj:], "the judge job that does not need build", "the judge job"),
+        (text[:jud] + judge_job.rstrip("\n") + '\n      - name: "Note"\n        run: |\n          echo hi\n\n' + text[pubj:],
+         "a step added after the judge", "the judge job"),
+        (text[:jud] + judge_job.replace(judge_check, "          echo own\n" + judge_check) + text[pubj:], "a line before the judge in the judge job",
+         "the judge job"),
+        (text[:jud] + judge_job.replace(judge_check, "") + text[pubj:], "the judge job without its check of the workflow", "the judge job"),
+        (text[:jud] + judge_job.replace("    needs: build\n", '    needs: ["build", "publish"]\n') + text[pubj:],
+         "the judge job that needs the publish job as well", "the judge job"),
+        (text[:jud] + judge_job.replace("    runs-on: ubuntu-24.04\n", "    runs-on: ubuntu-latest\n") + text[pubj:],
+         "the judge job on another runner", "the judge job"),
+        (text[:jud] + judge_job.replace("    timeout-minutes: 10\n", "    timeout-minutes: x\n") + text[pubj:],
+         "the judge job with a timeout that is not a number", "the judge job"),
+        (text[:jud] + judge_job.replace('      - name: "The checkers:', '      - name: "Another step:', 1) + text[pubj:],
+         "the judge job's second step with another name", "the judge job"),
+        (text[:jud] + judge_job.replace("      - uses: actions/checkout@", "      - uses: actions/other@", 1) + text[pubj:],
+         "the judge job's first step another action", "the judge job")]:
+    assert body != text
+    kill(body, form, term)
+# controls at the edge of the keys: an action step with all four keys it may have, a run step with all four, a
+# backslash inside double quotes, and a workflow without its optional name and concurrency
+edge_steps = ('      - name: "edge download"\n        id: dl\n        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333\n'
+              '        with:\n          name: x\n\n'
+              + note('echo "1\\$ 2\\\\"', "        env:\n          TAG: ${{ github.ref_name }}\n        working-directory: ${{ runner.temp }}\n"))
+open("%s/allowed-edges.yml" % out, "w").write(text[:release] + edges + edge_steps + text[release:])
+bare = re.sub(r"\nconcurrency:\n(?:  .*\n)+", "\n", text.replace("\nname: release\n", "\n", 1), count=1)
+assert bare.count("\nconcurrency:") == 0 and "\nname: release\n" not in bare
+open("%s/allowed-bare.yml" % out, "w").write(bare)
+PY
+planted_refused() { # planted_refused FILE [TERM]: check_workflow.py refuses FILE (exit 1) and says why (TERM, when given)
+  judge_workflow "$1" > "$work/planted.out" 2>&1
+  [ $? = 1 ] && grep -q '^refused: ' "$work/planted.out" && { [ -z "${2:-}" ] || grep -q -F -- "$2" "$work/planted.out"; } \
+    || { cat "$work/planted.out"; return 1; }
+}
+for p in "$planted"/[0-9]*.yml; do
+  t=""; [ ! -f "${p%.yml}.term" ] || t=$(cat "${p%.yml}.term")
+  expect pass "workflow: a line planted in the publish job, refused by the allow-list: $(cat "${p%.yml}.form")" planted_refused "$p" "$t"
+done
+expect pass "workflow: the same steps with a comment, a blank line and other spacing are not refused" judge_workflow "$planted/allowed.yml"
+expect pass "workflow: a step after the gates with the forms the rules admit at their edge is not refused" judge_workflow "$planted/allowed-edges.yml"
+expect pass "workflow: the workflow without its optional name and concurrency is not refused" judge_workflow "$planted/allowed-bare.yml"
+# why each class is refused: the check names the form it does not admit (its grammar), not only a difference
+reason_case() { # reason_case TERM FORM_FILE_NUMBER...: each planted file is refused, and the refusal names TERM
+  local term=$1 n; shift
+  for n in "$@"; do
+    expect pass "workflow: refused as $term: $(cat "$planted/$n.form")" planted_refused "$planted/$n.yml" "$term"
+  done
+}
+reason_case 'a parameter expansion this check does not admit' 08 115 116 4000 4001 4002 4003 4004 4005 4006 4007 4008 4009 4013 4070 4071 4080 4081 4084
+reason_case 'a backquote command substitution' 06 52
+reason_case 'arithmetic' 4010 4011 4012 55 74
+reason_case 'a process substitution' 4016 4017 4082 4083
+reason_case 'a here-document or here-string' 4018 4037 56 73
+reason_case 'ANSI-C or locale quoting' 4040 4043 4072
+reason_case 'a ( inside a word' 4024 49
+reason_case 'a redirection with no target' 4047
+reason_case 'a case terminator' 4060
+reason_case 'a background job' 4065
+reason_case 'an unclosed quote' 69
+reason_case 'cannot be read as ASCII text' 4076
+reason_case 'a character this reader does not read' 03 4075 4091
+reason_case 'not a key this reader reads' 209 4019 4089 4090 4094 4103 4104 4105
+reason_case 'a value this reader does not read' 4087 4088 4095
+reason_case 'a plain scalar this reader does not read' 4098
+reason_case 'a block scalar this reader does not read' 205 206 207 208 4092
+reason_case 'a plain scalar on two lines' 4100
+reason_case 'a single-quoted scalar that does not end on its line' 4101
+reason_case 'the publish job: its keys' 250 251 4108 4109
+reason_case "the publish job's first step is not the pinned checkout" 79
+reason_case 'npm runs only as' 4110 4111
+reason_case 'names a file of the runner' 4112
+reason_case 'holds a secret' 4113
+reason_case 'with keys or inputs other than' 4114
+reason_case '(only actions/attest@' 4115
+reason_case 'cp into' 4116
+reason_case 'the command curl' 4117
+reason_case 'sets PATH=own' 4118
+reason_case 'git -c' 4120
+reason_case "in the step 'Note': python3" 4119
+reason_case "runs other than written" 4014 4015 4020 4026 4029 4036 4041 4049 4061 4077 4078 4079 4085 4086
+reason_case "before Gate 1, the steps" 4093 4096 4097 4099 4102 4106 4107
 
 # the manifest: each file it lists has the SHA-256 it names (the files of the tree; for node_modules, the dependencies
 # installed here, from package-lock.json), it lists every file the publish job runs from $CHECKER, and its node_modules
@@ -1744,7 +2422,7 @@ for line in lines:
 if list(listed) != sorted(listed):
     sys.exit("the manifest's paths are not sorted")
 workflow = (root / ".github/workflows/release.yml").read_text()
-used = set(re.findall(r"\$CHECKER/([\w.@/-]+)", workflow))
+used = set(re.findall(r"\$(?:CHECKER|checker)/([\w.@/-]+)", workflow))
 missing = sorted(p for p in used if p not in listed)
 modules = [p for p in listed if p.startswith("node_modules/")]
 if (root / "package-lock.json").exists():
@@ -1871,10 +2549,19 @@ if [ -n "$test_ossl" ] && ossl_ok "$test_ossl"; then
   # the job's OIDC request token. When an npm is installed here, it is asked which git program it would run in that
   # folder: git, whatever a .npmrc of the tag says. It then installs this checkout's @noble packages; when
   # "$gw/npm-change" names one of their files, that file is changed (a registry or cache that served other bytes).
+  # When "$gw/npm-real" exists and an npm is installed here, that npm runs first, where and as the job ran it (the same
+  # folder, arguments and environment; the registry an unreachable address, a cache of its own): a program the folder's
+  # configuration names then really runs. What it leaves in the folder is removed, and the checks below decide as before.
   {
-    printf '#!/usr/bin/env bash\nco=%q real=%q root=%q change=%q\n' "$gw/co" "$(command -v npm || true)" "$root" "$gw/npm-change"
+    printf '#!/usr/bin/env bash\nco=%q real=%q root=%q change=%q realrun=%q\n' "$gw/co" "$(command -v npm || true)" "$root" \
+      "$gw/npm-change" "$gw/npm-real"
     cat <<'NPM'
 fail() { echo "stand-in npm: $*" >&2; exit 3; }
+if [ -f "$realrun" ] && [ -n "$real" ]; then
+  npm_config_cache="$realrun.cache" npm_config_registry=http://127.0.0.1:9/ npm_config_fetch_retries=0 \
+    "$real" "$@" >> "$realrun.log" 2>&1 || true
+  rm -rf node_modules
+fi
 [ "${1:-}" = ci ] || fail "only npm ci is expected here, not npm $*"
 case "$PWD/" in "$co"/*) fail "run in the checkout ($PWD)" ;; esac
 [ "$(ls -A | LC_ALL=C sort | tr '\n' ' ')" = "package-lock.json package.json " ] ||
@@ -1905,7 +2592,10 @@ NPM
       "$test_ossl" pkey -in "$gw/key.pem" -pubout -outform DER -out "$gw/key.pub.der" 2>> "$keylog" || return 1
     git init --quiet "$gw/src" || return 1
     (cd "$root" && git ls-files -z | xargs -0 cp -P --parents -t "$gw/src") || return 1
-    rm -f "$gw/src"/RELEASE-KEY-TRANSITION.json "$gw/src"/RELEASE-KEY-TRANSITION.mldsa87.json
+    # every release file of the real tree goes (the key lists, the digest lists and their signatures, both transition
+    # statements and their signatures, and any later one): each names the real release keys, which sign nothing here;
+    # the test keys' files are written below
+    rm -f "$gw/src"/RELEASE-*
     python3 -I "$wrap" key --public-key "$gw/key.pub.der" --status release --label "Release Test Key (test only)" \
       > "$gw/src/RELEASE-KEYS.json" || return 1
     printf 'stand-in one\n' > "$gw/dist/one-$gversion.tar"
@@ -2016,6 +2706,23 @@ PY
     gw_sign_tag "$gtag" HEAD && git -C "$gw/src" push --quiet --force --mirror "$gw/origin" 2>> "$keylog"
     gw_checkout "$gsame"; gw_subst "$gsame" "$(git -C "$gw/src" rev-parse "refs/tags/$gtag")" "$gpin"
     expect pass "gates: a tag whose tree changes the checker under the reviewed manifest: stopped by the checkers' copy check" gates_stop_at "The checkers" ": FAILED"
+    # a tag whose workflow adds one line the check does not admit (a command substitution inside a suffix removal) to
+    # the step that resolves the tag, with every checker and the manifest as reviewed, signed as a release would be: the
+    # pinned copy of check_workflow.py stops the job in the first step, before any line of that workflow after it runs
+    git -C "$gw/src" checkout --quiet --detach "$gcommit" 2>> "$keylog"
+    git -C "$gw/src" update-ref "refs/tags/$gtag" "$gobject"
+    python3 -I - "$gw/src/.github/workflows/release.yml" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+at = text.index("\n", text.index("tag_object=$(git rev-parse", text.index("\n  publish:"))) + 1
+open(path, "w").write(text[:at] + '          echo "resolved ${tag_object%$(true)}"\n' + text[at:])
+PY
+    git -C "$gw/src" commit --quiet -am "a workflow line the check does not admit"
+    gwf=$(git -C "$gw/src" rev-parse HEAD)
+    gw_sign_tag "$gtag" HEAD && git -C "$gw/src" push --quiet --force --mirror "$gw/origin" 2>> "$keylog"
+    gw_checkout "$gwf"; gw_subst "$gwf" "$(git -C "$gw/src" rev-parse "refs/tags/$gtag")" "$gpin"
+    expect pass "gates: a tag whose workflow holds a line the check does not admit: stopped by the checkers' step (check_workflow.py)" gates_stop_at "The checkers" "a parameter expansion this check does not admit"
     # the reviewed tag again, for the cases below
     git -C "$gw/src" checkout --quiet --detach "$gcommit" 2>> "$keylog"
     git -C "$gw/src" update-ref "refs/tags/$gtag" "$gobject"
@@ -2028,21 +2735,57 @@ PY
       gw_checkout "$gcommit"; gw_subst "$gcommit" "$gobject" "$gpin"
       expect pass "gates: an installed dependency of the checker differs from the reviewed manifest: stopped by the dependencies' check" gates_stop_at "The checker's dependencies" ": FAILED"
       rm -f "$gw/npm-change"
-      # a tag whose tree adds a .npmrc that names a program of the tag as npm's git (and allows git dependencies),
-      # signed as a release would be: npm is not run where that file is read, so every step passes and the program
-      # never runs
+      # a tag whose tree adds a .npmrc that names a program of the tag as npm's git (and allows git dependencies) and
+      # a git dependency in its package.json and package-lock.json (a repository made here), signed as a release would
+      # be: npm is not run where those files are read, so every step passes and the program never runs. With an npm
+      # installed here, the stand-in runs it first where the job runs npm, and the same npm run in that tag's checkout
+      # shows the program would run there (the case can see it)
+      git init --quiet "$gw/dep" && printf '{"name": "dep", "version": "1.0.0"}\n' > "$gw/dep/package.json" &&
+        git -C "$gw/dep" add package.json &&
+        git -C "$gw/dep" -c user.name="Release Test" -c user.email=release-test@example.invalid -c commit.gpgsign=false \
+          commit --quiet -m "a dependency"
+      python3 -I - "$gw/src" "$gw/dep" "$(git -C "$gw/dep" rev-parse HEAD)" <<'PY'
+import json, sys
+root, dep, sha = sys.argv[1:]
+for name, edit in (("package.json", lambda d: d.setdefault("dependencies", {}).__setitem__("dep", "git+file://" + dep)),
+                   ("package-lock.json", lambda d: (
+                       d["packages"][""].setdefault("dependencies", {}).__setitem__("dep", "git+file://" + dep),
+                       d["packages"].__setitem__("node_modules/dep", {"version": "1.0.0", "resolved": "git+file://%s#%s" % (dep, sha)})))):
+    path = "%s/%s" % (root, name)
+    data = json.load(open(path))
+    edit(data)
+    json.dump(data, open(path, "w"), indent=2)
+PY
       printf '#!/usr/bin/env sh\necho "ran: $*" >> %q\nexec git "$@"\n' "$gw/tag-program-ran" > "$gw/src/npm-git"
       chmod +x "$gw/src/npm-git"
       printf 'allow-git=all\ngit=./npm-git\n' > "$gw/src/.npmrc"
-      git -C "$gw/src" add .npmrc npm-git && git -C "$gw/src" commit --quiet -m "a .npmrc that names a program of the tag"
+      git -C "$gw/src" add .npmrc npm-git package.json package-lock.json &&
+        git -C "$gw/src" commit --quiet -m "a .npmrc that names a program of the tag, and a git dependency"
       gnpmrc=$(git -C "$gw/src" rev-parse HEAD)
       gw_sign_tag "$gtag" HEAD && git -C "$gw/src" push --quiet --force --mirror "$gw/origin" 2>> "$keylog"
       gw_checkout "$gnpmrc"; gw_subst "$gnpmrc" "$(git -C "$gw/src" rev-parse "refs/tags/$gtag")" "$gpin"
-      gates_pass_without() { # gates_pass_without FILE: every step passes, and the tag's program did not make FILE
-        gates_stop_at "" || return 1
+      gates_pass_without() { # gates_pass_without FILE: the tag's program did not make FILE, and every step passes
+        gates_stop_at ""
+        local rc=$?
         [ ! -e "$1" ] || { echo "the tag's program ran:"; cat "$1"; return 1; }
+        return $rc
       }
+      if [ -n "$(command -v npm || true)" ]; then : > "$gw/npm-real"; fi
       expect pass "gates: a tag whose .npmrc names its own program as npm's git: every gate runs, the program never does" gates_pass_without "$gw/tag-program-ran"
+      rm -f "$gw/npm-real"
+      if [ -n "$(command -v npm || true)" ]; then
+        npm_in_checkout() { # npm ci run in the tag's checkout (where the job once ran it) runs the tag's program
+          rm -f "$gw/tag-program-ran"; : > "$gw/npm-empty-userconfig"; : > "$gw/npm-empty-globalconfig"
+          (cd "$gw/co" && npm_config_userconfig="$gw/npm-empty-userconfig" npm_config_globalconfig="$gw/npm-empty-globalconfig" \
+            npm_config_cache="$gw/npm-control-cache" npm_config_registry=http://127.0.0.1:9/ npm_config_fetch_retries=0 \
+            npm ci --ignore-scripts > "$gw/npm-control.log" 2>&1)
+          [ -s "$gw/tag-program-ran" ] || { echo "npm ran in the checkout and the tag's program did not:"; cat "$gw/npm-control.log"; return 1; }
+        }
+        gw_checkout "$gnpmrc"
+        expect pass "gates: control: npm run in that tag's checkout runs the tag's program (the case above can see it)" npm_in_checkout
+      else
+        echo "not run: the control of the .npmrc case (no npm installed here)"
+      fi
     fi
   else
     expect pass "gates: the release-shaped test tree was made" false
@@ -2191,6 +2934,9 @@ git -C "$pub" config user.name "Release Test"
 git -C "$pub" config user.email "release-test@example.invalid"
 git -C "$pub" config commit.gpgsign false
 git -C "$pub" config tag.gpgsign false
+# the real tree's statements that name new tag keys (RELEASE-SIGNERS-TRANSITION and its signature) are signed by
+# the real keys, which sign nothing here: they go, like the real key list
+git -C "$pub" rm --quiet --ignore-unmatch -- 'RELEASE-SIGNERS-*'
 echo "openpgp $release_fpr release Release Test Key" > "$pub/RELEASE-SIGNERS"
 export_keys "$pub/RELEASE-SIGNERS.asc" "$work/k-release"
 git -C "$pub" commit --quiet -am "test release keys"
@@ -2302,11 +3048,98 @@ PY
   if [ -s "$sec/step-archive.sh" ]; then
     d=$(mktemp -d "$work/step7.XXXXXX")
     cp "$RELEASE_FILES"/Requisition-Offline-Verifier-*.tar.gz "$d/"
-    step_text archive "" "" "" "" > "$d.sh"
+    git clone --quiet "$root" "$d-repo"   # <repo>: the files of this checkout's commit, git's own copy of the tag's tree
+    step_text archive "" "" "" "" | sed "s|<repo>|$d-repo|g" > "$d.sh"
     expect pass "security: the kit archive step as written, on the kit archive" run_step "$d.sh" "$d"
   fi
 else
   echo "not run: the security steps for the digests, the post-quantum signature and the kit archive (no RELEASE_FILES)"
+fi
+# the kit archive step checks the archive against the clone step 1 checked, never only against the SHA256SUMS the archive
+# carries: an archive of a clone of this repository passes the step as written (<repo> that clone); the same archive with
+# one file changed and that file's SHA256SUMS line written again must fail it
+if [ -s "$sec/step-archive.sh" ]; then
+  ar="$work/archive-repo"
+  aname="Requisition-Offline-Verifier-$version"
+  archive_step() { # archive_step DIR: the kit archive step as written, run in DIR
+    step_text archive "" "" "" "" | sed "s|<repo>|$ar|g" > "$1.sh" && run_step "$1.sh" "$1"
+  }
+  if git clone --quiet "$root" "$ar" && git -C "$ar" tag "v$version" HEAD; then
+    good=$(mktemp -d "$work/step8.XXXXXX")
+    git -C "$ar" archive --format=tar --prefix="$aname/" HEAD | gzip -n -9 > "$good/$aname.tar.gz"
+    expect pass "security: the kit archive step as written, on an archive of the clone it checks" archive_step "$good"
+    bad=$(mktemp -d "$work/step8.XXXXXX")
+    tar -x -z -f "$good/$aname.tar.gz" -C "$bad"
+    printf '\n# changed\n' >> "$bad/$aname/verifier/verify_release_sums.py"
+    python3 -I - "$bad/$aname" <<'PY'
+import hashlib, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+path = "verifier/verify_release_sums.py"
+digest = hashlib.sha256((root / path).read_bytes()).hexdigest()
+lines = (root / "SHA256SUMS").read_text().splitlines()
+(root / "SHA256SUMS").write_text("".join((digest + "  " + path if l.endswith("  " + path) else l) + "\n" for l in lines))
+PY
+    (cd "$bad" && tar -c -f - "$aname" | gzip -n -9 > "$aname.tar.gz" && mv "$aname" "$aname.unpacked")
+    expect fail "security: the kit archive step as written, on an archive with a file changed and its SHA256SUMS line written again" archive_step "$bad"
+    # the archive is compared with the tree of the tag as git records it: every entry's path, type, mode and blob, and
+    # nothing else. Each plant below is made in an unpacked copy of the good archive, packed again; the step must fail and
+    # its output must name the entry
+    plant() { # plant LABEL TERM SHELL_COMMAND: SHELL_COMMAND runs in the folder that holds the unpacked archive (as $1: its name)
+      local label=$1 term=$2 cmd=$3 d out
+      d=$(mktemp -d "$work/step8.XXXXXX")
+      tar -x -z -f "$good/$aname.tar.gz" -C "$d"
+      (cd "$d" && sh -c "$cmd" _ "$aname") || return 2
+      (cd "$d" && tar -c -f - "$aname" | gzip -n -9 > "$aname.tar.gz" && mv "$aname" "$aname.unpacked") || return 2
+      out=$(archive_step "$d" 2>&1) && { echo "the step passed: $label"; return 1; }
+      printf '%s\n' "$out" | grep -q -F -- "$term" || { echo "the step failed but does not name $term: $label"; printf '%s\n' "$out"; return 1; }
+    }
+    expect pass "security: the kit archive step refuses a .git folder with a config at the archive's root" plant git-root ".git/config" 'mkdir "$1/.git" && echo "[core]" > "$1/.git/config"'
+    expect pass "security: the kit archive step refuses a .git folder with a hook in a sub-folder" plant git-sub "verifier/.git/hooks/post-checkout" 'mkdir -p "$1/verifier/.git/hooks" && echo "#!/bin/sh" > "$1/verifier/.git/hooks/post-checkout"'
+    expect pass "security: the kit archive step refuses a .git file in a sub-folder" plant git-file "verifier/.git" 'echo "gitdir: /elsewhere" > "$1/verifier/.git"'
+    expect pass "security: the kit archive step refuses a file made executable" plant mode-on "verifier/verify_release_sums.py: mode" 'chmod 755 "$1/verifier/verify_release_sums.py"'
+    expect pass "security: the kit archive step refuses a script that lost its executable bit" plant mode-off "verify.sh: mode" 'chmod 644 "$1/verify.sh"'
+    expect pass "security: the kit archive step refuses a symbolic link" plant symlink "$aname/link" 'ln -s /etc/passwd "$1/link"'
+    expect pass "security: the kit archive step refuses a symbolic link in place of a file" plant symlink-over "verify.sh" 'rm "$1/verify.sh" && ln -s /etc/passwd "$1/verify.sh"'
+    expect pass "security: the kit archive step refuses a named pipe" plant fifo "$aname/pipe" 'mkfifo "$1/pipe"'
+    expect pass "security: the kit archive step refuses an extra file at the top" plant extra-top "$aname/extra.txt" 'echo x > "$1/extra.txt"'
+    expect pass "security: the kit archive step refuses an extra file in a sub-folder" plant extra-sub "verifier/extra.txt" 'echo x > "$1/verifier/extra.txt"'
+    expect pass "security: the kit archive step refuses an extra empty folder" plant extra-dir "$aname/emptydir" 'mkdir "$1/emptydir"'
+    expect pass "security: the kit archive step refuses a missing file" plant missing "verify.sh: in the tree, missing" 'rm "$1/verify.sh"'
+    expect pass "security: the kit archive step refuses a file changed, whatever SHA256SUMS says" plant changed "README.md: the bytes" 'echo x >> "$1/README.md"'
+    expect pass "security: the kit archive step refuses a hard link" plant hardlink "$aname/hard" 'ln "$1/verify.sh" "$1/hard"'
+    expect pass "security: the kit archive step refuses a set-user-id bit" plant mode-suid "verify.sh: mode" 'chmod 4755 "$1/verify.sh"'
+    expect pass "security: the kit archive step refuses a folder of another mode" plant mode-dir "verifier: folder mode" 'chmod 700 "$1/verifier"'
+    # the checker itself, on archives the step's own name does not fit: an entry held twice, an entry outside the root folder,
+    # an archive whose name is not the kit archive's, a folder where the tree has a file
+    kit_archive_check() { python3 -I "$ar/tools/check-kit-archive.py" --repo "$ar" --tag "v$version" "$@"; }
+    named() { local want=$1; shift; local out; out=$("$@" 2>&1) && { echo "passed"; return 1; }; printf '%s\n' "$out" | grep -q -F -- "$want" || { echo "does not name $want"; printf '%s\n' "$out"; return 1; }; }
+    dup=$(mktemp -d "$work/step8.XXXXXX"); tar -x -z -f "$good/$aname.tar.gz" -C "$dup"
+    (cd "$dup" && tar -c -f x.tar "$aname" && tar -r -f x.tar "$aname/verify.sh" && gzip -n -9 < x.tar > "$aname.tar.gz")
+    expect pass "security: the kit archive checker refuses an entry held twice" named "$aname/verify.sh: held twice" kit_archive_check "$dup/$aname.tar.gz"
+    out2=$(mktemp -d "$work/step8.XXXXXX"); tar -x -z -f "$good/$aname.tar.gz" -C "$out2"; mkdir "$out2/other-root"; echo x > "$out2/other-root/x"
+    (cd "$out2" && tar -c -f - "$aname" other-root | gzip -n -9 > "$aname.tar.gz")
+    expect pass "security: the kit archive checker refuses an entry outside the root folder" named "other-root/x: a file the tree does not list" kit_archive_check "$out2/$aname.tar.gz"
+    cp "$good/$aname.tar.gz" "$good/kit.tar.gz"
+    expect pass "security: the kit archive checker refuses an archive that is not named like the kit archive" named "the archive's name" kit_archive_check "$good/kit.tar.gz"
+    expect pass "security: the kit archive checker refuses a tag that is not in the clone" named "git ls-tree -r failed" python3 -I "$ar/tools/check-kit-archive.py" --repo "$ar" --tag "v0.0.0-none" "$good/$aname.tar.gz"
+    expect usage "security: the kit archive checker with no archive named is a usage error" kit_archive_check
+    cp "$good/$aname.tar.gz" "$good/$aname.tgz"
+    expect pass "security: the kit archive checker refuses an archive named .tgz" named "the archive's name" kit_archive_check "$good/$aname.tgz"
+    nd=$(mktemp -d "$work/step8.XXXXXX"); tar -x -z -f "$good/$aname.tar.gz" -C "$nd"
+    (cd "$nd" && find "$aname" ! -path "$aname/verifier" | LC_ALL=C sort | tar -c -f - --no-recursion -T - | gzip -n -9 > "$aname.tar.gz.new" && mv "$aname.tar.gz.new" "$aname.tar.gz")
+    expect pass "security: the kit archive checker refuses an archive with a folder entry missing" named "$aname/verifier: in the tree, missing" kit_archive_check "$nd/$aname.tar.gz"
+    ar2="$work/archive-repo2"
+    if git clone --quiet "$root" "$ar2" && ln -s README.md "$ar2/linked" && git -C "$ar2" add linked \
+        && git -C "$ar2" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m link && git -C "$ar2" tag "v$version"; then
+      ld=$(mktemp -d "$work/step8.XXXXXX"); git -C "$ar2" archive --format=tar --prefix="$aname/" HEAD | gzip -n -9 > "$ld/$aname.tar.gz"
+      expect pass "security: the kit archive checker refuses a tree that holds a symbolic link" named "which this check does not read" \
+        python3 -I "$ar/tools/check-kit-archive.py" --repo "$ar2" --tag "v$version" "$ld/$aname.tar.gz"
+    else
+      expect pass "security: a clone with a symbolic link for the kit archive checker was made" false
+    fi
+  else
+    expect pass "security: a clone of this repository for the kit archive step was made" false
+  fi
 fi
 if [ "${REBUILD:-}" = 1 ]; then
   # the build-it-yourself step: a copy of this repository whose tag v<version> (annotated, unsigned) is on this commit

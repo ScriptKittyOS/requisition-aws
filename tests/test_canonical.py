@@ -324,3 +324,198 @@ def test_schema_with_an_unported_facet_is_refused_at_construction():
 def test_seed_file_schema_matches_the_test_copy():
     rows = json.loads(SEED.read_text())["act_types"]
     assert rows[0]["registration"]["display_schema"] == SEED_SCHEMA
+
+
+# --- the secret scan is linear in the length of a string -----------------------------------------
+
+
+def _grows_linearly(make, call, small=20000):
+    """``call(make(n))`` must not cost time quadratic in ``n``: four times the length may cost about four times the
+    time (a quadratic step costs sixteen times); the bound is a ratio, so a loaded machine does not flake it."""
+    import time
+
+    def best(n):
+        text = make(n)
+        times = []
+        for _ in range(2):
+            started = time.perf_counter()
+            call(text)
+            times.append(time.perf_counter() - started)
+        return min(times)
+
+    t_small, t_big = best(small), best(small * 4)
+    assert t_big < 8 * t_small + 0.1, (small, t_small, t_big)
+
+
+GROWTH_INPUTS = {
+    "a-run then secret": lambda n: "a-" * (n // 2) + "secret.",
+    "dashes then secret": lambda n: "-" * n + "secret.",
+    "secret-run": lambda n: "secret-" * (n // 7),
+    "token-run": lambda n: "token-" * (n // 6),
+    "Secret-run": lambda n: "Secret-" * (n // 7),
+    "SECRET-run": lambda n: "SECRET-" * (n // 7),
+    "secret_run": lambda n: "secret_" * (n // 7),
+    "a-run": lambda n: "a-" * (n // 2),
+    "dashes": lambda n: "-" * n,
+    "dashes then x": lambda n: "-" * n + "x",
+    "sk- run": lambda n: "sk-" * (n // 3),
+    "ya29. run": lambda n: "ya29." * (n // 5),
+    "xoxb- run": lambda n: "xoxb-" * (n // 5),
+    "scheme separators": lambda n: "x://" * (n // 4),
+    "scheme and user": lambda n: "a://a:" * (n // 6),
+    "scheme and a long user": lambda n: "http://" + "a" * n,
+    "scheme and a long password": lambda n: "http://u:" + "p" * n,
+    "key begins": lambda n: "-----BEGIN RSA KEY-----" * (n // 23),
+    "one key begin, long tail": lambda n: "-----BEGIN RSA KEY-----" + "x" * n,
+    "bearer and spaces": lambda n: "Bearer" + " " * n,
+    "cookie and spaces": lambda n: "cookie" + " " * n,
+    "cookie quotes": lambda n: 'cookie="' * (n // 8),
+    "token assignments": lambda n: "token= " * (n // 7),
+    "token and spaces": lambda n: "token" + " " * n,
+    "token and escapes": lambda n: 'token="' + "\\a" * (n // 2),
+    "legacy assignments": lambda n: "token=" * (n // 6),
+    "a key that does not fit its run": lambda n: "credentialsx=" * (n // 13),
+    "a key no start of which is allowed": lambda n: "/token:" * (n // 7),
+    "short runs then a long value": lambda n: "x:" * (n // 2),
+    "an unclosed quote": lambda n: 'token="\\' * (n // 8),
+    "a long prefix then secret": lambda n: "a" * n + "secret.",
+}
+
+
+@pytest.mark.parametrize("name", sorted(GROWTH_INPUTS))
+def test_the_redactor_costs_time_linear_in_the_length_of_its_input(name):
+    """Every step of ``redact_text``: a string built to make a step retry its start at every position."""
+    _grows_linearly(GROWTH_INPUTS[name], canonical.redact_text)
+
+
+@pytest.mark.parametrize("name", ["dashes", "a-run", "dashes then x", "token-run"])
+def test_secret_scan_of_a_long_run_is_linear(name):
+    """A run of key-class characters with no key word used to cost time quadratic in its length."""
+    _grows_linearly(GROWTH_INPUTS[name], lambda text: canonical.check_arguments({"reason": text}))
+
+
+@pytest.mark.parametrize("tail", ["token=abc", " secret", " SECRET"])
+def test_secret_scan_of_a_long_run_holding_a_key_word_is_refused_linearly(tail):
+    def refuse(text):
+        with pytest.raises(IntakeRefusal) as err:
+            canonical.check_arguments({"reason": text})
+        assert err.value.code == "display_value_redactable"
+
+    _grows_linearly(lambda n: "-" * n + tail, refuse, small=50000)
+
+
+def test_secret_scan_keeps_its_answer_for_a_key_with_a_long_prefix():
+    prefix = "x" * 80
+    assert canonical.redact_text(prefix + "token=abc") == prefix + "token=[REDACTED]"
+    assert canonical.redact_text("/" + "a-" * 40 + "secret: v") == "/" + "a-" * 40 + "secret: [REDACTED]"
+
+
+def test_linear_redactor_equals_the_pattern_it_replaces_on_generated_strings():
+    """Differential: ``_redact_assignments`` against the plain ``sub`` of the same pattern, on strings built from
+    the pieces a key, a separator and a value are made of (every piece may follow every other)."""
+    import itertools
+    import random
+
+    pieces = ["token", "secret", "Password", "api_key", "credentials", "credentials_value", "x", "-", "_", "a1",
+              "=", ":", ": ", " = ", "=>", '"', "'", ",", " ", "/", ":", "[REDACTED]", "Bearer ", "abc", ".", ")", "\n"]
+    rng = random.Random(20261213)
+    plain = canonical._SECRET_ASSIGNMENT
+    for _ in range(40000):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 14))).encode()
+        want = plain.sub(lambda m: m.group("key") + m.group("sep") + canonical._REDACTED, text)
+        assert canonical._redact_assignments(text) == want, text
+
+
+def test_the_url_userinfo_step_equals_the_pattern_it_replaces_on_generated_strings():
+    """Differential: ``_redact_url_userinfo`` against the plain ``sub`` of ``_URL_USERINFO``."""
+    import random
+
+    pieces = ["http", "x", "A", "a-", "-", ".", "+", "1", "_", "://", ":", "/", "//", "@", "u", "pw", " ", "\n", "secret",
+              "ftp://", "s3+x://", "user:pass@", "[REDACTED]", ":::", "@@"]
+    rng = random.Random(20261214)
+    for _ in range(60000):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 12))).encode()
+        want = canonical._URL_USERINFO.sub(lambda m: m.group(1) + b":[REDACTED]@", text)
+        assert canonical._redact_url_userinfo(text) == want, text
+
+
+def test_the_key_block_step_equals_the_pattern_it_replaces_on_generated_strings():
+    """Differential: ``_redact_key_blocks`` against the plain lazy pattern."""
+    import random
+    import re
+
+    plain = re.compile(
+        rb"-----BEGIN (RSA|OPENSSH|EC|PRIVATE) KEY-----.*?-----END (RSA|OPENSSH|EC|PRIVATE) KEY-----",
+        re.I | re.DOTALL,
+    )
+    pieces = ["-----BEGIN RSA KEY-----", "-----END RSA KEY-----", "-----begin ec key-----", "-----END PRIVATE KEY-----",
+              "-----BEGIN DSA KEY-----", "-----end ec key-----", "-----END", "-----", "x", "\n", " ", "BEGIN", "KEY"]
+    rng = random.Random(20261214)
+    for _ in range(60000):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 12))).encode()
+        assert canonical._redact_key_blocks(text) == plain.sub(canonical._REDACTED, text), text
+
+
+def test_a_begin_line_whose_end_shares_its_trailing_dashes_is_not_a_key_block():
+    """``-----END`` is searched for after the whole BEGIN line: the dashes that close the BEGIN line cannot open the END."""
+    text = "-----BEGIN RSA KEY-----END RSA KEY-----"
+    assert canonical.redact_text(text) == text
+    assert canonical._redact_key_blocks(text.encode()) == text.encode()
+    assert canonical.redact_text("-----BEGIN RSA KEY----------END RSA KEY-----") == "[REDACTED]"
+    assert canonical.redact_text("a-----BEGIN RSA KEY-----x-----END RSA KEY-----b") == "a[REDACTED]b"
+
+
+@pytest.mark.parametrize("length", [64, 65, 69, 70])
+def test_a_run_of_65_or_more_key_characters_holding_secret_is_redacted_whole(length):
+    """Requisition's pattern leaves a run that a ``.`` or ``/`` follows; this port redacts such a run when it has 65
+    or more characters (a tightening: more is redacted, never less). A run of 64 or fewer is answered as before."""
+    for run, word in (("a" * (length - 6) + "secret", "secret"), ("A" * (length - 6) + "SECRET", "SECRET"),
+                      ("aB" * ((length - 6) // 2) + "a" * ((length - 6) % 2) + "secret", "secret")):
+        assert len(run) == length
+        want = "[REDACTED].x" if length >= 65 else run + ".x"
+        assert canonical.redact_text(run + ".x") == want, (length, word)
+
+
+def test_a_long_run_holding_secret_is_redacted_in_either_case():
+    assert canonical.redact_text("A" * 70 + "SECRET") == "[REDACTED]"
+    assert canonical.redact_text("a" * 66 + "secret") == "[REDACTED]"
+    assert canonical.redact_text("A" * 70 + "secret.x") == "[REDACTED].x"
+
+
+@pytest.mark.parametrize("prefix", [33, 40, 64])
+def test_a_bare_secret_with_a_long_prefix_is_redacted(prefix):
+    assert canonical.redact_text("a" * prefix + "secret") == "[REDACTED]"
+    assert canonical.redact_text("A" * prefix + "SECRET") == "[REDACTED]"
+
+
+def test_a_long_run_followed_by_an_assignment_is_cut_at_its_last_dash_as_the_pattern_cuts_it():
+    """A key of 65 or more characters that holds ``secret`` and ends in a dash: Requisition's pattern redacts the key up
+    to its last dash (the value after it is redacted by the assignment step); the key is not left whole."""
+    key = "ab" * 40 + "secret-"
+    assert canonical.redact_text(key + ":v") == "[REDACTED]-:[REDACTED]"
+    assert canonical.redact_text("A" * 70 + "SECRET-x-" + ":v") == "[REDACTED]-:[REDACTED]"
+    assert canonical.redact_text("A" * 70 + "SECRET" + ":v") == "A" * 70 + "SECRET:[REDACTED]"
+
+
+def test_what_the_pattern_would_redact_is_not_left_in_the_output_on_generated_strings():
+    """Differential against Requisition's bare-secret pattern (unbounded prefix): after this port's redaction, that
+    pattern finds nothing left to redact, whatever the lengths of the runs (more may be redacted, never less)."""
+    import random
+    import re
+
+    old = re.compile(
+        rb"(?<![\w./])(?:[a-z0-9_\-]*secret[a-z0-9_\-]*|[A-Z0-9_\-]*SECRET[A-Z0-9_\-]*)"
+        rb"(?![\w./])(?!\"?\s*(?:=>|:=|[:=])\s*\"?\[REDACTED\])"
+    )
+    toks = ["secret", "SECRET", "Secret", "token", "password", "api_key", "=", ":", ": ", "=>", '"', " ", "a", "b", "A",
+            "Z", "0", "-", "_", ".", "/", "[REDACTED]", "x-", "-x", "cookie", "\n", ",", "ab" * 20, "AB" * 20, "a" * 30]
+    rng = random.Random(20261214)
+    for _ in range(60000):
+        text = "".join(rng.choice(toks) for _ in range(rng.randint(1, 14)))
+        out = canonical.redact_text(text)
+        assert old.sub(b"X", out.encode()) == out.encode(), (text, out)
+
+
+def test_a_long_key_holding_both_words_is_cut_at_the_last_dash_after_the_first_word():
+    key = "A" * 70 + "SECRET-" + "a" * 30 + "secret"
+    assert canonical.redact_text(key + ":v") == "[REDACTED]-" + "a" * 30 + "secret:[REDACTED]"

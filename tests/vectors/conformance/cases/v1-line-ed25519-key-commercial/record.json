@@ -1,11 +1,11 @@
 {
- "receipt_hash": "e87d4837b3a496049d9bca0951d02522ff2e3cbbc9da34c2e0c289d519e9537b9ad7279dfbb6a6d73b6da93fc4d14052",
+ "receipt_hash": "81e7692f7a14b7fa7b5d4694f8f20ef1dd03774e0deefc79fcfd38afc5e3f690fcb8de9deb83fc45363b5effd903a3fc",
  "signatures": [
   {
    "algorithm": "ed25519",
    "key_id": "corpus_v1_ed25519_1",
-   "signature": "ZZkgOJQUqBDB51q6QbcBTWUcO5B2Fxc1kYk6My/FmP5wHZPw34s++10Rtm8LrW8EnepGQyqxcKPZMtxUpKmWBQ=="
+   "signature": "22MaU8Qmrnet9uKcvuSoU4d/bcX0YQPo1Jow+NpVVHSnZRyEsuI2Sn4LZQ362WTmfJpq1xI3j3s399oZdUcAAA=="
   }
  ],
- "signed_payload": "{\"metadata\":{\"note\":\"a record of version 1 of the conformance corpus\"},\"occurred_at\":\"2026-11-20T12:00:00Z\",\"record_version\":1}"
+ "signed_payload": "{\"metadata\":{\"note\":\"a record of version 1 of the conformance corpus\"},\"occurred_at\":\"2026-11-20T12:00:00Z\",\"receipt_type\":\"conformance.record.v1\",\"record_version\":1}"
 }

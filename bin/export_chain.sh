@@ -6,9 +6,11 @@
 #   PGDATABASE=<db> [PGHOST= PGPORT= PGUSER=] bin/export_chain.sh 'requisition-lab:account:<id>' > export.csv
 #
 # Writes the stored rows of authority_lab_receipts for that one scope, ordered by sequence, as CSV with a
-# header: chain_scope,sequence,signature,key_id,signed_payload,receipt_hash,cosignature,cosignature_key_id
+# header: chain_scope,sequence,signature,key_id,signed_payload,receipt_hash,cosignature,cosignature_key_id,signatures
 # (the columns of Requisition's lab record table; signed_payload is the exact signed bytes, and
-# verify_chain.py reads every position from it, never from the lookup columns).
+# verify_chain.py reads every position from it, never from the lookup columns). signatures is a record of version 1's
+# signature lines as one JSON array (empty for a record of version 0, whose signature and key_id it carries instead);
+# the table keeps every row of the account, of either version, under the scope requisition-lab:account:<id>.
 #
 # Read only, three ways: the session default (PGOPTIONS default_transaction_read_only=on), an explicit
 # READ ONLY transaction, and one SELECT inside COPY ... TO STDOUT (client side; no server file, no
@@ -29,7 +31,8 @@ PGOPTIONS="${PGOPTIONS:-} -c default_transaction_read_only=on" \
 exec psql -X -q -v ON_ERROR_STOP=1 -v "scope=$scope" <<'SQL'
 BEGIN TRANSACTION READ ONLY;
 COPY (
-  SELECT chain_scope, sequence, signature, key_id, signed_payload, receipt_hash, cosignature, cosignature_key_id
+  SELECT chain_scope, sequence, signature, key_id, signed_payload, receipt_hash, cosignature, cosignature_key_id,
+         array_to_json(signatures)::text AS signatures
     FROM authority_lab_receipts
    WHERE chain_scope = :'scope'
    ORDER BY sequence

@@ -45,7 +45,7 @@ digests here, change the pinned constant in both loaders, and run the tests.
 | source | that file as published in receipt-verification r4 (HolyTrinity-Benchmark tag `receipt-verification-r4`; the file last changed 2026-09-20) |
 | **source file sha256** | **`6414bcb3f4a4a02c14a70ffe7e74dc6bb5b5725d6dc9f83ead38f5bd5286db8c`** (`verify_receipt.py`, whole file) |
 | source range sha256 | `ac18b516dc59325c88073df02bd538508179f02f94fd14d5d756cca67af7757c` (`sed -n '58,134p' verify_receipt.py \| sha256sum`) |
-| **file sha256** | **`cef4cb15f0f6f2b820c4cb06a3df6abd35352adcbaf26c93e836a928403a096e`** (this copy, pinned in `bin/verify_chain.py`) |
+| **file sha256** | **`cef4cb15f0f6f2b820c4cb06a3df6abd35352adcbaf26c93e836a928403a096e`** (this copy, `bin/vendor/ed25519_rfc8032.py`, pinned in `bin/verify_chain.py`) |
 | licence | Apache-2.0: this project's own code (its header names the licence and the copyright holder) |
 | what it does | `ed25519_verify(signature, message, public_key) -> bool`; verification only, no signing code |
 

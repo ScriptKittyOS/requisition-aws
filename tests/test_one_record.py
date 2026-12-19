@@ -145,6 +145,50 @@ def test_the_record_file_reader_a_bare_record_or_the_decision_form_by_the_same_r
         gate_mod.read_record_file(b'{"decision": {}, "decision": {}}')
 
 
+def test_the_record_file_reader_reads_the_record_forms_bin_verify_offline_reads(lab):
+    """One file, one answer: a record file is read here as bin/verify_offline.py reads it (envelope_of). A file that is a
+    four-field envelope is the record, whatever members that hold no record ride beside its fields; otherwise the record is the four-field
+    envelope under "decision" (POST /v1/execute), "statement" (GET /v1/sanction-requests/:id) or "record" (POST
+    /v1/outcome, and the record files the demo writes), and a member under one of those names that is not an envelope
+    holds no record. Two records in one file are not read (ValueError: usage), never one of them judged in silence."""
+    g, _, execute = lab("signed")
+    d = execute()
+    r, cos = d.decision, d.response["cosignature"]
+    read = lambda value: gate_mod.read_record_file(json.dumps(value).encode())
+    for name in ("decision", "statement", "record"):
+        assert read({name: r, "cosignature": cos}) == (r, cos), name
+        assert read({name: dict(r, cosignature=cos)}) == (dict(r, cosignature=cos), cos), name
+    # a member under a record's name that holds no envelope is no record, beside one that does
+    assert read({"decision": None, "statement": r, "cosignature": cos}) == (r, cos)
+    assert read({"record": "x", "decision": r, "cosignature": cos}) == (r, cos)
+    # the file is itself an envelope: the record, its other members displayed members (judged against the signed bytes)
+    for extra in ({"decision": None}, {"statement": None}, {"record": "x"}):
+        assert read(dict(r, **extra)) == (dict(r, **extra), None), extra
+    # a record that holds another record under one of the names is two records: not read (bin/verify_offline.py's
+    # record_in_file reads it the same way)
+    with pytest.raises(gate_mod.RecordFormAmbiguous):
+        read(dict(r, decision=dict(r)))
+    # two records in one file: not read, whichever two names, the same record twice included
+    for a, b in (("decision", "statement"), ("decision", "record"), ("statement", "record")):
+        with pytest.raises(ValueError):
+            read({a: r, b: r, "cosignature": cos})
+    # an ML-DSA-87 record's AgentReceipt form under "receipt" (which bin/verify_offline.py reads) beside a record is two
+    form = {k: r["key_id"] for k in ("chain_scope", "sequence", "receipt_type", "subject_type", "subject_id", "status",
+                                     "payload_hash", "previous_hash", "occurred_at", "metadata", "schema_version")}
+    with pytest.raises(ValueError):
+        read({"decision": r, "receipt": dict(form, signature="x", key_id="y")})
+    assert read({"decision": r, "receipt": dict(form, signature=7, key_id="y")}) == (r, None)
+    # a file of the envelope's shape whose receipt_hash is not text is the record (refused when checked), not searched;
+    # holding another record, it is two: not read
+    hashless = {k: v for k, v in r.items() if k != "receipt_hash"}
+    assert read(hashless) == (hashless, None)
+    with pytest.raises(gate_mod.RecordFormAmbiguous):
+        read(dict(hashless, decision=r))
+    # no envelope under any name: the record is not a four-field envelope (refused record_malformed when checked)
+    assert read({"decision": "x", "cosignature": cos})[0] == "x"
+    assert read({"statement": {"signature": "x"}})[0] == {"statement": {"signature": "x"}}
+
+
 def test_the_outcome_records_cosignature_is_read_by_the_one_rule(tmp_path, clock):
     """report_outcome: a co-signature inside the outcome record is its co-signature; beside it, the same one is one; a
     value that is not an envelope is none; one inside and a different one beside are two: not recorded."""
@@ -177,3 +221,103 @@ def test_the_outcome_records_cosignature_is_read_by_the_one_rule(tmp_path, clock
         assert len(g.outcome_records) == before
     finally:
         server.stop()
+
+
+def test_the_record_file_reader_counts_a_record_under_every_name_as_bin_verify_offline_does(lab):
+    """One file, one answer: each of decision, statement, record and receipt counts as a record when it holds a
+    four-field envelope or an AgentReceipt form (bin/verify_offline.py's RECORD_FORMS), so a file holding two is not
+    read here either (ValueError), whichever names hold them; an envelope under receipt counts but is not read (that
+    check reads a form there); a file that is itself an AgentReceipt form is the record (this library does not read
+    forms: refused when checked)."""
+    g, _, execute = lab("signed")
+    r = execute().decision
+    read = lambda value: gate_mod.read_record_file(json.dumps(value).encode())
+    form = dict({k: r["key_id"] for k in gate_mod.AGENT_RECEIPT_FIELDS}, signature="x", key_id="y")
+    # an envelope under receipt beside an envelope under another name: two records
+    for name in ("decision", "statement", "record"):
+        with pytest.raises(ValueError):
+            read({name: r, "receipt": dict(r)})
+    # an AgentReceipt form under decision, statement or record beside an envelope under another name: two records
+    for a in ("decision", "statement", "record"):
+        for b in ("decision", "statement", "record", "receipt"):
+            if a != b:
+                with pytest.raises(ValueError):
+                    read({a: form, b: r})
+    # an envelope alone under receipt is no record this reader reads (refused record_malformed when checked)
+    assert read({"receipt": r})[0] == {"receipt": r}
+    assert read({"decision": "x", "receipt": r})[0] == "x"
+    # a file that is itself an AgentReceipt form is the form; with an envelope beside its fields, it is two: not read
+    assert read(form)[0] == form
+    with pytest.raises(gate_mod.RecordFormAmbiguous):
+        read(dict(form, decision=r))
+
+
+def _generated_record_files():
+    """Every combination of the four names x eight values, a co-signature beside or not, and eleven top-level shapes
+    (12,299 files)."""
+    import itertools
+    fields = gate_mod.AGENT_RECEIPT_FIELDS
+
+    def env(tag):
+        return {"signature": "sig" + tag, "key_id": "k" + tag, "signed_payload": "p" + tag, "receipt_hash": "h" + tag}
+
+    def hashless(tag):
+        return {"signature": "sig" + tag, "key_id": "k" + tag, "signed_payload": "p" + tag}
+
+    def form(tag):
+        d = {k: (1 if k == "sequence" else ({} if k == "metadata" else k + tag)) for k in fields}
+        d.update(signature="sig" + tag, key_id="k" + tag)
+        return d
+
+    values = {"-": None, "E": env, "H": hashless, "F": form, "null": lambda t: None, "txt": lambda t: "x",
+              "part": lambda t: {"signature": "x"}, "{}": lambda t: {}}
+    names = ("decision", "statement", "record", "receipt")
+    for combo in itertools.product(values, repeat=4):
+        for cos in ("-", "C", "Cnull"):
+            f = {name: values[v](name[:3]) for name, v in zip(names, combo) if v != "-"}
+            if cos == "C":
+                f["cosignature"] = env("cos")
+            elif cos == "Cnull":
+                f["cosignature"] = None
+            yield f
+    yield from (env("top"), hashless("top"), form("top"), [env("x")], "x", dict(env("top"), decision=env("dec")),
+                dict(form("top"), decision=env("dec")), dict(env("top"), cosignature=env("cos")),
+                dict(hashless("top"), record=env("rec")),
+                {"decision": dict(env("dec"), cosignature=env("c1")), "cosignature": env("c2")},
+                {"decision": dict(env("dec"), cosignature=env("c1")), "cosignature": env("c1")})
+
+
+def test_the_record_file_reader_and_bin_verify_offline_judge_the_same_record_in_every_generated_file():
+    """One file, one answer, over 12,299 generated files: where bin/verify_offline.py judges a four-field envelope, this
+    reader gives the same envelope and co-signature; where that check refuses, this reader gives no envelope (refused
+    when checked, or ValueError). The one stated difference: an AgentReceipt form, which that check converts and this
+    library does not read, is given as the form itself."""
+    import importlib.util
+    import pathlib
+    path = pathlib.Path(__file__).resolve().parent.parent / "bin" / "verify_offline.py"
+    spec = importlib.util.spec_from_file_location("verify_offline_one_record", path)
+    v = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(v)
+    differ, count = [], 0
+    for f in _generated_record_files():
+        count += 1
+        data = json.dumps(f).encode()
+        try:
+            rec, cos = gate_mod.read_record_file(data)
+            mine = ("judge", rec, cos) if v._is_envelope(rec) else ("form", rec) if v._is_form(rec) else ("refuse",)
+        except ValueError:
+            mine = ("refuse",)
+        try:
+            e = v.envelope_of(v.loads_strict(data))
+            c = v.cosignature_of(v.loads_strict(data))
+            theirs = ("judge", e, None if c is v.NO_COSIGNATURE else c) if v._is_envelope(e) else ("refuse",)
+        except (v.Refused, ValueError):
+            theirs = ("refuse",)
+        if mine[0] == "form":
+            same = theirs == ("refuse",) or theirs[1] == v.envelope_from_form(mine[1])
+        else:
+            same = mine == theirs
+        if not same:
+            differ.append(f)
+    assert count == 12299
+    assert differ == [], "%d of %d files: %s" % (len(differ), count, json.dumps(differ[:3])[:600])

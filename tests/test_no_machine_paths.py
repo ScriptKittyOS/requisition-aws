@@ -42,6 +42,8 @@ WORKFLOW = re.compile("|".join([
     r"(?<![A-Za-z])[Rr][Ss]" + r"[Dd][Kk](?![A-Za-z])", r"R-" + r"SDK",
     # how the project speaks of merging a change and of a group of changes
     r"(?i:\blan" + r"d(?:ing|ed)\b)", r"(?i:\bser" + r"ies\b)",
+    # a numbered round of the work, a shape named after the one who reviewed it, a vector by the specification's own number
+    r"(?i:\bro" + r"und[- ][0-9]+\b)", r"(?i:review" + r"er's)", r"\bV-[0-9]+" + r"-[0-9]+\b",
 ]))
 # Text this repository does not author, so the workflow census does not read it (each with its reason):
 WORKFLOW_EXEMPT = {
@@ -50,6 +52,7 @@ WORKFLOW_EXEMPT = {
     "tests/fixtures/requisition/bench/holytrinity-v2/verifier/verify_receipt.py": "a byte copy of Requisition's file "
                                                                                   "(its PROVENANCE.md)",
     "tests/fixtures/verify_receipt_r4/verify_receipt.py": "a byte copy of Requisition's file (its PROVENANCE.md)",
+    "tests/fixtures/kit-verifier/lab-verify": "a byte copy of the offline verifier kit's file (its PROVENANCE.md)",
 }
 # The real lab records (tests/fixtures/real_lab_chain/) are read like any other file: the one internal reference they
 # hold is the signed label below, inside their signed bytes.
@@ -63,6 +66,16 @@ SIGNED_LABELS = ["one-person (G" + "-301)"]
 # Anywhere else its reference number is reported like any other: in prose, or quoted with other words.
 SIGNED_LABEL_QUOTED = re.compile("|".join('(?<=")%s(?=\\\\?")|(?<=`)%s(?=`)' % (re.escape(label), re.escape(label))
                                           for label in SIGNED_LABELS))
+# What the workflow census does not read in a line: the signed label quoted whole (above), and the value of a member
+# "signature" or "public_key" (as JSON writes it, or inside signed bytes with each mark escaped) of base64 characters
+# alone, 64 or more of them: a signature or a key, random bytes, in which a workflow word occurs by chance. It goes by
+# the member that holds random bytes, never by the value's characters alone: a value of the same characters under any
+# other member (a path, a label, an id) is read, and so is a value with any other character, or a shorter one.
+RANDOM_MEMBERS = ("signature", "public_key")
+BASE64_VALUE = "(?:%s)[A-Za-z0-9+/]{64,}={0,2}(?=\\\\?\")" % "|".join(
+    lookbehind for name in RANDOM_MEMBERS for sep in (": ", ":")
+    for lookbehind in ('(?<="%s"%s")' % (name, sep), '(?<=\\\\"%s\\\\"%s\\\\")' % (name, sep)))
+WORKFLOW_DROP = re.compile(SIGNED_LABEL_QUOTED.pattern + "|" + BASE64_VALUE)
 
 
 # A commit id, in any tracked text file (prose, code comments, docstrings, data) or in a file or folder name. This
@@ -96,6 +109,9 @@ PUBLIC_COMMITS = {
     "e1079c19": "this repository's public tag v0.3.0: the commit it names (VERSIONS)",
     "3513915e": "this repository's public tag v0.3.0: the tag object (VERSIONS)",
     "81c328a2": "this repository's public tag v0.3.0: the tree of its commit (VERSIONS)",
+    "c9b00387": "this repository's public tag v0.4.0: the commit it names (VERSIONS)",
+    "afb85a87": "this repository's public tag v0.4.0: the tag object (VERSIONS)",
+    "85da8756": "this repository's public tag v0.4.0: the tree of its commit (VERSIONS)",
 }
 # the token right after one of these is named as what it is (a tree id of requisition_aws/, or a digest)
 NAMED_NOT_A_COMMIT = re.compile(r"(?:requisition_aws tree: `|\"requisition_aws_tree\": \"|(?i:sha-?256:? ))$")
@@ -224,7 +240,7 @@ def test_no_tracked_file_names_a_private_working_folder():
 
 
 def test_no_tracked_file_speaks_the_internal_workflow():
-    hits = _tracked_lines_matching(WORKFLOW, exempt=_workflow_exempt, drop=SIGNED_LABEL_QUOTED)
+    hits = _tracked_lines_matching(WORKFLOW, exempt=_workflow_exempt, drop=WORKFLOW_DROP)
     assert hits == [], "tracked files with internal workflow wording: %s" % hits
 
 
@@ -256,12 +272,13 @@ def test_the_release_tag_test_ids_are_derived_and_only_they_are_kept():
 
 def test_the_census_finds_a_lane_label_and_a_commit_id():
     for line in ["la" + "ne2b", "--la" + "ne1b", "LA" + "NE3_KEYS", "La" + "ne 2a", "la" + "ne_4", "def test_with_la" + "ne1b():",
-                 "rs" + "dk-1-2", "R-" + "SDK", "refused in this lan" + "ding"]:
+                 "rs" + "dk-1-2", "R-" + "SDK", "refused in this lan" + "ding", "(added 2026-12-03, ro" + "und 2)",
+                 "Ro" + "und 3: the raw form", "The ro" + "und-2 review: the forms", "(the ro" + "und-3 case)", "The review" + "er's shape", "vectors V-8" + "-72 to V-8" + "-92"]:
         assert WORKFLOW.search(line), line
     for line in ["at commit `" + FAKE_8 + "`", "requisition " + FAKE_40 + " here", "# router:121 at " + FAKE_8,
                  "(as at " + FAKE_7 + ")", "# from requisition-" + FAKE_8, "the code at " + FAKE_16]:
         assert _commit_ids_in("planted.py", line), line
-    for line in ["planes 2", "the lanes", "plane3", "a sha256 " + FAKE_SHA256, "tests/fixtures/verify_receipt_" + "r4/",
+    for line in ["planes 2", "the lanes", "plane3", "around 2 of them", "the reviewer approves", "ML-DSA-87", "a sha256 " + FAKE_SHA256, "tests/fixtures/verify_receipt_" + "r4/",
                  "abcdefab", "12345678", "base64 +" + FAKE_8 + "+x", "account:" + "8979b" + "ed4-1111-2222-3333-44445555aaaa",
                  '"mcp-session-' + FAKE_8 + '"', '"nonce": "' + FAKE_16 + '"',
                  "created at " + "8979b" + "ed4-1111-2222-3333-44445555aaaa"]:
@@ -336,6 +353,8 @@ PUBLIC_ELIXIR_FILES = {
 # FAILS (test_the_private_tree_exemptions_are_exact), so an entry cannot outlive its reason.
 PRIVATE_TREE_EXEMPT = {
     "tests/fixtures/requisition/bin/lab-verify": "a byte copy of Requisition's file (its PROVENANCE.md lists the sha256)",
+    "tests/fixtures/kit-verifier/lab-verify": "a byte copy of the offline verifier kit's file (its PROVENANCE.md lists the "
+                                              "sha256)",
     "tests/vectors/key_rule_vectors.v1.json": "a byte copy of Requisition's vector file (tests/test_key_rule.py pins "
                                               "the sha256)",
 }
@@ -386,6 +405,13 @@ KEPT_PATHS = {
     "tes" + "t/vecto" + "rs/python/intake.json": "a file of the public requisition-ts repository (tests/vectors/intake/)",
     "too" + "ls/gen_python_vectors.py": "the program of the public requisition-ts repository that writes the intake "
                                        "vectors (tests/vectors/intake/)",
+    ".gi" + "thub/release/install-node.sh": "a file of the offline verifier kit's release workflow, named by this repository's copy of the workflow check",
+    ".gi" + "thub/release/install-npm.sh": "a file of the offline verifier kit's release workflow, named by this repository's copy of the workflow check",
+    ".gi" + "thub/release/checker-deps/package.json": "a file of the offline verifier kit's release workflow, named by this repository's copy of the workflow check",
+    ".gi" + "thub/release/checker-deps/package-lock.json": "a file of the offline verifier kit's release workflow, named by this repository's copy of the workflow check",
+    ".gi" + "thub/release/verify-release-sums.mjs": "a file of the offline verifier kit's release workflow, named by this repository's copy of the workflow check",
+    ".gi" + "thub/release/hex-publish.sh": "a file of the offline verifier kit's release workflow, named by this repository's copy of the workflow check",
+    "too" + "ls/check-kit-archive.py": "a program of the offline verifier kit, named by this repository's copy of the release script tests",
     "/usr/bi" + "n/env": "the system's env, in the first line of a program",
     "/bi" + "n/sh": "the system's shell (tests/test_verify_chain.py)",
     ".venv/bi" + "n/pip": "this repository's own virtual environment (README.md)",
@@ -670,3 +696,31 @@ def test_the_stand_alone_checks_find_a_planted_line_of_each_kind():
                  '"' + label + ' means one operator"', "see " + label + '" here', '"the label ' + label + '"',
                  "see " + label + "` here"]:
         assert WORKFLOW.search(SIGNED_LABEL_QUOTED.sub("", line)), line
+
+
+def test_the_workflow_census_does_not_read_inside_a_quoted_base64_value():
+    # a signature or a key in base64 is the value of a member "signature" or "public_key", of base64 characters alone, 64
+    # or more of them: random bytes, in which a workflow word occurs by chance (a reader vector's ML-DSA-87 signature held
+    # "1la" "nE9")
+    run = "Q" * 40 + "1la" + "nE9" + "kaRPg/Hn9VVH3lxiuGlF+" + "x" * 10
+    for line in ['"signature": "%s"' % run, '\\"signature\\":\\"%s==\\",\\"k\\":1' % run, '"public_key": "%s="' % run,
+                 '{"signature":"%s"}' % run]:
+        assert WORKFLOW.search(line), line
+        assert not WORKFLOW.search(WORKFLOW_DROP.sub("", line)), line
+    # anything else is read: a shorter value, a value with any other character, the same run unquoted, in prose or
+    # quoted with other words, and the same run as the value of any other member or in a list
+    for line in ['"signature": "%s"' % run[-50:], '"signature": "%s"' % run.replace("Q" * 40, "Q" * 20 + "-" + "Q" * 19),
+                 '"signature": "%s"' % run.replace("Q" * 40, "Q" * 20 + "." + "Q" * 19), "see %s here" % run,
+                 '"signature": "%s and more"' % run, '"signature": "more %s"' % run, "`%s`" % run,
+                 '"%s"' % run, '"id": "%s"' % run, '["%s=", "%s"]' % (run, run)]:
+        assert WORKFLOW.search(WORKFLOW_DROP.sub("", line)), line
+
+
+def test_the_workflow_census_reads_a_workflow_word_in_a_long_value_of_base64_characters():
+    # a value of letters, digits, "+" and "/" alone, 64 or more of them, under any member but a signature or a key: a
+    # folder path, a repeated label, a run with a word between "+" signs; each is read
+    for line in ['"source": "scratch/requisition/review/' + "HAND" + 'BACK/from/the/work/of/this/team/on/the/day/it/ran"',
+                 '"id": "' + ("la" + "ne5") * 14 + '"',
+                 '"x": "' + "Q" * 40 + "+lan" + "ding+" + "Q" * 30 + '"']:
+        assert len(re.search(r'"([^"]*)"$', line).group(1)) >= 64, line
+        assert WORKFLOW.search(WORKFLOW_DROP.sub("", line)), line

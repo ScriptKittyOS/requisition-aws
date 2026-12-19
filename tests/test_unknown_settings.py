@@ -2,7 +2,7 @@
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
 """An entry point refuses to start on a REQUISITION_* variable this package does not read (parity with TypeScript).
 
-The round-2 review: TypeScript refuses a configuration member it does not read; Python ignored an unknown or
+Before: TypeScript refuses a configuration member it does not read; Python ignored an unknown or
 misspelled ``REQUISITION_*`` variable (``REQUISITION_REQUIRE_PQQ=0`` was silently ignored). Now
 ``interceptor.from_env`` and ``mcp_target.from_env`` refuse to start on any ``REQUISITION_*`` name outside the
 package-wide set of names it reads (``settings.KNOWN_SETTINGS``: every form, the Lambda entry, the demos, the
