@@ -1,21 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""The demo scripts that run against the live lab are compiled and their pure parts tested here; the whole
-rehearsal was dry-run against tests/fake_server_main.py (REHEARSE_DRY=1), never against the live lab."""
+"""The demo scripts that run against the live lab are compiled and their pure parts tested here. The interceptor demo,
+and steps 1 to 3 of demo/rehearse.sh as a dry run (REHEARSE_DRY=1), run to the end against the tests' fake, never
+against the live lab; step 4 needs docker (tests/test_airgap.py)."""
 
+import ast
 import importlib.util
 import json
 import os
 import pathlib
 import py_compile
+import re
+import shlex
 import subprocess
 import sys
 
 import pytest
 
-from requisition_aws import mcp_target
+from requisition_aws import canonical, mcp_target
 
-from .test_canonical import SEED_SCHEMA
+from .fake_requisition import FakeRequisition
+from .test_canonical import REQ_TREE, SEED_SCHEMA
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -202,3 +207,98 @@ def test_run_airgap_keeps_an_empty_wrapper_and_defaults_an_absent_one(tmp_path, 
     assert seen[0]["wrapper"] == () and seen[0]["req_tree"] == str(tmp_path / "req")
     assert seen[1]["wrapper"] == ()
     assert seen[2]["wrapper"] == (str(tmp_path / "limit.sh"),)
+
+
+# --- the demos run, end to end, against the tests' fake and its development key --------------------------------------
+# (a compile check and a stub `uv` do not show that a demo works: both ran green while step 2 refused every record)
+
+
+def _demo_env(tmp_path, **over):
+    """The environment an operator sets, with Requisition's two checkers at their places (tests/fixtures/requisition)."""
+    folder = tmp_path / "demo"
+    folder.mkdir()
+    (folder / "req").symlink_to(REQ_TREE, target_is_directory=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("REQUISITION_") and k not in ("REHEARSE_DRY", "REQUIRE_PQ")}
+    env.update(REQUISITION_DEMO_DIR=str(folder), REQUISITION_SEED=str(ROOT / "tests" / "fixtures" / "seed" / "aws_demo.v1.json"))
+    env.update(over)
+    return env
+
+
+def _run_interceptor_demo(tmp_path, force_deny=None, **over):
+    seed = json.loads((ROOT / "tests" / "fixtures" / "seed" / "aws_demo.v1.json").read_text())["act_types"]
+    server = FakeRequisition(act_types={r["registration"]["name"]: canonical.ArgsSchema(r["registration"]["display_schema"])
+                                        for r in seed}, newer_routes=True, cosign="signed")
+    server.auto_approve_after, server.force_deny = 2, force_deny
+    url = server.start()
+    try:
+        keys, transcript = tmp_path / "lab-keys.json", tmp_path / "interceptor.txt"
+        keys.write_text(json.dumps(server.registry))
+        env = _demo_env(tmp_path, REQUISITION_URL=url, REQUISITION_CRED=server.credential, REQUISITION_PRINCIPAL=server.principal,
+                        REQUISITION_LAB_KEY_FILE=str(keys), **over)
+        proc = subprocess.run([sys.executable, str(ROOT / "demo" / "run_interceptor_local.py"), "--transcript", str(transcript),
+                               "--poll", "0.1", "--timeout", "30"], capture_output=True, text=True, env=env, cwd=ROOT, timeout=120)
+        return proc, transcript.read_text() if transcript.exists() else ""
+    finally:
+        server.stop()
+
+
+def test_the_interceptor_demo_runs_to_the_end_with_a_development_key(tmp_path):
+    proc, text = _run_interceptor_demo(tmp_path)
+    assert proc.returncode == 0, (text + proc.stderr)[-3000:]
+    assert "PASSED ON to the target, built from the approved record" in text
+    assert "OFFLINE CHECK: every record passed" in text and "signer_not_accepted" not in text
+    assert "accepts a development key" in text  # the demo says that it does
+    assert "INTERCEPTOR FORM: the approved call was passed on to the target once" in text
+
+
+def test_the_interceptor_demo_keeps_the_operators_accepted_signers(tmp_path):
+    # the operator's REQUISITION_ACCEPT_SIGNERS wins over the demo's: with kms alone the development key is refused
+    proc, text = _run_interceptor_demo(tmp_path, REQUISITION_ACCEPT_SIGNERS="kms")
+    assert proc.returncode == 1 and "signer_not_accepted" in text, (text + proc.stderr)[-3000:]
+    assert "PASSED ON to the target" not in text and "accepts a development key" not in text
+
+
+def test_the_interceptor_demo_fails_when_the_approved_call_was_not_passed_on(tmp_path):
+    # two approvals, then a signed deny (a freeze): every record is good, and still the approved call did not go through
+    proc, text = _run_interceptor_demo(tmp_path, force_deny="authority_freeze")
+    assert "OFFLINE CHECK: every record passed" in text and "PASSED ON to the target" not in text, (text + proc.stderr)[-3000:]
+    assert proc.returncode == 1
+    assert "INTERCEPTOR FORM: FAILED: the approved call was not passed on to the target" in text
+
+
+def test_the_interceptor_demo_names_a_call_passed_on_without_an_approval():
+    spec = importlib.util.spec_from_file_location("run_interceptor_local", ROOT / "demo" / "run_interceptor_local.py")
+    demo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(demo)
+    yes, no = demo.PASSED_ON + ", built from the approved record", "GATEWAY ANSWERS THE AGENT (tool not called): isError"
+    assert demo.form_fault(yes, no, no) is None
+    assert demo.form_fault(no, no, no) == "the approved call was not passed on to the target"
+    for retried, repeated in ((yes, no), (no, yes), (yes, yes)):
+        assert demo.form_fault(yes, retried, repeated) == "a call was passed on to the target without an approval of its own"
+
+
+def test_a_dry_rehearsal_of_the_three_local_forms_passes(tmp_path):
+    # the real demo/rehearse.sh and the real demos, no docker and no network: `uv run python` is this interpreter
+    bindir, out = tmp_path / "bin", tmp_path / "out"
+    bindir.mkdir()
+    (bindir / "uv").write_text(f'#!/usr/bin/env bash\n[ "$1 $2" = "run python" ] || exit 97\nshift 2\nexec {shlex.quote(sys.executable)} "$@"\n')
+    (bindir / "uv").chmod(0o755)
+    env = _demo_env(tmp_path, OUT=str(out), STEPS="1 2 3", REHEARSE_DRY="1")
+    env["PATH"] = f"{bindir}:{env['PATH']}"
+    proc = subprocess.run(["bash", str(ROOT / "demo" / "rehearse.sh")], capture_output=True, text=True, env=env, timeout=300)
+    assert proc.returncode == 0, (proc.stdout + proc.stderr)[-3000:]
+    assert [line.strip() for line in proc.stdout.splitlines() if line.startswith("  step ")] == [f"step {n}: PASS" for n in (1, 2, 3)]
+
+
+@pytest.mark.parametrize("name", ["run_demo.py", "run_interceptor_local.py", "run_target_local.py"])
+def test_the_text_that_shows_a_demos_command_sets_every_variable_it_needs(name):
+    needed = {"REQUISITION_DEMO_DIR", "REQUISITION_URL", "REQUISITION_CRED", "REQUISITION_PRINCIPAL", "REQUISITION_LAB_KEY_FILE",
+              "REQUISITION_SEED"}
+    texts = {f"demo/{name}": ast.get_docstring(ast.parse((ROOT / "demo" / name).read_text()))}
+    blocks = [b.split("```", 1)[0] for b in (ROOT / "README.md").read_text().split("```sh\n")[1:]]
+    texts.update({f"README.md block {i}": b for i, b in enumerate(blocks) if f"demo/{name}" in b})
+    assert name != "run_demo.py" or len(texts) == 2, sorted(texts)
+    for place, text in texts.items():
+        exported = {m for line in text.splitlines() if line.strip().startswith("export ")
+                    for m in re.findall(r"\b(REQUISITION_[A-Z_]+)=", line.split("#")[0])}
+        assert needed <= exported, (place, sorted(needed - exported))

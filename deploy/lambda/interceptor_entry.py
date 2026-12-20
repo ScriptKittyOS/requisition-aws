@@ -27,7 +27,8 @@ It is tested and versioned with the interceptor.
 ``REQUISITION_URL``, ``REQUISITION_GATEWAY_ID``, ``REQUISITION_TOOLS``, ``REQUISITION_SEED``, ``REQUISITION_STORE``,
 ``REQUISITION_AGENT``, ``REQUISITION_APPROVAL_BASE``, ``REQUISITION_TIMEOUT``, ``REQUISITION_KEYS_FILE``,
 ``REQUISITION_KEYS_SHA256``, ``REQUISITION_PRINCIPAL_EXPECTED``, ``REQUISITION_REQUIRE_PQ``,
-``REQUISITION_ALLOW_PLAINTEXT_PRIVATE``, and optionally ``REQUISITION_CRED_REREAD_SECONDS`` and ``REQUISITION_CA_FILE``.
+``REQUISITION_ALLOW_PLAINTEXT_PRIVATE``, and optionally ``REQUISITION_CRED_REREAD_SECONDS``, ``REQUISITION_CA_FILE``
+and ``REQUISITION_ACCEPT_SIGNERS`` (the signers whose records are accepted, comma-separated; default: ``kms`` alone).
 ``REQUISITION_ALLOW_SINGLE_INSTANCE_STORE`` must be exactly ``1`` for the function to serve any call: its store is a
 file in ``/tmp``, one per execution environment, and no shared conditional-write store is built
 (``requisition_aws/store.py`` ``from_env``). Unset, every request is refused ("misconfigured", fail closed). With it,

@@ -83,7 +83,7 @@ def test_unregistered_tool_is_an_iserror_result_echoing_a_string_id(ic, fake):
 
 
 def test_no_headers_fails_closed(ic, fake):
-    # G1: no headers (passRequestHeaders false) is caller_identity_absent, fail closed
+    # The caller source: no headers (passRequestHeaders false) is caller_identity_absent, fail closed
     out = ic.handle(event("request_tools_call_no_headers.json"))
     error = body_of(out)["error"]
     assert error["code"] == icp.FAIL_CLOSED and error["data"]["code"] == "caller_identity_absent"

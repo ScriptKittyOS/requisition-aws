@@ -7,11 +7,13 @@ local image nikolaik/python-nodejs:python3.11-nodejs20."""
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 
 import pytest
 
+from requisition_aws import demo_flow
 from requisition_aws.demo_flow import AIRGAP_IMAGE, Transcript, airgap_check, airgap_command, airgap_script, verify_all
 from requisition_aws.gate import arguments_object
 
@@ -52,6 +54,47 @@ def test_the_script_verifies_each_record_then_a_tampered_copy():
     assert script.index("probe.py") < script.index("01-statement") < script.index("tamper.py")
     assert "AIRGAP-RESULT 01-statement" in script and "AIRGAP-RESULT tampered-02-decision" in script
     assert "--record /tmp/tampered.record.json" in script
+
+
+def flags_of(argv):
+    """{flag: its values in order} of one bin/verify_offline.py command line (after the script's path)."""
+    flags, rest = {}, list(argv[argv.index(next(a for a in argv if a.endswith("/verify_offline.py"))) + 1:])
+    while rest:
+        name = rest.pop(0)
+        assert name.startswith("--"), (name, argv)
+        flags.setdefault(name, [])
+        if rest and not rest[0].startswith("--"):
+            flags[name].append(rest.pop(0))
+    return flags
+
+
+@pytest.mark.parametrize("require_pq", (False, True))
+def test_the_container_check_takes_the_flags_of_the_check_outside_it(tmp_path, monkeypatch, require_pq):
+    # one record, two checks (verify_all here, airgap_script in the container): a flag that only one of them gives is a
+    # record that passes in one and fails in the other. Every flag and every value is compared; a path is compared
+    # through the mounts of airgap_command.
+    recs = [{"kind": "statement", "act_type": ACT_TYPE, "arguments": {}, "record": {}},
+            {"kind": "decision", "act_type": ACT_TYPE, "arguments": {}, "record": {}, "verdict": "allow"}]
+    out, keys = tmp_path / "out", tmp_path / "k.json"
+    keys.write_text("{}")
+    outside = []
+    monkeypatch.setattr(demo_flow.subprocess, "run",
+                        lambda cmd, **kw: outside.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""))
+    assert verify_all(recs, str(out), lab_verify=str(LAB_VERIFY), registry_path=str(keys), t=Transcript(), require_pq=require_pq)
+    cmd = airgap_command(str(out), str(keys), str(REQ_TREE))
+    mounts = [cmd[i + 1].rsplit(":", 2)[:2] for i, a in enumerate(cmd) if a == "-v"]
+
+    def inside(value):
+        for host, place in mounts:
+            if value == host or value.startswith(host + "/"):
+                return place + value[len(host):]
+        return value
+
+    script = [shlex.split(line) for line in airgap_script(recs, require_pq).splitlines() if "verify_offline.py" in line]
+    assert len(outside) == 2 and len(script) == 3  # each record, then the tampered copy
+    wanted = [{flag: [inside(v) for v in values] for flag, values in flags_of(c).items()} for c in outside]
+    assert [flags_of(line) for line in script[:2]] == wanted
+    assert flags_of(script[2]) == {**wanted[1], "--record": ["/tmp/tampered.record.json"]}
 
 
 def test_the_verdict_needs_no_network_every_pass_and_the_tamper_failing(tmp_path):

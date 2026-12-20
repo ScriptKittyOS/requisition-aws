@@ -1160,7 +1160,7 @@
   },
   {
    "code": "signed_payload_unreadable",
-   "meaning": "the signed bytes are not read by the reading rule as a JSON object (the chain check reads a row's signed bytes before its signatures, to place it: a row of version 1 whose bytes the reading rule refuses answers this, where the receipt verifiers and lab-verify, which judge the signatures first, answer signed_instant_unreadable)",
+   "meaning": "the signed bytes are not read by the reading rule as a JSON object (the offline check, the chain check and the libraries answer this; on such a record signed with Ed25519 the receipt verifiers read the signed bytes for occurred_at before they check its signature and answer signed_occurred_at_unreadable, which lab-verify passes through)",
    "printed_by": [
     "aws_lib",
     "chain",

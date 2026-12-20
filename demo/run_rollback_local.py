@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""The rollback demo, local only (F1).
+"""The rollback demo, local only.
 
 Run it only inside Requisition's scratch-database wrapper, which creates a database for the demonstration and
 drops it after it:

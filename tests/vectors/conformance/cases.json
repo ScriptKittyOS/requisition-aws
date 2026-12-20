@@ -54108,9 +54108,6 @@
     "receipt": "displayed/kind-decision-on-statement.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the statement as issued with receipt_type beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -54156,9 +54153,6 @@
     "receipt": "displayed/kind-statement.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the decision_deny as issued with receipt_type beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -54204,9 +54198,6 @@
     "receipt": "displayed/metadata-verdict-allow.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the decision_deny as issued with metadata beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -54252,9 +54243,6 @@
     "receipt": "displayed/note.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the statement as issued with _note beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -54300,9 +54288,6 @@
     "receipt": "displayed/null-member.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the use as issued with verdict beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -54348,9 +54333,6 @@
     "receipt": "displayed/public-key.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the statement as issued with public_key beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -54396,9 +54378,6 @@
     "receipt": "displayed/same-kind-as-signed.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the statement as issued with receipt_type beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -54444,9 +54423,6 @@
     "receipt": "displayed/sequence-1.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the decision_deny as issued with sequence beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -54492,9 +54468,6 @@
     "receipt": "displayed/status-allowed.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the decision_deny as issued with status beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -54540,9 +54513,6 @@
     "receipt": "displayed/subject-id.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the decision_deny as issued with subject_id beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -54588,9 +54558,6 @@
     "receipt": "displayed/unknown-member.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the use as issued with x beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -54636,9 +54603,6 @@
     "receipt": "displayed/verdict-allow.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the decision_deny as issued with verdict beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -54684,9 +54648,6 @@
     "receipt": "displayed/cosignature-member.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a member cosignature beside an envelope of version 1 (version 1 has no co-signature member: its lines are its signatures)",
    "profile": "production",
    "surface": "receipt"
@@ -57643,9 +57604,6 @@
     "receipt": "displayed/kind-decision-on-statement.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the statement as issued with receipt_type beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -57691,9 +57649,6 @@
     "receipt": "displayed/kind-statement.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the decision_deny as issued with receipt_type beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -57739,9 +57694,6 @@
     "receipt": "displayed/metadata-verdict-allow.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the decision_deny as issued with metadata beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -57787,9 +57739,6 @@
     "receipt": "displayed/note.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the statement as issued with _note beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -57835,9 +57784,6 @@
     "receipt": "displayed/null-member.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the use as issued with verdict beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -57883,9 +57829,6 @@
     "receipt": "displayed/public-key.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the statement as issued with public_key beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -57931,9 +57874,6 @@
     "receipt": "displayed/same-kind-as-signed.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the statement as issued with receipt_type beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -57979,9 +57919,6 @@
     "receipt": "displayed/sequence-1.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the decision_deny as issued with sequence beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -58027,9 +57964,6 @@
     "receipt": "displayed/status-allowed.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the decision_deny as issued with status beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -58075,9 +58009,6 @@
     "receipt": "displayed/subject-id.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the decision_deny as issued with subject_id beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -58123,9 +58054,6 @@
     "receipt": "displayed/unknown-member.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the use as issued with x beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -58171,9 +58099,6 @@
     "receipt": "displayed/verdict-allow.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the decision_deny as issued with verdict beside its three members: an envelope of version 1 is closed",
    "profile": "production",
    "surface": "receipt"
@@ -58219,9 +58144,6 @@
     "receipt": "displayed/cosignature-member.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a member cosignature beside an envelope of version 1 (version 1 has no co-signature member: its lines are its signatures)",
    "profile": "production",
    "surface": "receipt"
@@ -60772,7 +60694,7 @@
     "registry": "lab-keys.json",
     "registry_v1": "keys.json"
    },
-   "note": "F8: the allow decision's group (one_approver, one seat) is not its statement's (two_person)",
+   "note": "the allow decision's group (one_approver, one seat) is not its statement's (two_person)",
    "profile": "production",
    "surface": "chain"
   },
@@ -60797,7 +60719,7 @@
     "registry": "lab-keys.json",
     "registry_v1": "keys.json"
    },
-   "note": "F6: the second approver's passkey enrolment names another principal than the approval",
+   "note": "the second approver's passkey enrolment names another principal than the approval",
    "profile": "production",
    "surface": "chain"
   },
@@ -60822,7 +60744,7 @@
     "registry": "lab-keys.json",
     "registry_v1": "keys.json"
    },
-   "note": "F3: the approvals' event_type is denied (the approval records were signed again, so their WebAuthn assertion no longer matches their context: a reader that checks the assertion first may refuse on that instead)",
+   "note": "the approvals' event_type is denied (the approval records were signed again, so their WebAuthn assertion no longer matches their context: a reader that checks the assertion first may refuse on that instead)",
    "profile": "production",
    "surface": "chain"
   },
@@ -60847,7 +60769,7 @@
     "registry": "lab-keys.json",
     "registry_v1": "keys.json"
    },
-   "note": "F2: the statement's sanctioners are not the principals that approved",
+   "note": "the statement's sanctioners are not the principals that approved",
    "profile": "production",
    "surface": "chain"
   },
@@ -60872,7 +60794,7 @@
     "registry": "lab-keys.json",
     "registry_v1": "keys.json"
    },
-   "note": "F1/F4: the second act's statement and allow decision seat the first act's approvals (another act_hash and act_id; the pair seats two acts)",
+   "note": "the second act's statement and allow decision seat the first act's approvals (another act_hash and act_id; the pair seats two acts)",
    "profile": "production",
    "surface": "chain"
   },
@@ -60897,7 +60819,7 @@
     "registry": "lab-keys.json",
     "registry_v1": "keys.json"
    },
-   "note": "F7: the first approval's principal is the requester; the sanctioners name someone else",
+   "note": "the first approval's principal is the requester; the sanctioners name someone else",
    "profile": "production",
    "surface": "chain"
   },
@@ -60922,7 +60844,7 @@
     "registry": "lab-keys.json",
     "registry_v1": "keys.json"
    },
-   "note": "F5: the statement's iat is outside its approvals' window [issued_at, expires_at)",
+   "note": "the statement's iat is outside its approvals' window [issued_at, expires_at)",
    "profile": "production",
    "surface": "chain"
   },
@@ -60997,7 +60919,7 @@
     "registry": "lab-keys.json",
     "registry_v1": "keys.json"
    },
-   "note": "F8: the allow decision's group (one_approver, one seat) is not its statement's (two_person)",
+   "note": "the allow decision's group (one_approver, one seat) is not its statement's (two_person)",
    "profile": "production",
    "surface": "chain"
   },
@@ -61022,7 +60944,7 @@
     "registry": "lab-keys.json",
     "registry_v1": "keys.json"
    },
-   "note": "F6: the second approver's passkey enrolment names another principal than the approval",
+   "note": "the second approver's passkey enrolment names another principal than the approval",
    "profile": "production",
    "surface": "chain"
   },
@@ -61047,7 +60969,7 @@
     "registry": "lab-keys.json",
     "registry_v1": "keys.json"
    },
-   "note": "F3: the approvals' event_type is denied (the approval records were signed again, so their WebAuthn assertion no longer matches their context: a reader that checks the assertion first may refuse on that instead)",
+   "note": "the approvals' event_type is denied (the approval records were signed again, so their WebAuthn assertion no longer matches their context: a reader that checks the assertion first may refuse on that instead)",
    "profile": "production",
    "surface": "chain"
   },
@@ -61072,7 +60994,7 @@
     "registry": "lab-keys.json",
     "registry_v1": "keys.json"
    },
-   "note": "F2: the statement's sanctioners are not the principals that approved",
+   "note": "the statement's sanctioners are not the principals that approved",
    "profile": "production",
    "surface": "chain"
   },
@@ -61097,7 +61019,7 @@
     "registry": "lab-keys.json",
     "registry_v1": "keys.json"
    },
-   "note": "F1/F4: the second act's statement and allow decision seat the first act's approvals (another act_hash and act_id; the pair seats two acts)",
+   "note": "the second act's statement and allow decision seat the first act's approvals (another act_hash and act_id; the pair seats two acts)",
    "profile": "production",
    "surface": "chain"
   },
@@ -61122,7 +61044,7 @@
     "registry": "lab-keys.json",
     "registry_v1": "keys.json"
    },
-   "note": "F7: the first approval's principal is the requester; the sanctioners name someone else",
+   "note": "the first approval's principal is the requester; the sanctioners name someone else",
    "profile": "production",
    "surface": "chain"
   },
@@ -61147,7 +61069,7 @@
     "registry": "lab-keys.json",
     "registry_v1": "keys.json"
    },
-   "note": "F5: the statement's iat is outside its approvals' window [issued_at, expires_at)",
+   "note": "the statement's iat is outside its approvals' window [issued_at, expires_at)",
    "profile": "production",
    "surface": "chain"
   },
@@ -61169,9 +61091,6 @@
     "receipt": "displayed/sigline-duplicate-decision-deny.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the first signature line of the decision_deny repeated, identical, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -61194,9 +61113,6 @@
     "receipt": "displayed/sigline-duplicate-statement.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the first signature line of the statement repeated, identical, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -61219,9 +61135,6 @@
     "receipt": "displayed/sigline-member-note-decision-deny.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a member `note` inside the first signature line of the decision_deny, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -61244,9 +61157,6 @@
     "receipt": "displayed/sigline-member-note-statement.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a member `note` inside the first signature line of the statement, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -61269,9 +61179,6 @@
     "receipt": "displayed/sigline-member-null-decision-deny.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a null member inside the first signature line of the decision_deny, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -61294,9 +61201,6 @@
     "receipt": "displayed/sigline-member-null-statement.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a null member inside the first signature line of the statement, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -61319,9 +61223,6 @@
     "receipt": "displayed/sigline-same-key-twice-decision-deny.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a second signature line of the decision_deny under the same key_id and algorithm as the first, other signature bytes, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -61344,9 +61245,6 @@
     "receipt": "displayed/sigline-same-key-twice-statement.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a second signature line of the statement under the same key_id and algorithm as the first, other signature bytes, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -61419,9 +61317,6 @@
     "receipt": "displayed/sigline-duplicate-decision-deny.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the first signature line of the decision_deny repeated, identical, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -61444,9 +61339,6 @@
     "receipt": "displayed/sigline-duplicate-statement.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "the first signature line of the statement repeated, identical, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -61469,9 +61361,6 @@
     "receipt": "displayed/sigline-member-note-decision-deny.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a member `note` inside the first signature line of the decision_deny, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -61494,9 +61383,6 @@
     "receipt": "displayed/sigline-member-note-statement.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a member `note` inside the first signature line of the statement, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -61519,9 +61405,6 @@
     "receipt": "displayed/sigline-member-null-decision-deny.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a null member inside the first signature line of the decision_deny, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -61544,9 +61427,6 @@
     "receipt": "displayed/sigline-member-null-statement.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a null member inside the first signature line of the statement, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -61569,9 +61449,6 @@
     "receipt": "displayed/sigline-same-key-twice-decision-deny.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a second signature line of the decision_deny under the same key_id and algorithm as the first, other signature bytes, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -61594,9 +61471,6 @@
     "receipt": "displayed/sigline-same-key-twice-statement.json",
     "registry": "keys.json"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a second signature line of the statement under the same key_id and algorithm as the first, other signature bytes, as issued otherwise (nothing signed): the envelope is closed at its signature lines, and a key signs a record once",
    "profile": "production",
    "surface": "receipt"
@@ -62303,9 +62177,6 @@
     "registry": "lab-keys.json",
     "witness_policy": "policies/a.policy"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a pass writes the held state with log_keys: the SHA-384 of the key that signed",
    "profile": "evaluation-lab",
    "surface": "offline"
@@ -62331,9 +62202,6 @@
     "registry": "lab-keys.json",
     "witness_policy": "policies/b.policy"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "held state names A (size 3); the pin list is refreshed to B and B signs size 4 with no key change: refused",
    "profile": "evaluation-lab",
    "surface": "receipt"
@@ -62359,9 +62227,6 @@
     "registry": "lab-keys.json",
     "witness_policy": "policies/ab.policy"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "held state names A; the policy names A and B; B signs size 4 with no key change: the held key is the one that may sign",
    "profile": "evaluation-lab",
    "surface": "receipt"
@@ -62439,9 +62304,6 @@
     "registry": "lab-keys.json",
     "witness_policy": "policies/a.policy"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "held A at size 3; the endorsed change A to B at the held size and the proof from the held tree: B signs size 4; the pass writes B",
    "profile": "evaluation-lab",
    "surface": "offline"
@@ -62553,9 +62415,6 @@
     "registry": "lab-keys.json",
     "witness_policy": "policies/b.policy"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "held C at size 8; the pin list names B; B signs size 9 with no change: refused",
    "profile": "evaluation-lab",
    "surface": "receipt"
@@ -62648,9 +62507,6 @@
     "registry": "lab-keys.json",
     "witness_policy": "policies/b.policy"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a refusal leaves the held-state file as it was",
    "profile": "evaluation-lab",
    "surface": "receipt"
@@ -62689,9 +62545,6 @@
     "registry": "lab-keys.json",
     "witness_policy": "policies/b.policy"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "a refusal leaves the held-state file as it was",
    "profile": "evaluation-lab",
    "surface": "offline"
@@ -62771,9 +62624,6 @@
     "registry": "lab-keys.json",
     "witness_policy": "policies/b.policy"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "(hand-built) the held-state file's log_keys is a text, not a list",
    "profile": "evaluation-lab",
    "surface": "receipt"
@@ -62798,9 +62648,6 @@
     "registry": "lab-keys.json",
     "witness_policy": "policies/b.policy"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "(hand-built) the held-state file's log_keys is an empty list",
    "profile": "evaluation-lab",
    "surface": "receipt"
@@ -62825,9 +62672,6 @@
     "registry": "lab-keys.json",
     "witness_policy": "policies/b.policy"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "(hand-built) the held-state file's log_keys names one key twice",
    "profile": "evaluation-lab",
    "surface": "receipt"
@@ -62852,9 +62696,6 @@
     "registry": "lab-keys.json",
     "witness_policy": "policies/b.policy"
    },
-   "needs": [
-    "mldsa87"
-   ],
    "note": "(hand-built) the held-state file's log_keys holds a text that is no SHA-384 digest",
    "profile": "evaluation-lab",
    "surface": "receipt"

@@ -24,6 +24,10 @@ uv sync
 uv run pytest -q
 ```
 
+  `uv sync` installs the versions `uv.lock` names. In another environment the tests need `cryptography` 48.0.0 or later,
+  although the package itself accepts 46: they sign with its ML-DSA-87, and 48.0.0 is the first release whose published
+  wheel can do that (measured on Linux x86_64).
+
   The tests include the checks of licence headers (`tests/test_licence_headers.py`), of machine paths and private text
   (`tests/test_no_machine_paths.py`) and of the documents (`tests/test_doc_claims.py`).
 

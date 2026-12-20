@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""G2: tool-description binding, the rug-pull refusal.
+"""The tool digest: tool-description binding, the rug-pull refusal.
 
 Measured: the registered ``payments.refund_send`` schema is closed; an extra
 ``tool_digest`` is refused ``member_out_of_schema``.
@@ -89,7 +89,7 @@ GATEWAY_LISTED = {
 
 
 def catalog():
-    from requisition_aws import catalog as c  # the module G2 adds
+    from requisition_aws import catalog as c  # the module this change adds
 
     return c
 

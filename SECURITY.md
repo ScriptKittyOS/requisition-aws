@@ -44,21 +44,21 @@ published only when each one is byte for byte the file that was reviewed before 
 attestation bundle are written by the workflow when it releases, so they have no reviewed digest: the attestation
 (step 5) covers the release files and the bill of materials. These steps check that, from the outside. Each step names
 the files it needs; all of them are attached to the GitHub release
-(`https://github.com/ScriptKittyOS/requisition-aws/releases/tag/v0.5.0`). The examples are for 0.5.0.
+(`https://github.com/ScriptKittyOS/requisition-aws/releases/tag/v0.5.1`). The examples are for 0.5.1.
 
 What the release holds:
 
 | File | What it is |
 |---|---|
-| `requisition_aws-0.5.0-py3-none-any.whl`, `requisition_aws-0.5.0.tar.gz` | the release files |
+| `requisition_aws-0.5.1-py3-none-any.whl`, `requisition_aws-0.5.1.tar.gz` | the release files |
 | `RELEASE-SHA256SUMS`, `RELEASE-SHA384SUMS` | the SHA-256 and the SHA-384 of each release file, as reviewed (also in the repository at the tag) |
 | `RELEASE-SHA256SUMS.mldsa87.json`, `RELEASE-SHA384SUMS.mldsa87.json` | the ML-DSA-87 signature of each list by the release key |
 | `RELEASE-KEY-TRANSITION.json`, `RELEASE-KEY-TRANSITION.mldsa87.json` | the statement, signed by the earlier release key, that names the release key (step 8) |
 | `RELEASE-TAG.json`, `RELEASE-TAG.mldsa87.json` | the statement that names the release tag, its commit, its tree and the SHA-384 of its files, and its ML-DSA-87 signature by the release key (step 1) |
 | `RELEASE-KEYS.json` | the release's ML-DSA-87 public keys: the release key, the earlier key with the status `retired`, and the standby key with the status `standby` |
-| `requisition_aws-0.5.0-offline-linux_x86_64.tar.gz`, `requisition_aws-0.5.0-offline-linux_aarch64.tar.gz` | the offline bundles: the wheel, every dependency wheel and a requirements.txt pinning each by SHA-256 (README.md, "Install") |
-| `requisition_aws-0.5.0.cdx.json` | the software bill of materials (CycloneDX 1.5) |
-| `v0.5.0.provenance.sigstore.json` | the build provenance attestation (SLSA v1, Sigstore bundle) |
+| `requisition_aws-0.5.1-offline-linux_x86_64.tar.gz`, `requisition_aws-0.5.1-offline-linux_aarch64.tar.gz` | the offline bundles: the wheel, every dependency wheel and a requirements.txt pinning each by SHA-256 (README.md, "Install") |
+| `requisition_aws-0.5.1.cdx.json` | the software bill of materials (CycloneDX 1.5) |
+| `v0.5.1.provenance.sigstore.json` | the build provenance attestation (SLSA v1, Sigstore bundle) |
 | `CHECKERS.sha256` | the manifest of the checker files the publish job ran, with the SHA-256 of each (its own SHA-256 is in the release notes and on the company's domain) |
 | `ALL-ASSETS.sha256` | the SHA-256 of every file attached to the release |
 
@@ -82,6 +82,9 @@ step 0) are published at `https://scriptkittyos.com/.well-known/release-keys.txt
 HTTPS, and each OpenPGP release key can be fetched by its fingerprint from `https://keys.openpgp.org`. The release
 notes, this file and the organisation profile are all edited through the same GitHub account; the domain is not. When
 the places disagree, trust none of them.
+
+Take the release key's value from two places that agree: the key listed in `RELEASE-KEYS.json` at the signed tag, and the
+value at `https://scriptkittyos.com/.well-known/release-keys.txt`. If the two differ, trust neither and stop.
 
 Some release files are made with the release key only when a version is released (RELEASING.md sections 1, 2 and 6):
 `RELEASE-SHA256SUMS`, `RELEASE-SHA384SUMS` and their signatures, the tag statement `RELEASE-TAG.json` and its
@@ -126,11 +129,11 @@ clone made with `--depth`), in which git would show other objects or another his
 `RELEASE-TAG.json`, `RELEASE-TAG.mldsa87.json` and `RELEASE-KEYS.json` from the release:
 
 ```sh
-git clone https://github.com/ScriptKittyOS/requisition-aws <repo> && git -C <repo> checkout v0.5.0
-test "$(git -C <repo> rev-parse HEAD)" = "$(git -C <repo> rev-parse 'v0.5.0^{commit}')"
+git clone https://github.com/ScriptKittyOS/requisition-aws <repo> && git -C <repo> checkout v0.5.1
+test "$(git -C <repo> rev-parse HEAD)" = "$(git -C <repo> rev-parse 'v0.5.1^{commit}')"
 git -C <repo> status --porcelain --untracked-files=all --ignored | (! grep .)
 python3 -I <kit>/verifier/verify_release_sums.py --mldsa <kit>/verifier/vendor/mldsa.py --keys RELEASE-KEYS.json \
-    --tag-statement RELEASE-TAG.json --tag-signature RELEASE-TAG.mldsa87.json --tag v0.5.0 --repository <repo> \
+    --tag-statement RELEASE-TAG.json --tag-signature RELEASE-TAG.mldsa87.json --tag v0.5.1 --repository <repo> \
     --expect-key e3a5a8901d97f2b6e7f4d8c9d3e56ea2ce254c6bd6415a556b9bfdabd77f98f2
 ```
 
@@ -141,7 +144,7 @@ when there is one. Both rely on the clone's git folder (`.git`) being as `git cl
 index, such as `git update-index --assume-unchanged`, hides an edited file from the third. The last must print
 `PASS: ...` and name the key above; then use the files of that clone. The repository holds the same signature file as a git note on the
 tag object (`git -C <repo> fetch origin refs/notes/release-mldsa87:refs/notes/release-mldsa87`, then
-`git -C <repo> notes --ref=release-mldsa87 show v0.5.0`). git names the commit and its tree by object ids it computes
+`git -C <repo> notes --ref=release-mldsa87 show v0.5.1`). git names the commit and its tree by object ids it computes
 with SHA-1; the statement does not rest on them alone: the tag object is named by the SHA-384 of its content, and the
 files by `tree_sha384`, computed from their bytes as git's objects hold them. A retired or standby key's
 signature on a tag is refused. Offline once cloned.
@@ -183,8 +186,8 @@ Every line must say `OK`. Offline.
 ### 4. The tag's classical signature (OpenPGP)
 
 ```sh
-git clone https://github.com/ScriptKittyOS/requisition-aws && cd requisition-aws && git checkout v0.5.0
-<kit>/.github/release/verify-tag.sh --release-signers "OPENPGP_FPRS" v0.5.0 0.5.0
+git clone https://github.com/ScriptKittyOS/requisition-aws && cd requisition-aws && git checkout v0.5.1
+<kit>/.github/release/verify-tag.sh --release-signers "OPENPGP_FPRS" v0.5.1 0.5.1
 ```
 
 `<kit>` is the copy of step 0, by its full path (the lines run in the clone; `verify-tag.sh` is the same file in the kit
@@ -208,16 +211,16 @@ fingerprint to the `verify-tag.sh` line: it then requires that statement, signed
 The publishing job attests every release file. With the GitHub CLI:
 
 ```sh
-gh attestation verify requisition_aws-0.5.0.tar.gz --repo ScriptKittyOS/requisition-aws \
+gh attestation verify requisition_aws-0.5.1.tar.gz --repo ScriptKittyOS/requisition-aws \
     --signer-workflow ScriptKittyOS/requisition-aws/.github/workflows/release.yml \
-    --source-ref refs/tags/v0.5.0 --deny-self-hosted-runners
+    --source-ref refs/tags/v0.5.1 --deny-self-hosted-runners
 ```
 
 This asks GitHub for the attestation. To check it offline, fetch the trusted root once
 (`gh attestation trusted-root > trusted_root.jsonl`) and give the bundle attached to the release:
 
 ```sh
-gh attestation verify requisition_aws-0.5.0.tar.gz --repo ScriptKittyOS/requisition-aws --bundle v0.5.0.provenance.sigstore.json \
+gh attestation verify requisition_aws-0.5.1.tar.gz --repo ScriptKittyOS/requisition-aws --bundle v0.5.1.provenance.sigstore.json \
     --custom-trusted-root trusted_root.jsonl --signer-workflow ScriptKittyOS/requisition-aws/.github/workflows/release.yml
 ```
 
@@ -229,11 +232,11 @@ Build Level 2, as GitHub describes its artifact attestations).
 The build is reproducible: the same tag and the pinned tools give the same bytes.
 
 ```sh
-git clone https://github.com/ScriptKittyOS/requisition-aws && cd requisition-aws && git checkout v0.5.0
+git clone https://github.com/ScriptKittyOS/requisition-aws && cd requisition-aws && git checkout v0.5.1
 # the uv that .github/release/uv-requirements.txt pins at this tag, on PATH (for example:
 #   python3 -m pip install --require-hashes -r .github/release/uv-requirements.txt)
-.github/release/build.sh v0.5.0 ../rebuilt
-python3 -I .github/release/offline_bundle.py 0.5.0 ../rebuilt/requisition_aws-0.5.0-py3-none-any.whl ../rebuilt
+.github/release/build.sh v0.5.1 ../rebuilt
+python3 -I .github/release/offline_bundle.py 0.5.1 ../rebuilt/requisition_aws-0.5.1-py3-none-any.whl ../rebuilt
 .github/release/check-sums.sh RELEASE-SHA256SUMS ../rebuilt
 ```
 
@@ -248,11 +251,11 @@ PyPI serves the wheel and the source distribution (the offline bundles are on th
 PyPI lists must be their lines in `RELEASE-SHA256SUMS` (no output means they are):
 
 ```sh
-curl -s https://pypi.org/pypi/requisition-aws/0.5.0/json   | python3 -I -c 'import json, sys; [print(u["digests"]["sha256"] + "  " + u["filename"]) for u in json.load(sys.stdin)["urls"]]'   | sort -k2 | diff - <(grep -v offline RELEASE-SHA256SUMS | sort -k2)
+curl -s https://pypi.org/pypi/requisition-aws/0.5.1/json   | python3 -I -c 'import json, sys; [print(u["digests"]["sha256"] + "  " + u["filename"]) for u in json.load(sys.stdin)["urls"]]'   | sort -k2 | diff - <(grep -v offline RELEASE-SHA256SUMS | sort -k2)
 ```
 
 Each file also carries a PEP 740 attestation made at upload by the release workflow: its page on PyPI shows it under
-"Provenance", and `https://pypi.org/integrity/requisition-aws/0.5.0/<file name>/provenance` returns it.
+"Provenance", and `https://pypi.org/integrity/requisition-aws/0.5.1/<file name>/provenance` returns it.
 ### 8. If you trusted the earlier release key
 
 The earlier ML-DSA-87 release key (retired), SHA-256 `f9f126a107bf1be822f4c5be069ddbd5778b421e25ba4c7619293348c153ec3e`,

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""Who is calling: the caller-key sources of the Gateway REQUEST interceptor (G1).
+"""Who is calling: the caller-key sources of the Gateway REQUEST interceptor.
 
 An MCP-target interceptor's input has no identity field. Its only caller-bound material is the
 ``Authorization`` header, and only with ``passRequestHeaders`` true
@@ -17,7 +17,7 @@ Gateway invokes the custom interceptor."). Three sources, chosen by configuratio
 * ``jwt`` (:class:`JwtCaller`): a bearer JWT verified HERE against a pinned issuer and JWKS
   (RS256 only), for a ``CUSTOM_JWT`` gateway: defence in depth, and the only sound source on a
   gateway whose authorizer is NONE.
-* ``legacy_session`` (:class:`LegacySessionCaller`): the pre-G1 behaviour, the ``Mcp-Session-Id`` header. It is
+* ``legacy_session`` (:class:`LegacySessionCaller`): the earlier behaviour, the ``Mcp-Session-Id`` header. It is
   NOT a caller identity (any caller can send any session text; MCP 2026-07-28 removes it): two callers sending the
   same text are one caller to the store, and one can spend the other's approval. It is built only when the
   operator acknowledges that (``REQUISITION_ALLOW_LEGACY_SESSION_CALLER`` exactly ``1``,
@@ -81,7 +81,7 @@ def caller_session(caller_key: str, client_id: str | None) -> str:
 
 
 class LegacySessionCaller:
-    """The pre-G1 source: the raw ``Mcp-Session-Id`` is the signed session and part of the call key. Unverified:
+    """The earlier source: the raw ``Mcp-Session-Id`` is the signed session and part of the call key. Unverified:
     built only with ``acknowledged=True`` (the entry point's ``REQUISITION_ALLOW_LEGACY_SESSION_CALLER=1``)."""
 
     source = "legacy_session"

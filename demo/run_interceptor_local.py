@@ -7,7 +7,9 @@ fetched 2026-11-09; see tests/fixtures/interceptor/) and hands it to the same `I
 Lambda entry point calls. No Gateway, no Lambda, no AWS call: this shows what the handler returns to
 the Gateway at each step. What a live Gateway does with it is AWS's documented contract, not tested here.
 
+    export REQUISITION_DEMO_DIR=/path/to/demo  # required: req/ is a Requisition checkout (its bin/lab-verify is run)
     export REQUISITION_URL=http://127.0.0.1:4000 REQUISITION_CRED=... REQUISITION_PRINCIPAL=...
+    export REQUISITION_LAB_KEY_FILE=...        # required: the key file every signature is checked against
     export REQUISITION_SEED=/path/to/seed.json # required: the file the server registered the act type from
     uv run python demo/run_interceptor_local.py --transcript <dir>/interceptor.md
 """
@@ -26,10 +28,10 @@ import uuid
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
 from requisition_aws import interceptor as icp
-from requisition_aws.demo_flow import Transcript, demo_dir, demo_seed, verify_all
+from requisition_aws.demo_flow import LAB_SIGNERS, Transcript, demo_dir, demo_seed, verify_all
 
 TOOL = "refunds___payments_refund_send"
-# A labelled placeholder (G1): the SigV4 Authorization shape a Gateway forwards under
+# A labelled placeholder: the SigV4 Authorization shape a Gateway forwards under
 # AWS_IAM, with a fixture access-key id and no real signature. Nothing here is authenticated.
 PLACEHOLDER_AUTHORIZATION = ("AWS4-HMAC-SHA256 Credential=AKIAPLACEHOLDERLOCAL/20261110/us-west-2/bedrock-agentcore/"
                              "aws4_request, SignedHeaders=host, Signature=PLACEHOLDER-NOT-A-SIGNATURE")
@@ -61,6 +63,29 @@ def caller_source_shown(env) -> str:
     return env.get("REQUISITION_CALLER_SOURCE", icp.DEFAULT_CALLER_SOURCE)
 
 
+def accepted_signers(env) -> tuple[str, str]:
+    """REQUISITION_ACCEPT_SIGNERS for this run, and the transcript's line about it: the operator's value when it is
+    set, else the demos' set. A deployed interceptor without the variable accepts kms alone."""
+    if "REQUISITION_ACCEPT_SIGNERS" in env:
+        value = env["REQUISITION_ACCEPT_SIGNERS"]
+        return value, f"accepted signers: {value} (REQUISITION_ACCEPT_SIGNERS)"
+    value = ",".join(LAB_SIGNERS)
+    return value, (f"accepted signers: {value} -- this demo accepts a development key; "
+                   "a deployed interceptor accepts kms alone unless REQUISITION_ACCEPT_SIGNERS says more")
+
+
+PASSED_ON = "PASSED ON to the target"
+
+
+def form_fault(approved: str, retried: str, repeated: str) -> str | None:
+    """What went wrong at steps 4 to 6, from their transcript lines; None when the approved call was passed on, once."""
+    if not approved.startswith(PASSED_ON):
+        return "the approved call was not passed on to the target"
+    if retried.startswith(PASSED_ON) or repeated.startswith(PASSED_ON):
+        return "a call was passed on to the target without an approval of its own"
+    return None
+
+
 def summarize(out: dict) -> str:
     mcp = out.get("mcp", {})
     passed = mcp.get("transformedGatewayRequest", {}).get("body", {})
@@ -76,7 +101,7 @@ def summarize(out: dict) -> str:
             return f"GATEWAY ANSWERS THE AGENT (tool not called): JSON-RPC error -- {body['error'].get('message')}"
         return f"GATEWAY ANSWERS THE AGENT: {json.dumps(body)[:200]}"
     if "transformedGatewayRequest" in mcp:
-        return ("PASSED ON to the target, built from the approved record (the approved arguments, the caller header "
+        return (f"{PASSED_ON}, built from the approved record (the approved arguments, the caller header "
                 "set by the interceptor)")
     return json.dumps(out)[:200]
 
@@ -91,7 +116,9 @@ def main() -> int:
     run = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     tpath = pathlib.Path(a.transcript)
     store = tpath.with_suffix(".store.json")
+    accept, accept_line = accepted_signers(os.environ)
     env = {**os.environ,
+           "REQUISITION_ACCEPT_SIGNERS": accept,
            "REQUISITION_GATEWAY_ID": "local-gateway-demo",
            "REQUISITION_TOOLS": json.dumps({TOOL: "payments.refund_send"}),
            "REQUISITION_SEED": demo_seed(),
@@ -127,6 +154,7 @@ def main() -> int:
     t.say(f"AgentCore Gateway REQUEST interceptor, run locally against the live lab (not deployed), run {run}")
     t.say("  events: AWS's documented interceptor input shape; handler: requisition_aws.interceptor.Interceptor.handle")
     t.say(f"  {PLACEHOLDER_NOTE} (caller source: {caller_source_shown(os.environ)})")
+    t.say(f"  {accept_line}")
     steps = [
         ("1. the agent lists tools", event(1, "tools/list", session=session)),
         ("2. the agent calls a tool with no registered act type", event(2, "tools/call",
@@ -148,9 +176,13 @@ def main() -> int:
     t.say("   " + s)
     t.say("5. the same invocation again (same JSON-RPC id: a Gateway retry, or a client reusing its id) -> REFUSED:")
     t.say("   one approval, one pass-through, always")
-    t.say("   " + summarize(it.handle(event(4, "tools/call", refund, session))))
+    retried = summarize(it.handle(event(4, "tools/call", refund, session)))
+    t.say("   " + retried)
     t.say("6. the agent calls again with a new JSON-RPC id (a second refund needs a new approval)")
-    t.say("   " + summarize(it.handle(event(5, "tools/call", refund, session))))
+    repeated = summarize(it.handle(event(5, "tools/call", refund, session)))
+    t.say("   " + repeated)
+    fault = form_fault(s, retried, repeated)
+    t.say("INTERCEPTOR FORM: " + (f"FAILED: {fault}" if fault else "the approved call was passed on to the target once"))
 
     out_dir = str(tpath.with_suffix("")) + "-records"
     ok = verify_all(records, out_dir,
@@ -158,7 +190,7 @@ def main() -> int:
                     registry_path=os.environ["REQUISITION_LAB_KEY_FILE"], t=t) if records else False
     t.say(f"OFFLINE CHECK: {'every record passed' if ok else 'FAILED or no records'}; records in {out_dir}")
     t.write(str(tpath))
-    return 0 if ok else 1
+    return 0 if ok and not fault else 1
 
 
 if __name__ == "__main__":

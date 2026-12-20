@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""G1 in the target form: "The target form gets the same caller-keyed rule."
+"""The caller rule in the target form: "The target form gets the same caller-keyed rule."
 
 The caller header is a collision NAMESPACE, never an identity; the
 target form claims one caller. It is trustworthy only when our interceptor always sets it (overwriting a

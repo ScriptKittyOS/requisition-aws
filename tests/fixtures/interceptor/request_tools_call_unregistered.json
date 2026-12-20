@@ -1,5 +1,5 @@
 {
-  "_comment": "AWS documented shape, fetched 2026-11-09, not a live Gateway. tools/call for a tool with no registered act type; a string JSON-RPC id. Authorization is a SigV4 header (G1: the deployed Gateway is AWS_IAM inbound; the documented example shows a bearer), changed 2026-11-10.",
+  "_comment": "AWS documented shape, fetched 2026-11-09, not a live Gateway. tools/call for a tool with no registered act type; a string JSON-RPC id. Authorization is a SigV4 header (the deployed Gateway is AWS_IAM inbound; the documented example shows a bearer), changed 2026-11-10.",
   "_source": [
     "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-interceptors-types.html",
     "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-tool-naming.html"

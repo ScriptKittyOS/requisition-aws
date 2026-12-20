@@ -1,4 +1,4 @@
-# The v2 refund act type: registration payload (G2)
+# The v2 refund act type: registration payload
 
 Nothing in this repository registers this act type or holds a credential to do so. The steps below are for the
 operator of the Requisition lab.

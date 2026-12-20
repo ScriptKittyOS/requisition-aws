@@ -21,8 +21,8 @@ class ToolBinding:
     tool_name: str  # the name the agent (or the Gateway, "<target>___<tool>") calls it by
     act_type: str  # the Requisition act type registered for it
     schema: ArgsSchema | None  # the act type's display_schema, for the local pre-check
-    pinned_digests: tuple[str, ...] = ()  # G2: the act type's tool_digest enum (a v2 row), else ()
-    pin: str | None = None  # G2: the digest THIS form sends (one of pinned_digests)
+    pinned_digests: tuple[str, ...] = ()  # tool digest: the act type's tool_digest enum (a v2 row), else ()
+    pin: str | None = None  # tool digest: the digest THIS form sends (one of pinned_digests)
 
 
 class ToolRegistry:

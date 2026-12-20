@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-# G1/G2: ONE operator-run CloudFormation change set on the Gateway's stack.
-# The stack's OPERATOR runs this; nothing in this repository does. It is never an imperative UpdateGateway: a later full deploy of the
-# stack would silently revert that, and it drifts the stack. With --go the template change is written back to
-# $TEMPLATE (default $STACK_DIR/template.yaml; backed up first), so later deploys keep it.
+# Three changes in ONE operator-run CloudFormation change set on the Gateway's stack.
+# The stack's OPERATOR runs this; nothing in this repository runs it with --go (a test runs it without, with a stand-in
+# for aws). It is never an imperative UpdateGateway: a later full deploy of the
+# stack would silently revert that, and it drifts the stack. With --go --execute, once the stack update completes, the
+# template change is written back to $TEMPLATE (default $STACK_DIR/template.yaml; backed up first), so later deploys keep it.
 #
 # What changes in the Gateway ($TEMPLATE):
-#   G1  ProtocolConfiguration.Mcp.SupportedVersions: ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]
+#   1   ProtocolConfiguration.Mcp.SupportedVersions: ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]
 #       (the property, like UpdateGateway, REPLACES the list, so every version the gateway keeps is named)
-#   G2  InterceptionPoints: [REQUEST, RESPONSE], PassRequestHeaders: true kept (the tool definitions reach the
+#   2   InterceptionPoints: [REQUEST, RESPONSE], PassRequestHeaders: true kept (the tool definitions reach the
 #       interceptor only at RESPONSE, gateway-interceptors-types.html)
-#   D2  AWS::Lambda::Permission InterceptorInvokeFromGateway: Principal bedrock-agentcore.amazonaws.com,
+#   3   AWS::Lambda::Permission InterceptorInvokeFromGateway: Principal bedrock-agentcore.amazonaws.com,
 #       SourceArn = this Gateway's ARN, SourceAccount = this account.
 #
-# LIMIT (D2, stated, not solved here): a Lambda permission only ADDS an allow. In one account, a principal whose
+# LIMIT (of change 3, stated, not solved here): a Lambda permission only ADDS an allow. In one account, a principal whose
 # identity policy allows lambda:InvokeFunction on the interceptor (a full-access profile is one) is not
 # stopped by it, and can invoke the interceptor directly with a forged Authorization header. Gateway-only invoke
 # also needs every other invoke grant removed, or an SCP or permissions boundary denying it. The Gateway itself
@@ -74,7 +75,7 @@ def once(old, new):
     text = text.replace(old, new)
 
 if "InterceptorInvokeFromGateway:" in text:
-    sys.exit("refused: the template already carries the G1/G2 change")
+    sys.exit("refused: the template already carries this change")
 once("            InterceptionPoints: [REQUEST]\n", "            InterceptionPoints: [REQUEST, RESPONSE]\n")
 once("      ProtocolType: MCP\n",
      "      ProtocolType: MCP\n"

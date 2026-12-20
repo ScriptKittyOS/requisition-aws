@@ -12,7 +12,8 @@ A --receipt that is not a .py file is run as a program itself (the Hex package's
 the kit's script named by the row, in a copy of the kit's files with the row's change made (pass: exit 0).
 --without mldsa87 says the --receipt verifier's runtime cannot check an ML-DSA-87 signature (an Erlang/OTP without it):
 a row that names mldsa87 in `needs` must then answer usage, mldsa87_unavailable_in_runtime (nothing judged), and every
-other row as cases.json says. Without it, every row answers as cases.json says.
+other row as cases.json says, and the held-state file of such a row is as the relying party started with it (the row's
+`held_state_before`, or none): nothing was judged, so nothing was written. Without it, every row answers as cases.json says.
 
 The corpus is the folder of cases.json, MANIFEST.sha256 and cases/ (its README states the format). Each surface given
 runs EVERY row of that surface (only the rows of the classes named, with --class); a surface not given runs none.
@@ -169,7 +170,7 @@ class Corpus:
                 with open(full, "rb") as f:
                     if hashlib.sha256(f.read()).hexdigest() != digest:
                         bad.append("differs: " + path)
-        for name in ("cases.json", "codes.json"):
+        for name in ("cases.json", "codes.json", "minted.json", "needs.json"):
             if name not in listed:
                 bad.append("the manifest does not list " + name)
         for top, _dirs, files in os.walk(os.path.join(self.root, "cases")):
@@ -399,13 +400,23 @@ def main(argv):
         with open(os.path.join(scratch, "output.txt"), "w", encoding="utf-8", errors="backslashreplace") as handle:
             handle.write(text)
         held = "-"
-        if "held_after" in row:
+        not_judged = "without" in opts and row["surface"] == "receipt" and "mldsa87" in row.get("needs", ())
+        # a row that names `held_after` checks the held-state file; so does every row not judged under --without, whether
+        # or not it names `held_after`: a verifier that answers usage must also leave the file as it started
+        if "held_after" in row or (not_judged and "held_state" in row["inputs"]):
             path = os.path.join(scratch, row["inputs"]["held_state"].split(":", 1)[1])
             got = None
             if os.path.exists(path):
                 with open(path, encoding="utf-8") as handle:
                     got = json.load(handle)
-            held = "ok" if got == row["held_after"] else "WRONG(%s)" % json.dumps(got, sort_keys=True)
+            expected_held = row.get("held_after")
+            if not_judged:
+                # nothing was judged, so nothing was written: the file is as the relying party started with it
+                expected_held = None
+                if "held_state_before" in row["inputs"]:
+                    with open(corpus.path(row, row["inputs"]["held_state_before"]), encoding="utf-8") as handle:
+                        expected_held = json.load(handle)
+            held = "ok" if got == expected_held else "WRONG(%s)" % json.dumps(got, sort_keys=True)
         want = row["expect"]
         if "without" in opts and row["surface"] == "receipt" and "mldsa87" in row.get("needs", ()):
             want = {"answer": "usage", "code": "mldsa87_unavailable_in_runtime"}

@@ -35,6 +35,10 @@ from .strands_hook import INTERRUPT_NAME, RequisitionHook
 REPO = pathlib.Path(__file__).resolve().parent.parent
 VERIFY_OFFLINE = REPO / "bin" / "verify_offline.py"
 AIRGAP_IMAGE = "nikolaik/python-nodejs:python3.11-nodejs20"  # must already be present locally; never pulled here
+# The signers the demos accept, by name: a lab signs with its development key or with an AWS KMS key. A demo's choice
+# only: the package's own default is kms alone (keys.DEFAULT_ACCEPT_SIGNERS).
+LAB_SIGNERS = ("dev", "kms")
+ACCEPT_LAB_SIGNERS = [part for label in LAB_SIGNERS for part in ("--accept-signer", label)]
 
 
 DEMO_DIR_MESSAGE = "set REQUISITION_DEMO_DIR to the demo folder (req/ is a Requisition checkout; transcripts go to log/)"
@@ -182,9 +186,8 @@ def verify_all(records: list[dict], out_dir: str, *, lab_verify: str, registry_p
             [sys.executable, "-I", str(VERIFY_OFFLINE), "--arguments", stem + ".arguments.json",
              "--act-type", rec["act_type"], "--record", stem + ".record.json",
              "--lab-verify", lab_verify, "--registry", registry_path]
-            # ONE DEFAULT ACCEPT SET: the lab signs with its development key or a lab KMS key; the demo accepts both,
-            # by name (a development key's pass is a lab pass, exit 8: offline_passed)
-            + ["--accept-signer", "dev", "--accept-signer", "kms"] + (["--require-pq"] if require_pq else []),
+            # a development key's pass is a lab pass, exit 8: offline_passed
+            + ACCEPT_LAB_SIGNERS + (["--require-pq"] if require_pq else []),
             capture_output=True, text=True, timeout=120, env=child_env,
         )
         label = rec["kind"]
@@ -236,8 +239,8 @@ def airgap_command(out_dir: str, registry_path: str, req_tree: str, *, image: st
 def airgap_script(records: list[dict], require_pq: bool = False) -> str:
     """The shell script run inside the container (all paths fixed, nothing from the records' text)."""
     verify = ("python3 -I /v/bin/verify_offline.py --arguments /in/{stem}.arguments.json --act-type {act} "
-              "--record {record} --lab-verify /req/bin/lab-verify --registry /keys/lab-keys.json"
-              + (" --require-pq" if require_pq else ""))
+              "--record {record} --lab-verify /req/bin/lab-verify --registry /keys/lab-keys.json "
+              + " ".join(ACCEPT_LAB_SIGNERS) + (" --require-pq" if require_pq else ""))
     lines = ["set -u", "python3 --version", "python3 -I /airgap/probe.py"]
     for stem, rec in _stems(records):
         lines.append(verify.format(stem=stem, act=shlex.quote(rec["act_type"]), record=f"/in/{stem}.record.json"))

@@ -2929,7 +2929,7 @@ fi
 # the tag step: a published copy of this repository whose tag v<version> is signed by a key RELEASE-SIGNERS lists as
 # release at the tag; its default branch then moves on to a commit whose RELEASE-SIGNERS.asc holds another key only
 pub="$work/pub-src"
-git clone --quiet "$root" "$pub"
+git clone --quiet --no-tags "$root" "$pub"
 git -C "$pub" config user.name "Release Test"
 git -C "$pub" config user.email "release-test@example.invalid"
 git -C "$pub" config commit.gpgsign false
@@ -3064,7 +3064,7 @@ if [ -s "$sec/step-archive.sh" ]; then
   archive_step() { # archive_step DIR: the kit archive step as written, run in DIR
     step_text archive "" "" "" "" | sed "s|<repo>|$ar|g" > "$1.sh" && run_step "$1.sh" "$1"
   }
-  if git clone --quiet "$root" "$ar" && git -C "$ar" tag "v$version" HEAD; then
+  if git clone --quiet --no-tags "$root" "$ar" && git -C "$ar" tag "v$version" HEAD; then
     good=$(mktemp -d "$work/step8.XXXXXX")
     git -C "$ar" archive --format=tar --prefix="$aname/" HEAD | gzip -n -9 > "$good/$aname.tar.gz"
     expect pass "security: the kit archive step as written, on an archive of the clone it checks" archive_step "$good"
@@ -3129,7 +3129,7 @@ PY
     (cd "$nd" && find "$aname" ! -path "$aname/verifier" | LC_ALL=C sort | tar -c -f - --no-recursion -T - | gzip -n -9 > "$aname.tar.gz.new" && mv "$aname.tar.gz.new" "$aname.tar.gz")
     expect pass "security: the kit archive checker refuses an archive with a folder entry missing" named "$aname/verifier: in the tree, missing" kit_archive_check "$nd/$aname.tar.gz"
     ar2="$work/archive-repo2"
-    if git clone --quiet "$root" "$ar2" && ln -s README.md "$ar2/linked" && git -C "$ar2" add linked \
+    if git clone --quiet --no-tags "$root" "$ar2" && ln -s README.md "$ar2/linked" && git -C "$ar2" add linked \
         && git -C "$ar2" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m link && git -C "$ar2" tag "v$version"; then
       ld=$(mktemp -d "$work/step8.XXXXXX"); git -C "$ar2" archive --format=tar --prefix="$aname/" HEAD | gzip -n -9 > "$ld/$aname.tar.gz"
       expect pass "security: the kit archive checker refuses a tree that holds a symbolic link" named "which this check does not read" \
@@ -3145,7 +3145,7 @@ if [ "${REBUILD:-}" = 1 ]; then
   # the build-it-yourself step: a copy of this repository whose tag v<version> (annotated, unsigned) is on this commit
   rb="$work/rebuild/$name"
   mkdir "$work/rebuild"
-  git clone --quiet "$root" "$rb"
+  git clone --quiet --no-tags "$root" "$rb"
   git -C "$rb" -c tag.gpgsign=false -c user.name="Release Test" -c user.email=release-test@example.invalid \
     tag -a -m "rebuild $version" "v$version" HEAD
   d=$(mktemp -d "$work/step5.XXXXXX")

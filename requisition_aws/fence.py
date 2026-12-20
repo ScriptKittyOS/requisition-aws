@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""The relying party's own memory, kept outside Requisition's rollback domain (F1). The state lives in
+"""The relying party's own memory, kept outside Requisition's rollback domain. The state lives in
 the adapter's Store; ``Store.admit`` is the one atomic operation (store.py). This module holds the
 vocabulary.
 

@@ -35,7 +35,7 @@ Behaviour:
 * a header that contradicts the body (``Mcp-Method``; ``Mcp-Name`` after the ``=?base64?…?=``
   sentinel is decoded) is 400 ``-32020`` HeaderMismatch (transports/streamable-http#server-validation).
 * ``tools/call`` of an unregistered tool: a ``CallToolResult`` with ``isError: true`` (denied).
-* a registered tool marked drifted at listing (G2, below): ``isError`` naming ``catalog_drift`` or
+* a registered tool marked drifted at listing (below): ``isError`` naming ``catalog_drift`` or
   ``catalog_unencodable``; nothing is proposed.
 * a gated ``tools/call`` carrying MRTR ``inputResponses`` or ``requestState`` (2026-07-28): refused
   ``mrtr_input_unsigned`` (the act hashes only ``arguments``; that input would reach the tool unsigned).
@@ -81,7 +81,7 @@ Behaviour:
   ``FAIL_CLOSED`` (-31000, outside the JSON-RPC reserved range -32768..-32000, as MCP 2026-07-28
   basic/#error-codes asks of new codes). The JSON-RPC ``id`` is echoed.
 
-THE CALLER (G1; caller.py): the source is configuration,
+THE CALLER (caller.py): the source is configuration,
 ``REQUISITION_CALLER_SOURCE``, and an approval is spent only by the caller who asked for it:
 
 * ``sigv4`` (the DEFAULT) / ``jwt``: the caller key is the SigV4 access-key id of the forwarded ``Authorization``
@@ -91,7 +91,7 @@ THE CALLER (G1; caller.py): the source is configuration,
   the call key is ``sha256(gateway id | caller key | JSON-RPC id | act_hash)``. A rotated credential
   between the pending call and the re-call is a new act: pending again (availability, never a
   second run).
-* ``legacy_session`` (the pre-G1 behaviour; unverified): the raw ``Mcp-Session-Id`` is the arguments object's
+* ``legacy_session`` (the earlier behaviour; unverified): the raw ``Mcp-Session-Id`` is the arguments object's
   ``session`` and part of the call key ``sha256(gateway id | Mcp-Session-Id | JSON-RPC id | act_hash)``. Any caller
   can send any session text, so a second caller sending the first caller's text spends the first caller's approval.
   It starts only with ``REQUISITION_ALLOW_LEGACY_SESSION_CALLER`` exactly ``1`` and then warns (``UNVERIFIED
@@ -103,7 +103,7 @@ THE CALLER (G1; caller.py): the source is configuration,
 The gateway id comes from the Lambda's configured environment (``REQUISITION_GATEWAY_ID``, set at
 deploy), not ``GATEWAY_ARN`` (documented for HTTP targets only).
 
-TOOL DEFINITIONS (G2; catalog.py): a v2 act type pins the approved tool digests. At REQUEST the
+TOOL DEFINITIONS (catalog.py): a v2 act type pins the approved tool digests. At REQUEST the
 arguments carry this form's pin. At RESPONSE on ``tools/list`` (an interception point the deployed
 gateway does not have yet: deploy/gateway/g12-change-set.sh adds it), a registered tool whose
 listed definition does not hash to its pin is withheld and MARKED in the store (gateway id, tool
@@ -135,11 +135,11 @@ LIMITS (stated, not hidden):
 * The local file store is per execution environment, and ``from_env`` refuses to start on it unless
   ``REQUISITION_ALLOW_SINGLE_INSTANCE_STORE`` is exactly ``1`` (store.py ``from_env``; no shared conditional-write
   store is built here). With the opt-in on a Lambda with several environments, one approval still passes at most
-  once (the release rule above), but the "passed" mark is per Lambda environment. The same holds for F1's position memory and
+  once (the release rule above), but the "passed" mark is per Lambda environment. The same holds for the position memory and
   approval-keyed spend (fence.py): the deployed Lambda makes NO rollback claim (its /tmp store does
   not survive a new environment) until its store is durable; the claim holds for a local run whose
   store survives.
-* F1: every signed record read enters the store's position memory (a different record
+* The position memory: every signed record read enters the store's position memory (a different record
   at a held position: ``authority_equivocated``, both kept as evidence), and the pass-through claim
   covers the statement and the signed ``approval_request_id`` it names (a re-minted statement for an
   approval already passed through: ``approval_already_used``).
@@ -159,7 +159,7 @@ LIMITS (stated, not hidden):
 * An access-key id names a credential, not a principal: one principal holding two keys is two
   callers (fail closed), and temporary keys rotate.
 * Under ``legacy_session`` (acknowledged) the session is the Gateway's (or a 2026-07-28 client's own) text, not an
-  identity: the pre-G1 limit. Two callers sending the same text are one caller.
+  identity: the earlier limit. Two callers sending the same text are one caller.
 """
 
 from __future__ import annotations
@@ -421,7 +421,7 @@ class Interceptor:
             log.error("requisition interceptor failed closed: %s", type(error).__name__)
             return rpc_error(rpc_id, UNAVAILABLE, "Requisition check failed; the call is refused (fail closed)")
 
-    # --- RESPONSE: the listing check (G2) ----------------------------------------------------------
+    # --- RESPONSE: the listing check ----------------------------------------------------------
 
     def _response(self, mcp: dict) -> dict:
         response = mcp["gatewayResponse"]
@@ -703,7 +703,7 @@ class Interceptor:
             if not self.gate.runnable(decision):  # every allow, replayed or not
                 return tool_error(rpc_id, "Requisition: the allow's exec_not_after has passed (fail closed)",
                                   {**meta, "statement_id": decision.statement_id})
-            # F1: one atomic claim of the statement AND its approval, persisted before the pass-through
+            # position memory: one atomic claim of the statement AND its approval, persisted before the pass-through
             admission = self.gate.claim(decision, {"form": "interceptor", "key": key, "state": "passed"})
             if admission.code == fence.ALLOW_ALREADY_RELEASED:  # replayed: true, a release this store never held
                 return tool_error(rpc_id, f"Requisition: not passed through: {fence.MESSAGES[admission.code]} "

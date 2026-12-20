@@ -37,7 +37,7 @@ from .test_fence import gate_for, lab, pos  # noqa: F401  (lab is a fixture)
 from .test_rollback_demo import OPERATOR_SERVER_CMD, demo
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-D3 = ("If Requisition's database is rolled back, the same executor, with its own records intact, refuses to act "
+CLAIM_START = ("If Requisition's database is rolled back, the same executor, with its own records intact, refuses to act "
       "again, and the rollback leaves two different records signed by the service's key at one chain position, "
       "which anyone can check offline. Lab profile, lab key.")
 
@@ -235,8 +235,8 @@ def test_up_only_on_the_servers_own_up_line_naming_the_scratch_database(scratch_
 # --- 4 and 9. the claim, the server command, the note, the dry run ------------------------------
 
 
-def test_one_claim_d3_verbatim_with_the_d2_precondition_in_all_three_places():
-    assert demo.CLAIM.startswith(D3) and "nothing was appended between the snapshot and the mint" in demo.CLAIM
+def test_one_claim_verbatim_with_its_precondition_in_all_three_places():
+    assert demo.CLAIM.startswith(CLAIM_START) and "nothing was appended between the snapshot and the mint" in demo.CLAIM
     assert _flat(demo.CLAIM) in _flat(demo.__doc__)
     assert _flat(demo.CLAIM) in _flat((ROOT / "README.md").read_text())
     text = (ROOT / "demo" / "run_rollback_local.py").read_text()

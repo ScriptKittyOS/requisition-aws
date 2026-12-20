@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""F1b: bin/verify_chain.py, a
+"""bin/verify_chain.py, a
 stranger's offline check of one ACCOUNT chain export against records held outside it. The interface:
 
     python3 -I bin/verify_chain.py --registry KEYS.json --export EXPORT [--held FILE]... [--require-pq] [--json]

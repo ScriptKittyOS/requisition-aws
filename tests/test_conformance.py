@@ -14,6 +14,8 @@ and the held-state file afterwards where the row names one.
 
 One test per defect class, each added with the change that makes its rows answer; the last runs every row."""
 
+import hashlib
+import json
 import pathlib
 import shutil
 import subprocess
@@ -32,6 +34,15 @@ SURFACES = ["--offline", str(ROOT / "bin" / "verify_offline.py"), "--offline-lab
 # the classes whose offline, chain and record rows this package answers as cases.json says
 CLASSES = ("hands", "C14", "C8", "C7", "C5", "C4", "C10", "F", "C1", "W", "K", "R", "Q", "D", "V1D", "LK")
 
+# sha256 of the corpus's MANIFEST.sha256 (the same pin the requisition-ts suite holds): the manifest lists every file that
+# decides a row (cases.json with its `needs` marks, codes.json, minted.json, needs.json and cases/), so a change to any of
+# them moves this value, and a manifest made again to match an edited file is no longer the pinned one
+MANIFEST_SHA256 = "a344521ca89f467aa2a6b9021c62de53b24cd179ed6fd8353dae62c7b38e4a19"
+
+
+def manifest_is_pinned(corpus):
+    return hashlib.sha256((pathlib.Path(corpus) / "MANIFEST.sha256").read_bytes()).hexdigest() == MANIFEST_SHA256
+
 
 def run(out, *args, corpus=CORPUS):
     return subprocess.run([sys.executable, str(RUNNER), "--corpus", str(corpus), "--out", str(out), *args],
@@ -46,6 +57,37 @@ def test_the_runner_gives_no_verdict_on_a_changed_corpus_nor_on_zero_rows(tmp_pa
     assert done.returncode == 4 and "differs: cases/args.json" in done.stdout, done.stdout + done.stderr
     done = run(tmp_path / "b", "--class", "no-such-class", *SURFACES)
     assert done.returncode == 1 and "no row ran: no verdict" in done.stdout, done.stdout + done.stderr
+
+
+def test_the_corpus_manifest_is_the_pinned_one():
+    assert manifest_is_pinned(CORPUS)
+
+
+def test_a_needs_mark_edited_with_its_manifest_line_made_again_is_not_the_pinned_corpus(tmp_path):
+    """The runner alone accepts a corpus whose manifest matches its files; the pin is what refuses this one."""
+    copy = tmp_path / "corpus"
+    shutil.copytree(CORPUS, copy)
+    table = json.loads((copy / "cases.json").read_text(encoding="utf-8"))
+    row = next(r for r in table["cases"] if r["surface"] == "receipt" and r.get("needs"))
+    del row["needs"]
+    data = (json.dumps(table, indent=1, sort_keys=True, ensure_ascii=True) + "\n").encode()
+    (copy / "cases.json").write_bytes(data)
+    lines = [l for l in (copy / "MANIFEST.sha256").read_text(encoding="utf-8").splitlines() if not l.endswith("  cases.json")]
+    lines.append(hashlib.sha256(data).hexdigest() + "  cases.json")
+    (copy / "MANIFEST.sha256").write_text("".join(l + "\n" for l in sorted(lines, key=lambda l: l.split("  ", 1)[1])), encoding="utf-8")
+    done = run(tmp_path / "a", "--class", "no-such-class", *SURFACES, corpus=copy)
+    assert "differs:" not in done.stdout and "not in the manifest" not in done.stdout, done.stdout  # the runner's own check passes
+    assert not manifest_is_pinned(copy)
+
+
+@pytest.mark.parametrize("name", ("needs.json", "minted.json"))
+def test_the_runner_gives_no_verdict_when_the_manifest_does_not_list_needs_json_or_minted_json(tmp_path, name):
+    copy = tmp_path / "corpus"
+    shutil.copytree(CORPUS, copy)
+    lines = [l for l in (copy / "MANIFEST.sha256").read_text(encoding="utf-8").splitlines() if not l.endswith("  " + name)]
+    (copy / "MANIFEST.sha256").write_text("".join(l + "\n" for l in lines), encoding="utf-8")
+    done = run(tmp_path / "a", *SURFACES, corpus=copy)
+    assert done.returncode == 4 and "the manifest does not list " + name in done.stdout, done.stdout + done.stderr
 
 
 @pytest.mark.parametrize("name", CLASSES)

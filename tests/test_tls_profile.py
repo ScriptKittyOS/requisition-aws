@@ -105,7 +105,7 @@ def test_verification_is_not_inherited_from_the_process_default(serve, pki, monk
 
 # The key-exchange groups: the client offers the server profile's groups
 # (X25519MLKEM768, SecP384r1MLKEM1024, then secp384r1) as far as this runtime can name them, and nothing outside
-# them, so a server that shares only x25519 is refused, as the monolith's clients refuse it.
+# them, so a server that shares only x25519 is refused.
 
 def test_the_offer_is_the_profile_as_far_as_this_runtime_names_it():
     offered = offered_groups()

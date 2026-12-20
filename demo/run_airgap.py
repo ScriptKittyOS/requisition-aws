@@ -4,9 +4,10 @@
 """Re-run the offline check of a finished run's records with NO network (docker --network none), then
 show a one-character change of a copy's signed payload FAIL. No server, no AWS: local files only.
 
-    uv run python demo/run_airgap.py --records <transcript>-records --transcript <dir>/airgap.txt [--no-require-pq]
+    uv run python demo/run_airgap.py --records <dir>/demo-scripted-records --transcript <dir>/airgap.txt [--no-require-pq]
 
-The records directory is what demo/run_demo.py or demo/run_target_local.py wrote (manifest.json, the
+The records directory is what demo/run_demo.py or demo/run_target_local.py wrote beside its transcript, named after it
+without its extension: demo-scripted.txt gives demo-scripted-records/ (manifest.json, the
 NN-kind.arguments.json / .record.json pairs and lab-keys.json)."""
 
 from __future__ import annotations

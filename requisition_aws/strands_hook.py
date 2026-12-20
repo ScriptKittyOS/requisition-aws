@@ -67,7 +67,7 @@ A result that reaches the hook without having passed its admission (its handler 
 Wrap answered without calling the tool) is recorded (``unadmitted_result``), reported as a failure and turned into an
 error saying that whether the tool ran is not known: never silent, never a claim the hook cannot know.
 
-F1 (fence.py): every signed record read enters the store's position memory (a different
+The position memory (fence.py): every signed record read enters the store's position memory (a different
 record at a held position: ``authority_equivocated``, both kept as evidence), and the admission claim
 covers the statement and the approval it names (``approval_already_used`` for a re-minted statement).
 It holds while this hook's store survives (the agent host's own file).
@@ -78,7 +78,7 @@ has no ``from_env``), so nothing here can refuse a store that is not shared; the
 session and tool-use id each have their own store; the release rule in gate.py is what keeps one approval to one
 run between them: only the host whose answer said ``replayed: false`` runs the tool.
 
-G2 (catalog.py): for a v2 act type (one whose schema pins ``tool_digest``) the
+The tool digest (catalog.py): for a v2 act type (one whose schema pins ``tool_digest``) the
 digest is RECOMPUTED at every callback, the resume included, from ``event.selected_tool.tool_spec``:
 the definition the agent's model was given (the hook does not list an MCP server again). A digest the
 registration does not pin is ``catalog_drift``; a definition the encoder cannot encode is
@@ -171,7 +171,7 @@ class RequisitionHook(HookProvider):
         self.records: list[dict] = []  # every statement and decision seen, for the offline check
         self._allowed: dict[str, tuple[str, Decision]] = {}  # toolUseId -> (statement_id, the allow)
         self._args_of: dict[str, dict] = {}  # toolUseId -> the arguments object, for the outcome's offline check
-        self._digest_of: dict[str, str] = {}  # toolUseId -> the tool digest recomputed at this call (G2)
+        self._digest_of: dict[str, str] = {}  # toolUseId -> the tool digest recomputed at this call
         self._staged: dict[str, dict] = {}  # toolUseId -> an allow staged by the before-hook, bound in the middleware
         self._passed: dict[str, tuple[Any, Any]] = {}  # toolUseId -> (the input handed to the tool, the approved one)
         self._installed: "weakref.WeakSet[Any]" = weakref.WeakSet()  # the agents this hook's middleware is on
@@ -273,7 +273,7 @@ class RequisitionHook(HookProvider):
             self._cancel(event, "tool input is not an object; denied")
             return
         digest = None
-        if binding.pinned_digests:  # G2: recomputed from the tool as the model sees it NOW
+        if binding.pinned_digests:  # tool digest: recomputed from the tool as the model sees it NOW
             selected = getattr(event, "selected_tool", None)
             if selected is None:
                 self._cancel(event, "catalog_unreadable: no selected tool to digest; the tool did not run (fail closed)")
@@ -423,7 +423,7 @@ class RequisitionHook(HookProvider):
                                              "the tool did not run")
             return
         # at most one tool use per statement, always: the claim is a conditional write BEFORE the tool runs, so two
-        # tool uses that resolve to one statement cannot both run. F1: it covers the statement AND the approval it
+        # tool uses that resolve to one statement cannot both run. The position memory: it covers the statement AND the approval it
         # names, in one transaction (fence.py)
         admission = self.gate.claim(decision, {"tool_use_id": tool_use_id, "tool": staged["name"], "state": "admitted",
                                                "form": "strands"})

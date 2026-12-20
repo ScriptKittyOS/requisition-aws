@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""G1: the Gateway REQUEST interceptor under stateless MCP 2026-07-28.
+"""The caller source: the Gateway REQUEST interceptor under stateless MCP 2026-07-28.
 
 Measured: the interceptor refuses any tools/call without
 ``Mcp-Session-Id`` (interceptor.py:203-206 in the version before stateless MCP), puts that session into the signed act (:207)
 and keys the call on it (:212). MCP 2026-07-28 removes the header ("An Mcp-Session-Id header on a
 request: ignore it", transports/streamable-http#backward-compatibility, read 2026-11-10).
 
-G1:
+The caller:
 * the caller key: under ``AWS_IAM`` inbound (the deployed Gateway) the SigV4
   access-key id parsed from the forwarded ``Authorization`` header (passRequestHeaders; the Gateway
   authenticated it before invoking the interceptor; the Lambda cannot re-verify it); under
@@ -23,7 +23,7 @@ G1:
 Decided:
 * that the Gateway forwards the SigV4 ``Authorization`` to an interceptor under AWS_IAM is NOT
   measured. The caller-key source is configuration (``sigv4``, the default since 0.2.1; ``jwt``;
-  ``legacy_session``, the pre-G1 behaviour, only acknowledged); a missing key is FAIL_CLOSED with
+  ``legacy_session``, the earlier behaviour, only acknowledged); a missing key is FAIL_CLOSED with
   ``data.code = "caller_identity_absent"``; every tools/call logs the request's header NAMES (never a
   value), so one live call measures it.
 * deny by default kept: an allowlist of methods, everything else -32601; a gated tools/call
@@ -132,7 +132,7 @@ def jwt_caller(jwks, clock):
     """A factory, called inside each test, so a missing interface fails the test (not its setup)."""
 
     def build(**kw):
-        from requisition_aws.caller import JwtCaller  # the interface G1 adds
+        from requisition_aws.caller import JwtCaller  # the interface this change adds
 
         return JwtCaller(ISSUER, jwks, **({"audiences": (AUDIENCE,)} | kw), clock=clock)
 
@@ -142,7 +142,7 @@ def jwt_caller(jwks, clock):
 @pytest.fixture
 def sigv4_caller():
     def build():
-        from requisition_aws.caller import SigV4Caller  # the interface G1 adds
+        from requisition_aws.caller import SigV4Caller  # the interface this change adds
 
         return SigV4Caller()
 
@@ -495,7 +495,7 @@ def test_jwt_inbound_runs_the_flow_and_refuses_an_unverified_token(gate, fake, j
     assert body_of(ic.handle(call_event(sigv4(AKID_A), 4)))["error"]["code"] == icp.FAIL_CLOSED
 
 
-def test_the_acknowledged_legacy_session_source_is_the_pre_g1_behaviour(gate, fake):
+def test_the_acknowledged_legacy_session_source_is_the_earlier_behaviour(gate, fake):
     # (until 0.2.1 this was the default; it is now built only acknowledged, test_caller_binding.py)
     # the raw Mcp-Session-Id is the signed session and part of the call key; no session: refused
     ic = build_ic(gate, LegacySessionCaller(acknowledged=True))
@@ -649,7 +649,7 @@ def test_from_env_selects_the_caller_source(fake, tmp_path, jwks, rsa_key):
     assert "awaiting approval" in text(default, call_event(sigv4(AKID_A), 7))["result"]["content"][0]["text"]
     assert text(default, call_event(None, 8, modern=False, session="s-1"))["error"]["data"]["code"] == "caller_identity_absent"
     legacy = icp.from_env({**base, "REQUISITION_STORE": str(tmp_path / "s0.json"), "REQUISITION_CALLER_SOURCE": "legacy_session",
-                           "REQUISITION_ALLOW_LEGACY_SESSION_CALLER": "1"})  # the acknowledged pre-G1 source
+                           "REQUISITION_ALLOW_LEGACY_SESSION_CALLER": "1"})  # the acknowledged earlier source
     assert text(legacy, call_event(sigv4(AKID_A), 7))["error"]["data"]["code"] == "caller_identity_absent"
     assert "awaiting approval" in text(legacy, call_event(None, 8, modern=False, session="s-1"))["result"]["content"][0]["text"]
     iam = icp.from_env({**base, "REQUISITION_STORE": str(tmp_path / "s1.json"), "REQUISITION_CALLER_SOURCE": "sigv4"})

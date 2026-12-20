@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""Complete the v2 registration payload with the Gateway's tool digest (G2). Local only:
+"""Complete the v2 registration payload with the Gateway's tool digest. Local only:
 it reads two files and writes one; no network, no AWS, no Requisition call.
 
     python deploy/registration/fill_gateway_digest.py \

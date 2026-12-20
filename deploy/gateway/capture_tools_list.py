@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""OPERATOR-RUN, read only: list the Gateway's tools and print each listed tool's digest (G2). It sends tools/list (and its follow-up pages) and nothing else; it never invokes a tool.
+"""OPERATOR-RUN, read only: list the Gateway's tools and print each listed tool's digest. It sends tools/list (and its follow-up pages) and nothing else; it never invokes a tool.
 
     # dry: says what it would do, sends nothing
     python deploy/gateway/capture_tools_list.py
@@ -70,12 +70,30 @@ def post_once(url: str, body: bytes, headers: dict) -> bytes:
     return raw
 
 
-def live_pages(url: str, profile: str, region: str) -> list:  # pragma: no cover - the live read
+def aws_credentials(profile: str | None, region: str):
+    """The credentials the request is signed with. None, an unknown profile, an expired sign-in or a
+    role AWS refuses stops here, in one line."""
     import boto3
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    whose = f"the profile {profile}" if profile else "the boto3 default chain"
+    try:
+        found = boto3.Session(profile_name=profile, region_name=region).get_credentials()
+        if found is not None:
+            return found.get_frozen_credentials()
+        why = "none found"
+    except BotoCoreError as error:
+        why = " ".join(str(error).split())
+    except ClientError as error:  # the code only: AWS's message can quote the signed request, its headers included
+        why = f"AWS answered {error.response.get('Error', {}).get('Code')!r} to {error.operation_name}"
+    raise SystemExit(f"refused: no AWS credentials for {whose} ({why}); nothing sent")
+
+
+def live_pages(url: str, profile: str, region: str) -> list:  # pragma: no cover - the live read
     from botocore.auth import SigV4Auth
     from botocore.awsrequest import AWSRequest
 
-    credentials = boto3.Session(profile_name=profile, region_name=region).get_credentials().get_frozen_credentials()
+    credentials = aws_credentials(profile, region)
     pages, cursor = [], None
     for n in range(MAX_PAGES):
         params = {"cursor": cursor} if cursor else {}

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""F1: the relying party's own memory, kept outside
+"""The position memory: the relying party's own memory, kept outside
 Requisition's rollback domain. The interfaces below:
 
 INTERFACE (requisition_aws/store.py; requisition_aws/fence.py holds the codes and helpers):

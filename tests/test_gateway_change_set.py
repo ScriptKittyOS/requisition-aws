@@ -1,22 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""G1/G2: the AWS change is ONE operator-run CloudFormation
+"""The AWS change is ONE operator-run CloudFormation
 change set on the Gateway's stack, never an imperative UpdateGateway (a later full deploy of the stack would
 silently revert it, and it drifts the stack). Nothing in this repository runs it.
 
 What the change set carries:
-* G1: the Gateway's MCP ``SupportedVersions`` listing every version it keeps (UpdateGateway and the
+* The caller source: the Gateway's MCP ``SupportedVersions`` listing every version it keeps (UpdateGateway and the
   template property REPLACE the list: https://aws.amazon.com/blogs/machine-learning/how-agentcore-gateway-supports-the-mcp-2026-07-28-spec/,
   read 2026-11-10);
-* G2: ``InterceptionPoints: [REQUEST, RESPONSE]`` with passRequestHeaders kept true (the tool
+* The tool digest: ``InterceptionPoints: [REQUEST, RESPONSE]`` with passRequestHeaders kept true (the tool
   definitions reach the interceptor only at RESPONSE, gateway-interceptors-types.html; the deployed
   stack's template has REQUEST only);
-* D2: invoke of the interceptor restricted to the Gateway (a Lambda permission whose principal is the
-  AgentCore service and whose ``SourceArn`` is this Gateway).
+* The invoke permission: a Lambda permission whose principal is the AgentCore service and whose ``SourceArn`` is this
+  Gateway. It only adds an allow: by itself it restricts no one (the LIMIT in the script's header).
 
 It creates the change set, describes it, and refuses to
 execute one that would Remove or Replace any resource (if the Gateway shows Replace, that refusal is
-the finding to report). Without ``--go`` it writes nothing. These tests run it with a stub ``aws``
+the finding to report). Without ``--go`` it makes no AWS call and writes only the patched template
+and its diff, to a local folder. These tests run it with a stub ``aws``
 first on PATH that records its arguments: no real AWS call is possible.
 """
 
@@ -69,19 +70,19 @@ def test_it_refuses_a_change_set_that_removes_or_replaces():
     assert "Remove" in text and "Replace" in text and "refus" in text.lower()
 
 
-def test_g1_lists_every_version_the_gateway_keeps():
+def test_the_change_lists_every_version_the_gateway_keeps():
     text = SCRIPT.read_text()
     assert "SupportedVersions" in text
     for version in ("2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"):
         assert version in text
 
 
-def test_g2_adds_response_beside_request_with_headers_passed():
+def test_the_change_adds_response_beside_request_with_headers_passed():
     text = SCRIPT.read_text()
     assert "RESPONSE" in text and "REQUEST" in text and "PassRequestHeaders: true" in text
 
 
-def test_d2_restricts_invoke_of_the_interceptor_to_the_gateway():
+def test_the_change_adds_an_invoke_permission_with_the_gateway_as_its_source():
     text = SCRIPT.read_text()
     assert "AWS::Lambda::Permission" in text and "SourceArn" in text and "bedrock-agentcore.amazonaws.com" in text
 

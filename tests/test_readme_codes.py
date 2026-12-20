@@ -29,6 +29,8 @@ NOT_CODES = {
     "list_changed",
     # settings, names of the package and of its demos
     "legacy_session", "requisition_aws", "aws_demo", "propose_execute",
+    # the Hex package name of the Elixir receipt verifier (README "Install": the names this project publishes under)
+    "requisition_receipt_verifier",
     # the names of a checker in the code table, and KeyRegistry's constructors
     "aws_lib", "from_bytes", "from_file", "from_env",
 }

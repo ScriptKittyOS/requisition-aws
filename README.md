@@ -38,8 +38,8 @@ listed in `THIRD-PARTY.md`.
 | `demo/run_interceptor_local.py` | The interceptor demo. |
 | `demo/run_target_local.py` | The target-form demo. |
 | `demo/run_airgap.py` | Re-checks a finished run's records in `docker run --rm --network none` after a network probe, then shows a one-character change FAIL. |
-| `requisition_aws/fence.py` | **F1, the relying party's own memory.** Every signed record a form reads (statement, decision, outcome) is remembered by its signed `(chain_scope, sequence)`; a different record at a held position is refused `authority_equivocated` and both are kept as evidence. Before acting on an allow, every form claims the statement **and** the `approval_request_id` it names, so a re-minted statement for an approval already acted on is refused `approval_already_used`. `Store.admit` does all of it in one transaction, persisted before the effect. No ordering rule: the lab's chain is the whole account's, so gaps are normal. |
-| `bin/verify_chain.py` | **F1b, a stranger's offline check** of one account chain export against held records (a relying party's position memory or evidence): `link_broken`, `sequence_gap`, `sequence_duplicate`, `export_not_from_genesis`, `held_record_differs`, `export_short`, `equivocation`, `signature_invalid`, `held_record_invalid`, `held_other_scope`, `pq_missing`, and the others its docstring lists (every one a row of the code table below). Stdlib plus two pinned vendored files: the Ed25519 routine copied from Requisition's `verify_receipt.py`, and `mldsa.py`. A rotated key's records verify inside the key's signing window (an honest rotated history passes); a key the key rule refuses (revoked, outside its window, a signer not accepted) is a trust refusal under the rule's own code, never `signature_invalid`. It judges the export it is given, not the live service. |
+| `requisition_aws/fence.py` | **The relying party's own memory.** Every signed record a form reads (statement, decision, outcome) is remembered by its signed `(chain_scope, sequence)`; a different record at a held position is refused `authority_equivocated` and both are kept as evidence. Before acting on an allow, every form claims the statement **and** the `approval_request_id` it names, so a re-minted statement for an approval already acted on is refused `approval_already_used`. `Store.admit` does all of it in one transaction, persisted before the effect. No ordering rule: the lab's chain is the whole account's, so gaps are normal. |
+| `bin/verify_chain.py` | **A stranger's offline check** of one account chain export against held records (a relying party's position memory or evidence): `link_broken`, `sequence_gap`, `sequence_duplicate`, `export_not_from_genesis`, `held_record_differs`, `export_short`, `equivocation`, `signature_invalid`, `held_record_invalid`, `held_other_scope`, `pq_missing`, and the others its docstring lists (every one a row of the code table below). Stdlib plus two pinned vendored files: the Ed25519 routine copied from Requisition's `verify_receipt.py`, and `mldsa.py`. A rotated key's records verify inside the key's signing window (an honest rotated history passes); a key the key rule refuses (revoked, outside its window, a signer not accepted) is a trust refusal under the rule's own code, never `signature_invalid`. It judges the export it is given, not the live service. |
 | `bin/export_chain.sh` | The read-only SQL export of one account chain (`psql`, a READ ONLY transaction, `COPY (SELECT ... ORDER BY sequence) TO STDOUT` as CSV; the scope only as a `psql` variable). Point it at a copy made by Requisition's scratch-database wrapper, or at the demo database. |
 | `demo/run_rollback_local.py` | **The rollback demo, local only.** It runs inside Requisition's scratch-database wrapper (a database created for the run and dropped after it) on a copy of the demo database, with a second server on another port, started with the command the operator gives (`--server-cmd`, or `ROLLBACK_SERVER_CMD`; Requisition's scratch-server script states it). The source database (`--source-db`), the live server's port (`--live-port`, or the port of `REQUISITION_URL`) and the seed file (`--seed`, or `REQUISITION_SEED`) are given by the operator too; the demo holds no name of a database or a server, no command of the server and no place inside its checkout. The refund runs once; the database is restored to before the mint; the restored service re-mints and would allow again; the target refuses `authority_equivocated`; `verify_chain.py` FAILs the restored export. `--dry-run` checks the copy and the restore round trip without a server. Its claim, word for word: "If Requisition's database is rolled back, the same executor, with its own records intact, refuses to act again, and the rollback leaves two different records signed by the service's key at one chain position, which anyone can check offline. Lab profile, lab key. (when nothing was appended between the snapshot and the mint; step 7 checks this and stops otherwise)." |
 | `demo/rehearse.sh` | The one-command dress rehearsal: the Strands demo, the interceptor, the target, then the airgap check. Each step prints a short transcript through `demo/present.py`, with credentials elided. `REHEARSE_DRY=1` runs all four against a local fake. |
@@ -50,22 +50,31 @@ The package is `requisition_aws`; its one dependency outside the standard librar
 carries the vendored ML-DSA verifier (`bin/vendor/mldsa.py`) inside the package. From PyPI:
 
 ```sh
-python3 -m pip install requisition-aws==0.5.0
+python3 -m pip install requisition-aws==0.5.1
 ```
 
-On a machine without network access, use the release's offline bundle: the wheel, the wheel of every dependency,
-and a `requirements.txt` that pins each of them by SHA-256. In the unpacked bundle:
+These are the only package names this project publishes under: `requisition-aws` on PyPI (<https://pypi.org/project/requisition-aws/>), `requisition-ts` on npm (<https://www.npmjs.com/package/requisition-ts>) and `requisition_receipt_verifier` on Hex (<https://hex.pm/packages/requisition_receipt_verifier>). A package with a similar name on any registry is not ours.
+
+On a machine without network access, use the release's offline bundle (`requisition_aws-0.5.1-offline-linux_x86_64.tar.gz`
+or `requisition_aws-0.5.1-offline-linux_aarch64.tar.gz`, attached to the GitHub release): the wheel, the wheel of every
+dependency, and a `requirements.txt` that pins each of them by SHA-256. In this order:
+
+1. Check the bundle file before you unpack it: [`SECURITY.md`](SECURITY.md), "Verify this release", step 2 (the release
+   key's signature on the two digest lists) and step 3 (the file's digest in those lists). When the bundle is the only
+   release file you downloaded, add `--ignore-missing` to the two commands of step 3; the bundle's line must say `OK`.
+2. Unpack it: `tar -xzf requisition_aws-0.5.1-offline-linux_x86_64.tar.gz`
+3. Install, in the unpacked folder:
 
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install --no-index --find-links wheels --require-hashes -r requirements.txt
 ```
 
-pip installs only files whose SHA-256 is listed, and `--no-index` keeps it off the network. The bundle's `README.md`
-says how to check the bundle itself before installing. The scripts in `bin/` and `demo/` are not in the wheel; they
-are in the source archive and in this repository.
+pip installs only files whose SHA-256 `requirements.txt` lists, and `--no-index` keeps it off the network. That list
+comes with the bundle, so it does not prove where the bundle came from; step 1 does. The scripts in `bin/` and `demo/`
+are not in the wheel; they are in the source archive and in this repository.
 
-### The offline verifiers' answers (0.5.0)
+### The offline verifiers' answers (0.5.1)
 
 Records of version 1 (ML-DSA-87 and ECDSA P-384 signature lines, judged under `--floor nss` or `--floor commercial`)
 and the cutover instant `--pq-required-from` are read by the offline verifier kit's receipt verifier from its release
@@ -144,7 +153,8 @@ post-quantum half (`pq_missing`, the co-signature's codes, the record's own ML-D
 checkpoint. `bin/verify_chain.py` exits 0 ok, 8 ok under a key that is not a lab KMS key (`lab_dev_key`), 1 FAIL,
 2 usage (every input file within the same bound); it takes `--allow-classical-only`. Every refusal ends with `verdict_code: <code>`, and so does a usage error that names the
 form of an input it read (`record_form_ambiguous`, `key_algorithm_unknown`). Every code is a row of one table shared
-by every public verifier of these records, `tests/vectors/conformance/codes.json`; the record checks'
+by the verifiers of the offline verifier kit and the `requisition-aws` and `requisition-ts` packages,
+`tests/vectors/conformance/codes.json`; the record checks'
 `RecordInvalid.code` and `KeyError_.code` use it too. The gate's release and admission codes (`release_unstated`,
 `release_mismatch`, `allow_already_released`, `approval_already_used`, `authority_equivocated`) are the gate's own,
 not rows of that table. The codes of each checker of this package, as the table lists them (`tests/test_readme_codes.py`
@@ -215,6 +225,8 @@ Preconditions, on the Requisition server the demo talks to (`REQUISITION_URL`):
    (`rqc_<16 hex>_<64 hex>_<8 hex>`, lower-case hex, nothing before or after it, a trailing newline included): the
    `Client` refuses any other value when it is built or its credential replaced, the interceptor's re-read and the
    Lambda entry refuse it too, and every such refusal names the form, never the value.
+4. You have the server's key file (`REQUISITION_LAB_KEY_FILE`): a file with the bytes its `GET /v1/keys` serves, taken
+   from whoever runs the server, not from that answer. The demo compares the two and refuses when they differ.
 
 ```sh
 cd requisition-aws
@@ -224,6 +236,7 @@ export REQUISITION_SEED=/path/to/seed.json    # required: the seed file the serv
 export REQUISITION_URL=http://127.0.0.1:4000   # your Requisition server
 export REQUISITION_CRED='rqc_...'        # never printed; elided from the transcript
 export REQUISITION_PRINCIPAL='rqp_...'
+export REQUISITION_LAB_KEY_FILE=/path/to/lab-keys.json # required: the demo refuses unless GET /v1/keys serves these bytes
 # export REQUISITION_SOCKET=/path.sock   # only if the server runs with REQUISITION_LAB_SOCKET=true
 uv run python demo/run_demo.py --scripted \
   --transcript "$REQUISITION_DEMO_DIR/log/demo-scripted.txt"     # no model
@@ -241,7 +254,8 @@ When the agent's tool call is held, the run prints `APPROVE AT <REQUISITION_URL>
 approver accounts approve in the console. The app polls `GET /v1/sanction-requests/<id>`, resumes,
 and the stub prints `REFUND SENT` only on a signed allow. The run then executes the same statement
 under a fresh nonce, which is a signed deny `statement_spent`. Finally it checks every record
-offline. Records, the pinned `GET /v1/keys` file and the store go to `<transcript>-records/`.
+offline. Records, the pinned `GET /v1/keys` file and the store go to a folder beside the transcript, named after it
+without its extension: `demo-scripted.txt` gives `demo-scripted-records/`.
 
 Check before the live run:
 
@@ -309,13 +323,13 @@ The tool runs **only** on a checked allow, before its `exec_not_after`, and **at
 |---|---|
 | `REQUISITION_URL`, `REQUISITION_CRED`, `REQUISITION_PRINCIPAL` | The `/v1` caller. |
 | `REQUISITION_GATEWAY_ID` | This gateway's id, set at deploy. It is used instead of `GATEWAY_ARN`, which is documented for HTTP targets only. |
-| `REQUISITION_TOOLS` | JSON mapping `{"<target>___<tool>": "<act type>"}`. AWS's tool naming is `${target_name}___${tool_name}`. A v2 act type that pins several tool digests takes `{"act_type": ..., "tool_digest": "<this gateway's digest>"}` (G2). |
-| `REQUISITION_CALLER_SOURCE` | `sigv4` (the default since 0.2.1: the SigV4 access-key id of the forwarded `Authorization`), `jwt` (with `REQUISITION_JWT_ISSUER`, `REQUISITION_JWT_JWKS_FILE`, and `REQUISITION_JWT_AUDIENCE` and/or `REQUISITION_JWT_CLIENTS`), or `legacy_session` (the pre-G1 behaviour, unverified; only with the next row). Any other value refuses to start. See `requisition_aws/caller.py`. |
+| `REQUISITION_TOOLS` | JSON mapping `{"<target>___<tool>": "<act type>"}`. AWS's tool naming is `${target_name}___${tool_name}`. A v2 act type that pins several tool digests takes `{"act_type": ..., "tool_digest": "<this gateway's digest>"}`. |
+| `REQUISITION_CALLER_SOURCE` | `sigv4` (the default since 0.2.1: the SigV4 access-key id of the forwarded `Authorization`), `jwt` (with `REQUISITION_JWT_ISSUER`, `REQUISITION_JWT_JWKS_FILE`, and `REQUISITION_JWT_AUDIENCE` and/or `REQUISITION_JWT_CLIENTS`), or `legacy_session` (the earlier behaviour, unverified; only with the next row). Any other value refuses to start. See `requisition_aws/caller.py`. |
 | `REQUISITION_TARGET_CALLER_HEADER` | Default `X-Requisition-Caller`, an HTTP header name. An allowed `tools/call` passed on carries this header set to the interceptor's caller key (overwriting any value the client sent; a client value is never passed on), for the target's `REQUISITION_CALLER_HEADER`. The target does not verify it: it can trust it only when it accepts traffic solely from the gateway and the gateway's interceptor sets it. Neither is measured live. |
 | `REQUISITION_ALLOW_LEGACY_SESSION_CALLER` | `1` or `0`; unset means `0`. **Required to start with `legacy_session`** (and, on the target, to start without `REQUISITION_CALLER_HEADER`). The `Mcp-Session-Id` text is not a caller identity: a second caller sending the first caller's text spends the first caller's approval. With `1` it starts and logs `UNVERIFIED CALLER` at WARNING on every start. |
 | `REQUISITION_SEED` | The lab seed file holding each act type's `display_schema`. |
 | `REQUISITION_STORE` | The idempotency store path, in a folder of this account that no other account may write (refused otherwise). |
-| `REQUISITION_ALLOW_SINGLE_INSTANCE_STORE` | **Required to start, on the interceptor and on the target**: exactly `1`. The store is one local file, seen by one instance (a Lambda execution environment, a Runtime microVM), and this package has no shared conditional-write store. Unset or `0`, the entry point refuses to start (the Lambda refuses every call). `1` is for a local run or a demo, where one instance runs; it is logged at WARNING on every start. With several instances an approval still runs the tool at most once, but a retry that reaches another instance is refused there and needs a new approval, and the rollback memory (F1) is per instance. |
+| `REQUISITION_ALLOW_SINGLE_INSTANCE_STORE` | **Required to start, on the interceptor and on the target**: exactly `1`. The store is one local file, seen by one instance (a Lambda execution environment, a Runtime microVM), and this package has no shared conditional-write store. Unset or `0`, the entry point refuses to start (the Lambda refuses every call). `1` is for a local run or a demo, where one instance runs; it is logged at WARNING on every start. With several instances an approval still runs the tool at most once, but a retry that reaches another instance is refused there and needs a new approval, and the rollback memory is per instance. |
 | `REQUISITION_STORE_BACKEND` | The store's kind. `file` is the default and the only one built; any other value refuses to start. A shared backend would be added here (`requisition_aws/store.py`, `BACKENDS`) and would start without the opt-in above. |
 | `REQUISITION_AGENT` | The `agent` member of the arguments object. |
 | `REQUISITION_APPROVAL_BASE` | The console base URL used in approval links. |
@@ -382,7 +396,7 @@ Each method on it is one an agent needs in order to call a
 gated tool, and none of them reaches an effect. The cost: a 2026-07-28 client cannot subscribe to `list_changed`
 notifications through this Gateway (`subscriptions/listen`), so it has to list again.
 
-For a v2 act type that pins tool digests (G2, `requisition_aws/catalog.py`):
+For a v2 act type that pins tool digests (`requisition_aws/catalog.py`):
 
 - The RESPONSE interception point on `tools/list` withholds a drifted tool and marks it. The mark is keyed by
   gateway id, tool and pin, so a re-pin (a new registration, which two approver accounts approve) is not blocked
@@ -465,7 +479,7 @@ The fixtures under `tests/fixtures/interceptor/` are each labelled "AWS document
 - **Approvers.** The demos' acts are approved by two separate accounts ("two approver accounts"), held by one
   person in the lab (the signed records' `hands` member says so). Web sign-in has no second factor.
 - **Single use.** In Requisition's evaluation environment, where its execute API runs, single use holds
-  within one database, not across a restore or clone, and that stays open at Requisition. F1 (`fence.py`) adds a refusal by **the executor
+  within one database, not across a restore or clone, and that stays open at Requisition. The fence (`fence.py`) adds a refusal by **the executor
   that already acted, with its store intact**: after a rollback the restored service re-mints the approval under a new statement id, and that
   executor refuses it (`authority_equivocated` when the re-mint lands at a position it holds,
   `approval_already_used` otherwise). Not covered:

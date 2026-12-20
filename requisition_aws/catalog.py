@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""The tool-definition digest (G2): the rug-pull refusal.
+"""The tool-definition digest: the rug-pull refusal.
 
 ``tool_digest`` is the lower-case hex SHA-384 of ``CanonicalPayload`` v3 (``canonical.encode``, the
 act hash's own encoder) over the definition's present members among ``name``, ``title``,
@@ -109,7 +109,7 @@ def legacy_mark_key(gateway_id: str, tool: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m requisition_aws.catalog",
-                                     description="Clear the interceptor's G2 catalog marks (the operator's command).")
+                                     description="Clear the interceptor's catalog marks (the operator's command).")
     parser.add_argument("--clear-mark", nargs=2, metavar=("GATEWAY_ID", "TOOL"), required=True)
     parser.add_argument("--store", default=None, help="the interceptor's store file (default: REQUISITION_STORE)")
     try:

@@ -183,7 +183,7 @@ class FakeRequisition:
     def refuse(self, request_id):
         self.requests[request_id]["refused"] = "approval_expired_at_execution"
 
-    # --- the database as an operator sees it (F1: rollback) --------------------------------------
+    # --- the database as an operator sees it (rollback) --------------------------------------
 
     def snapshot(self):
         """A dump of every row (requests, statements, nonce claims, spends, the chains, outcomes,

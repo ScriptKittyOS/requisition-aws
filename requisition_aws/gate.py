@@ -92,7 +92,7 @@ The newer routes, when the server has them (``client.py``'s feature check; other
   SHA-256 of the result bytes). It never raises: the effect has happened; a report that cannot be
   made is returned as its status for the caller to show.
 
-F1 (fence.py): every signed record read here (the statement, the decision, the outcome
+The position memory (fence.py): every signed record read here (the statement, the decision, the outcome
 record), after its signature checks, enters the Store's position memory; a record at a held position
 with a different hash raises ``authority_equivocated`` (both kept as evidence). ``claim`` is the one
 claim every form makes before acting on an allow: the release held by this store (above), then, atomically, the
@@ -222,7 +222,7 @@ class Decision:
 def arguments_object(agent: str, session: str, tool: str, tool_args: dict, tool_digest: str | None = None) -> dict:
     """The arguments object of the demo's argument rows (Requisition's demo seed file, the set aws_demo):
     ``{agent, session, tool, args}``. ``tool`` holds the act type name (the seed's enum). A v2 row
-    (G2) adds ``tool_digest``: the digest of the tool definition the call is made under."""
+    adds ``tool_digest``: the digest of the tool definition the call is made under."""
     out = {"agent": agent, "session": session, "tool": tool, "args": tool_args}
     if tool_digest is not None:
         out["tool_digest"] = tool_digest
@@ -769,7 +769,7 @@ class Gate:
         record = answer.get("record")
         if not _is_signed_outcome(record, decision):
             return "not recorded: the answer carries no outcome record bound to this allow"
-        if self.keys is None:  # F1: an unverified record is never remembered
+        if self.keys is None:  # position memory: an unverified record is never remembered
             return "not recorded: no pinned key file"
         reason = self.keys.check(record)
         if reason is not None:
@@ -834,14 +834,14 @@ class Gate:
     def _pq_by_policy(self, envelope: dict) -> bool:
         return (self.keys is not None and not self.allow_classical_only and self.keys.pq_expected(envelope))
 
-    # --- F1: the position memory and the claim (fence.py) -------------------------------------------
+    # --- the position memory and the claim (fence.py) -------------------------------------------
 
     def _remember(self, envelope: dict) -> fence.Admission:
         """Every signed record read, after its signature checks: remembered by its signed position; a
         different record at a held position is refused (both kept as evidence). Without a pinned key
         file nothing was verified, so nothing is remembered: refused (fail closed)."""
         if self.keys is None:
-            raise RecordInvalid("no pinned key file: an unverified record is never remembered (F1); refused", "key_file_absent")
+            raise RecordInvalid("no pinned key file: an unverified record is never remembered; refused", "key_file_absent")
         try:
             admission = self.store.admit(envelope)
         except ValueError:

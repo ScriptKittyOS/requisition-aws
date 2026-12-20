@@ -17,7 +17,7 @@ from .test_rollback_guards import _free_port, scratch_env  # noqa: F401  (scratc
 from .test_rollback_demo import demo
 
 
-def test_d1_no_server_command_is_built_in(scratch_env, tmp_path):
+def test_no_server_command_is_built_in(scratch_env, tmp_path):
     assert not hasattr(demo, "DEFAULT_SERVER_CMD")
     with pytest.raises(demo.Refused, match="name the command that starts Requisition's scratch server"):
         demo.ScratchLab(source_db="demo_source", port=_free_port(), server_cmd="", out_dir=tmp_path, t=Transcript())
@@ -56,7 +56,7 @@ def _wrapper_and_slow_server(port, tmp_path):
     return f"{sys.executable} {wrapper}"
 
 
-def test_d2_stop_returns_only_once_the_port_is_closed(scratch_env, tmp_path):
+def test_stop_returns_only_once_the_port_is_closed(scratch_env, tmp_path):
     port = _free_port()
     lab = demo.ScratchLab(source_db="demo_source", port=port,
                           server_cmd=_wrapper_and_slow_server(port, tmp_path), out_dir=tmp_path, t=Transcript(),
@@ -71,7 +71,7 @@ def test_d2_stop_returns_only_once_the_port_is_closed(scratch_env, tmp_path):
     assert lab.proc is None
 
 
-def test_d2_a_port_still_open_after_the_bounded_wait_is_a_loud_failure(scratch_env, tmp_path):
+def test_a_port_still_open_after_the_bounded_wait_is_a_loud_failure(scratch_env, tmp_path):
     port = _free_port()
     up = f"ROLLBACK SCRATCH SERVER UP on 127.0.0.1:{port}, database scratch_20261110120000_1_2, job queues off, pid 1"
     lab = demo.ScratchLab(source_db="demo_source", port=port,

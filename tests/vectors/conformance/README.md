@@ -1,6 +1,6 @@
 # Conformance corpus of the offline verifiers
 
-One set of input files and one table of expected verdicts that every public verifier of Requisition's records runs:
+One set of input files and one table of expected verdicts that the verifiers named here run:
 the Python receipt verifier (`verify_receipt.py`), the Elixir receipt verifier (the Hex package
 `requisition_receipt_verifier`), the lab record verifier (`lab-verify`), the offline record verifier
 (`verify_offline.py`, in this kit and in the `requisition-aws` package), the chain verifier of `requisition-aws`
@@ -20,6 +20,8 @@ public halves, and nothing they sign proves anything outside these tests either.
   objects shared by many rows.
 - `codes.json`: the one table of every code these verifiers print (below).
 - `minted.json`: the rows over the minted records (below, "Minted records"); `tools/build.py` adds them to `cases.json`.
+- `needs.json`: the ids of the rows that carry `needs`, derived by the offline verifier kit's `tools/derive-needs.py` (below, "Running it");
+  `tools/build.py` adds the marks to `cases.json` from it and writes none itself.
 - `MANIFEST.sha256`: the SHA-256 of every file above. A runner refuses to give a verdict when one differs.
 - `tools/build.py`, `tools/mldsa87-sign.mjs` and `tools/p384-sign.mjs`: the generator. `python3 -I tools/build.py
   --noble-dir DIR` writes every file; `--check` compares and exits 1 on any difference. DIR holds
@@ -40,7 +42,7 @@ public halves, and nothing they sign proves anything outside these tests either.
 | `expect` | `{"answer": "pass" or "refuse" or "usage", "code": the refusal code or null}` |
 | `held_after` | where present: the held-state file's content after the run, or null for "no file" |
 | `files_of` | where present: the folder that holds the row's files, when it is not the row's id |
-| `needs` | where present: `["mldsa87"]`, the row's verdict rests on an ML-DSA-87 signature checked (below) |
+| `needs` | where present: `["mldsa87"]`, derived and never written by hand: the reference receipt verifier, run on the row with its pinned vendored ML-DSA-87 file absent, answers usage, `mldsa87_unavailable_in_runtime` (below) |
 | `note` | what the row changes, in one sentence |
 
 `answer` is the verdict class: `pass`, `refuse`, `usage`, or `unchecked` (lab-verify's exit 7: an ML-DSA-87
@@ -159,4 +161,29 @@ needs no such runtime, never answers it. No row runs it: a runner's runtime is n
 way a receipt verifier whose runtime cannot check an ML-DSA-87 signature (the Elixir one on an Erlang/OTP whose crypto
 has no ML-DSA-87; the Python one when its pinned `vendor/mldsa.py` is absent or changed) answers a row that names
 `mldsa87` in `needs` with usage, `mldsa87_unavailable_in_runtime` (nothing judged), and every other row as the row
-says: a runner told the runtime lacks it (`--without mldsa87`) expects that answer on those rows, and only there.
+says: a runner told the runtime lacks it (`--without mldsa87`) expects that answer on those rows, and only there, and
+finds the held-state file of such a row as the relying party started with it (the row's `held_state_before`, or none).
+The order of the checks is the same on every runtime: only the ML-DSA-87 step itself answers so, so a row whose answer
+comes before that step (a malformed envelope, a key the key rule refuses, a checkpoint input that is a usage error) is
+answered as the row says on a runtime without ML-DSA-87 and carries no `needs`. The marks are derived from the reference
+verifier's own answers, not written: the kit's `tools/derive-needs.py --write` writes `needs.json`, and `--check`, run by
+`conformance/run.sh`, exits 4 when `needs.json` or the marks of `cases.json` are not that derivation, and 1 when they
+are and the runner, told `--without mldsa87`, gives that verifier alone a RED row; `conformance/run.sh` exits with the
+same code.
+
+What `needs` says, exactly: it marks the rows whose expected answer the reference verifier reaches only after its
+ML-DSA-87 step (it holds a record's family and authority group after its signatures; `elixir/VERDICTS.md`, "Record
+version 1", states the order of the checks). It does not say that the expected
+answer rests on the signature. Of the 166 marked rows (counted from `cases.json`), 52 expect a pass and 114 expect a
+refusal: 66 `lab_authority_group_inconsistent`, 22 `lab_record_family_unsupported`, 6 `signature_invalid`, 4
+`checkpoint_key_fork`, 4 `checkpoint_no_trusted_signature`, 4 `checkpoint_transition_unendorsed`, 3 `signature_malformed`, 2
+`key_revoked`, 1 `line_algorithm_unknown`, 1 `pq_missing` and 1 `required_line_missing`. Most of these refusals are not
+about the ML-DSA-87 signature itself. A verifier without ML-DSA-87 must answer usage, `mldsa87_unavailable_in_runtime`
+(nothing judged), on each of the 166, and a verifier that refuses one of them earlier than the reference does answers
+differently from the reference and is RED under `--without mldsa87`: which is why the order of the checks is part of
+the rule.
+
+A `--without mldsa87` run, and `derive-needs.py`, judge a tree by that tree's own reference verifier (the marks are what
+that verifier answers without its vendored file). `SHA256SUMS` lists that verifier, the runner, `tools/derive-needs.py`,
+the corpus and its marks, and the signed tag of a release covers that list: it is what anchors them together.
+`--without mldsa87` tells the runner what the runtime lacks; it does not probe the verifier.

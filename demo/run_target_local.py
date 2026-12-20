@@ -7,6 +7,7 @@ It runs against the live lab. It serves requisition_aws.mcp_target on
 127.0.0.1 (a random port) and speaks MCP 2026-07-28 to it over HTTP, as a Gateway would. No Gateway, no
 Lambda, no AWS call. The refund tool writes REFUND SENT to a local ledger beside the transcript.
 
+    export REQUISITION_DEMO_DIR=/path/to/demo  # required: req/ is a Requisition checkout (its bin/lab-verify is run)
     export REQUISITION_URL=http://127.0.0.1:4000 REQUISITION_CRED=... REQUISITION_PRINCIPAL=...
     export REQUISITION_LAB_KEY_FILE=...        # required; compared byte for byte with GET /v1/keys
     export REQUISITION_SEED=/path/to/seed.json # required (or --seed): the file the server registered the act type from

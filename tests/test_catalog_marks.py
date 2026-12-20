@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Sudo Apt Holdings LLC (Script Kitty OS & Labs)
-"""Clearing the interceptor's G2 catalog marks.
+"""Clearing the interceptor's catalog marks.
 
 In the first version a mark was keyed by (gateway id, tool) only and nothing cleared it, although the interceptor's
 docstring said "an operator clears it". So one drift disabled the tool for good, and a re-pin (a new registration of the

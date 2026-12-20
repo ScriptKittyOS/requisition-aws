@@ -1610,8 +1610,9 @@ def build(noble_dir):
     # =================================================================== V1 and CUT (added 2026-12-03)
     # V1: a record of version 1 (record format specification 3.5 and 7.5) on the receipt surface, judged under a floor;
     # CUT: a record of version 0 signed at or after the relying party's cutover instant (--pq-required-from). A row
-    # whose verdict rests on checking an ML-DSA-87 signature names it in `needs`: a receipt verifier whose runtime
-    # cannot check ML-DSA-87 answers that row usage, mldsa87_unavailable_in_runtime (nothing judged).
+    # whose verdict rests on checking an ML-DSA-87 signature has `needs`: a receipt verifier whose runtime cannot check
+    # ML-DSA-87 answers that row usage, mldsa87_unavailable_in_runtime (nothing judged). No row is marked here: the marks
+    # are DERIVED (tools/derive-needs.py, needs.json) from the reference verifier's own answers, and added in main().
     p384 = P384(noble_dir)
     at = "2026-12-01T00:00:00Z"
     ML1, ML2, EC1, EC2, ED1, SLH = ("corpus_v1_mldsa87_1", "corpus_v1_mldsa87_2", "corpus_v1_p384_1",
@@ -1678,45 +1679,44 @@ def build(noble_dir):
         other_s = line(EC1, "ecdsa_p384", ec_raw[:48] + (P384_N - s).to_bytes(48, "big"))
         assert r and s
 
-        def v1(case, expect, code, record, keys, floor="nss", needs=False, flags=None, note="", files=None):
+        def v1(case, expect, code, record, keys, floor="nss", flags=None, note="", files=None):
             c.file(case, "record.json", record)
             c.file(case, "keys.json", keys)
             inputs = {"receipt": "record.json", "registry": "keys.json"}
             for member, (name, content) in (files or {}).items():
                 inputs[member] = c.file(case, name, content)
             given = (["--floor", floor] if floor is not None else []) + ["--at", at] + list(flags or [])
-            more = {"needs": ["mldsa87"]} if needs else {}
-            c.case(case, "V1", "receipt", expect, code, inputs, given, note=note, **more)
+            c.case(case, "V1", "receipt", expect, code, inputs, given, note=note)
 
         # the floors and the AND rule
-        v1("v1-nss-mldsa87-alone", "pass", None, v1_record(base, [M["base"]]), keys_file(e_ml1), needs=True,
+        v1("v1-nss-mldsa87-alone", "pass", None, v1_record(base, [M["base"]]), keys_file(e_ml1),
            note="nss: one ML-DSA-87 line that verifies decides alone")
-        v1("v1-nss-both-lines", "pass", None, v1_record(base, [M["base"], P["base"]]), both, needs=True,
+        v1("v1-nss-both-lines", "pass", None, v1_record(base, [M["base"], P["base"]]), both,
            note="nss: an ECDSA P-384 line beside it is not looked at")
         v1("v1-nss-p384-invalid-not-looked-at", "pass", None, v1_record(base, [M["base"], P["other"]]), both,
-           needs=True, note="nss: an ECDSA P-384 line that does not verify is never looked at")
+           note="nss: an ECDSA P-384 line that does not verify is never looked at")
         v1("v1-nss-p384-alone", "refuse", "required_line_missing", v1_record(base, [P["base"]]), both,
            note="nss: an ECDSA P-384 line never stands in for the ML-DSA-87 line")
         v1("v1-nss-no-line", "refuse", "required_line_missing", v1_record(base, []), both, note="no line at all")
         v1("v1-commercial-both-lines", "pass", None, v1_record(base, [M["base"], P["base"]]), both,
-           floor="commercial", needs=True, note="commercial: both lines verify (AND)")
+           floor="commercial", note="commercial: both lines verify (AND)")
         v1("v1-commercial-both-lines-p384-first", "pass", None, v1_record(base, [P["base"], M["base"]]), both,
-           floor="commercial", needs=True, note="commercial: the order of the lines does not matter")
+           floor="commercial", note="commercial: the order of the lines does not matter")
         v1("v1-commercial-p384-other-s", "pass", None, v1_record(base, [M["base"], other_s]), both,
-           floor="commercial", needs=True, note="commercial: the pair (r, n - s) verifies too: there is no low-S rule")
+           floor="commercial", note="commercial: the pair (r, n - s) verifies too: there is no low-S rule")
         v1("v1-commercial-mldsa87-alone", "refuse", "required_line_missing", v1_record(base, [M["base"]]), both,
-           floor="commercial", needs=True, note="commercial: the ML-DSA-87 line alone is not enough")
+           floor="commercial", note="commercial: the ML-DSA-87 line alone is not enough")
         v1("v1-commercial-p384-alone", "refuse", "required_line_missing", v1_record(base, [P["base"]]), both,
            floor="commercial", note="commercial: the ECDSA P-384 line alone is not enough")
         v1("v1-commercial-p384-invalid", "refuse", "signature_invalid", v1_record(base, [M["base"], P["other"]]),
-           both, floor="commercial", needs=True, note="commercial: an ECDSA P-384 line over other bytes")
+           both, floor="commercial", note="commercial: an ECDSA P-384 line over other bytes")
         v1("v1-commercial-mldsa87-invalid", "refuse", "signature_invalid", v1_record(base, [M["other"], P["base"]]),
-           both, floor="commercial", needs=True, note="commercial: an ML-DSA-87 line over other bytes")
+           both, floor="commercial", note="commercial: an ML-DSA-87 line over other bytes")
         v1("v1-commercial-allow-classical-only-lifts-nothing", "refuse", "required_line_missing",
            v1_record(base, [P["base"]]), both, floor="commercial", flags=["--allow-classical-only"],
            note="--allow-classical-only lifts nothing for a record of version 1")
         v1("v1-nss-allow-classical-only-pass", "pass", None, v1_record(base, [M["base"]]), keys_file(e_ml1),
-           needs=True, flags=["--allow-classical-only"], note="the flag changes no verdict of version 1")
+           flags=["--allow-classical-only"], note="the flag changes no verdict of version 1")
         # the floor (the relying party's)
         v1("v1-floor-missing", "usage", "floor_missing", v1_record(base, [M["base"]]), keys_file(e_ml1), floor=None,
            note="no floor given: nothing is judged")
@@ -1749,7 +1749,7 @@ def build(noble_dir):
         # the lines: named, unknown, mismatched, not of version 1
         v1("v1-line-key-not-named-ignored", "pass", None,
            v1_record(base, [line("corpus_v1_not_in_key_file", "slhdsa_shake_256f", b"\x01" * 64), M["base"]]),
-           keys_file(e_ml1), needs=True, note="a line under a key the key file does not name is not looked at, "
+           keys_file(e_ml1), note="a line under a key the key file does not name is not looked at, "
            "whatever its algorithm")
         v1("v1-line-algorithm-unknown-named", "refuse", "line_algorithm_unknown",
            v1_record(base, [line(SLH, "slhdsa_shake_256f", b"\x01" * 64), M["base"]]),
@@ -1758,7 +1758,7 @@ def build(noble_dir):
         v1("v1-line-algorithm-unknown-named-commercial", "refuse", "line_algorithm_unknown",
            v1_record(base, [M["base"], P["base"], line(SLH, "slhdsa_shake_256f", b"\x01" * 64)]),
            keys_file(e_ml1, e_ec1, v1_entry(SLH, "slhdsa_shake_256f", b"\x02" * 64)), floor="commercial",
-           needs=True, note="the same after two lines that verify")
+           note="the same after two lines that verify")
         v1("v1-line-algorithm-mismatch", "refuse", "line_algorithm_mismatch",
            v1_record(base, [line(ML1, "ecdsa_p384", ec_raw)]), keys_file(e_ml1),
            note="a line that names ecdsa_p384 under an mldsa87 key")
@@ -1772,17 +1772,17 @@ def build(noble_dir):
         v1("v1-line-key-named-twice", "refuse", "registry_duplicate_key", v1_record(base, [M["base"]]),
            keys_file(e_ml1, e_ml1), note="the key file names the line's key_id twice")
         v1("v1-line-wrong-mldsa87-key", "refuse", "signature_invalid",
-           v1_record(base, [line(ML2, "mldsa87", ml.signature(ml_sig["base"]))]), keys_file(e_ml2), needs=True,
+           v1_record(base, [line(ML2, "mldsa87", ml.signature(ml_sig["base"]))]), keys_file(e_ml2),
            note="an ML-DSA-87 line checked under another key")
         v1("v1-line-wrong-p384-key", "refuse", "signature_invalid",
            v1_record(base, [M["base"], line(EC2, "ecdsa_p384", ec_raw)]), keys_file(e_ml1, e_ec2),
-           floor="commercial", needs=True, note="an ECDSA P-384 line checked under another key")
+           floor="commercial", note="an ECDSA P-384 line checked under another key")
         v1("v1-mldsa87-context", "refuse", "signature_invalid",
-           v1_record(base, [line(ML1, "mldsa87", ml.signature(ml_ctx))]), keys_file(e_ml1), needs=True,
+           v1_record(base, [line(ML1, "mldsa87", ml.signature(ml_ctx))]), keys_file(e_ml1),
            note="an ML-DSA-87 signature made with a context string: version 1 uses the empty context")
         v1("v1-p384-over-sha256", "refuse", "signature_invalid",
            v1_record(base, [M["base"], line(EC1, "ecdsa_p384", p384.signature(ec_256))]), both, floor="commercial",
-           needs=True, note="an ECDSA P-384 signature over SHA-256 of the bytes, not SHA-384")
+           note="an ECDSA P-384 signature over SHA-256 of the bytes, not SHA-384")
         # the key rule of version 1
         for case, entry, code, note in (
                 ("v1-key-revoked", dict(e_ml1, status="revoked"), "key_revoked", "status revoked"),
@@ -1808,11 +1808,11 @@ def build(noble_dir):
             v1(case, "refuse", code, v1_record(base, [M["base"]]), keys_file(entry), note=note)
         v1("v1-key-verification-not-yet-ended", "pass", None, v1_record(base, [M["base"]]),
            keys_file(dict(e_ml1, status="retired", sign_until="2026-11-25T00:00:00Z", verify_until="2026-12-01T00:00:01Z")),
-           needs=True, note="the instant of verification is --at, one second before verify_until: the key is still "
+           note="the instant of verification is --at, one second before verify_until: the key is still "
            "verified then, whatever the clock of the machine says")
         v1("v1-key-retired-in-window", "pass", None, v1_record(base, [M["base"]]),
            keys_file(dict(e_ml1, status="retired", sign_until="2026-11-25T00:00:00Z",
-                          verify_until="2027-11-25T00:00:00Z")), needs=True,
+                          verify_until="2027-11-25T00:00:00Z")),
            note="a retired key signed inside its window and is still verified")
         v1("v1-key-signed-instant-unreadable", "refuse", "signed_instant_unreadable",
            v1_record(texts["feb30"], [M["feb30"]]), keys_file(e_ml1),
@@ -1821,10 +1821,10 @@ def build(noble_dir):
            keys_file(e_ml1, dict(e_ml1, key_id="corpus_v1_mldsa87_1_again", status="revoked")),
            note="one public key under two ids takes the strictest standing")
         v1("v1-key-p384-rule-on-commercial", "refuse", "key_revoked", v1_record(base, [M["base"], P["base"]]),
-           keys_file(e_ml1, dict(e_ec1, status="revoked")), floor="commercial", needs=True,
+           keys_file(e_ml1, dict(e_ec1, status="revoked")), floor="commercial",
            note="commercial: the ECDSA P-384 key is judged by the key rule too")
         v1("v1-key-p384-rule-not-on-nss", "pass", None, v1_record(base, [M["base"], P["base"]]),
-           keys_file(e_ml1, dict(e_ec1, status="revoked")), needs=True,
+           keys_file(e_ml1, dict(e_ec1, status="revoked")),
            note="nss: the ECDSA P-384 line is not looked at, nor its key")
         # one public key under two ids: the key rule runs over every entry that holds the line's key, the strictest first
         v1("v1-key-two-ids-window", "refuse", "key_not_valid_at_signing", v1_record(base, [M["base"]]),
@@ -1834,7 +1834,7 @@ def build(noble_dir):
         v1("v1-key-two-ids-p384-compromised-commercial", "refuse", "key_revoked",
            v1_record(base, [M["base"], P["base"]]),
            keys_file(e_ml1, e_ec1, dict(e_ec1, key_id=EC1 + "_again", status="compromised")), floor="commercial",
-           needs=True, note="commercial: the line's ECDSA P-384 key also under another id, compromised there")
+           note="commercial: the line's ECDSA P-384 key also under another id, compromised there")
         # a key_id that is the empty text names no key (as for version 0): the line is not looked at, and an entry
         # that carries it is not one the verifier reads
         v1("v1-line-key-id-empty", "refuse", "required_line_missing",
@@ -1900,7 +1900,7 @@ def build(noble_dir):
         v1("v1-key-file-other-entries-read", "pass", None, v1_record(base, [M["base"]]),
            keys_file(e_ml1, dict(e_ml2, status="compromised"), e_ec2, v1_entry(SLH, "slhdsa_shake_256f", b"\x02" * 64),
                      v1_entry(ED1, "ed25519", ed1_pub)),
-           needs=True, note="every other entry is read: another key's compromised entry, a P-384 key and an Ed25519 key "
+           note="every other entry is read: another key's compromised entry, a P-384 key and an Ed25519 key "
            "in their raw forms, and an entry of an algorithm the verifier does not know (read no further)")
         # the public key, the signature, the bound
         v1("v1-key-fingerprint-sha256", "refuse", "key_fingerprint_mismatch", v1_record(base, [M["base"]]),
@@ -1924,18 +1924,18 @@ def build(noble_dir):
            note="an ML-DSA-87 signature of 4,626 bytes")
         v1("v1-signature-p384-der", "refuse", "signature_malformed",
            v1_record(base, [M["base"], line(EC1, "ecdsa_p384", p384.signature(ec_der))]), both, floor="commercial",
-           needs=True, note="an ECDSA P-384 signature in DER")
+           note="an ECDSA P-384 signature in DER")
         v1("v1-signature-p384-r-zero", "refuse", "signature_malformed",
            v1_record(base, [M["base"], line(EC1, "ecdsa_p384", bytes(48) + ec_raw[48:])]), both, floor="commercial",
-           needs=True, note="r = 0")
+           note="r = 0")
         v1("v1-signature-p384-s-is-n", "refuse", "signature_malformed",
            v1_record(base, [M["base"], line(EC1, "ecdsa_p384", ec_raw[:48] + P384_N.to_bytes(48, "big"))]), both,
-           floor="commercial", needs=True, note="s = n")
+           floor="commercial", note="s = n")
         v1("v1-signature-not-canonical-base64", "refuse", "signature_malformed",
            v1_record(base, [line(ML1, "mldsa87", noncanonical_spellings(ml.signature(ml_sig["base"]))[0])]),
            keys_file(e_ml1), note="a base64 spelling of the signature that is not the canonical one")
         v1("v1-bound-4096", "pass", None, v1_record(texts["4096"], [M["4096"], P["4096"]]), both,
-           floor="commercial", needs=True, note="signed bytes of exactly 4,096 bytes")
+           floor="commercial", note="signed bytes of exactly 4,096 bytes")
         v1("v1-bound-4097", "refuse", "signed_bytes_over_bound", v1_record(texts["4097"], [M["4097"]]),
            keys_file(e_ml1), note="signed bytes of 4,097 bytes, whose ML-DSA-87 signature is valid")
         v1("v1-bound-4097-p384", "refuse", "signed_bytes_over_bound",
@@ -1943,7 +1943,7 @@ def build(noble_dir):
            note="the same bound for an ECDSA P-384 line")
         v1("v1-signed-before-key", "refuse", "key_not_valid_at_signing", v1_record(texts["early"], [M["early"]]),
            keys_file(e_ml1), note="the signed occurred_at is before the key's valid_from")
-        v1("v1-checkpoint-flags", "usage", None, v1_record(base, [M["base"]]), keys_file(e_ml1), needs=False,
+        v1("v1-checkpoint-flags", "usage", None, v1_record(base, [M["base"]]), keys_file(e_ml1),
            files={"checkpoint": ("checkpoint.txt", "not read\n"), "inclusion_proof": ("proof.json", {"not": "read"}),
                   "witness_policy": ("policy.txt", "not read\n")},
            note="the log checkpoint is checked for a record of version 0 only: its files given with one of version 1 "
@@ -1962,18 +1962,17 @@ def build(noble_dir):
         cosigned = dict(cut_env, cosignature=cos)
         both_keys, ed_only = keys_file(ed_entry(), ml_entry), keys_file(ed_entry())
 
-        def cut(case, expect, code, record, keys, cutover, needs=False, flags=(), note=""):
+        def cut(case, expect, code, record, keys, cutover, flags=(), note=""):
             c.file(case, "record.json", record)
             c.file(case, "keys.json", keys)
-            more = {"needs": ["mldsa87"]} if needs else {}
             c.case(case, "CUT", "receipt", expect, code, {"receipt": "record.json", "registry": "keys.json"},
-                   (["--pq-required-from", cutover] if cutover else []) + list(flags), note=note, **more)
+                   (["--pq-required-from", cutover] if cutover else []) + list(flags), note=note)
 
-        cut("cut-cosigned-after", "pass", None, cosigned, both_keys, "2026-11-01T00:00:00Z", needs=True,
+        cut("cut-cosigned-after", "pass", None, cosigned, both_keys, "2026-11-01T00:00:00Z",
             note="signed after the cutover with an ML-DSA-87 co-signature that verifies")
         cut("cut-cosigned-after-allow-classical-only", "pass", None, cosigned, both_keys, "2026-11-01T00:00:00Z",
-            needs=True, flags=["--allow-classical-only"], note="the same with the flag")
-        cut("cut-cosigned-at-the-instant", "pass", None, cosigned, both_keys, OCCURRED, needs=True,
+           flags=["--allow-classical-only"], note="the same with the flag")
+        cut("cut-cosigned-at-the-instant", "pass", None, cosigned, both_keys, OCCURRED,
             note="signed at the cutover instant itself, co-signed")
         cut("cut-ed25519-only-after", "refuse", "pq_missing", plain_env, ed_only, "2026-11-01T00:00:00Z",
             note="an Ed25519-only record signed after the cutover")
@@ -1984,7 +1983,7 @@ def build(noble_dir):
         cut("cut-ed25519-only-before", "pass", None, plain_env, ed_only, "2026-11-20T12:00:01Z",
             note="signed before the cutover: judged as before")
         cut("cut-forged-cosignature-after", "refuse", "pq_missing", dict(cosigned, cosignature=dict(
-            cos, signature=b64(forged))), both_keys, "2026-11-01T00:00:00Z", needs=True,
+            cos, signature=b64(forged))), both_keys, "2026-11-01T00:00:00Z",
             note="a co-signature over other bytes after the cutover establishes nothing")
         cut("cut-forged-cosignature-before", "pass", None, dict(cosigned, cosignature=dict(
             cos, signature=b64(forged))), both_keys, "2026-11-20T12:00:01Z", flags=["--allow-classical-only"],
@@ -2177,9 +2176,10 @@ CODES = [
     ("signature_malformed", [R, O, CH, A, T], None, "the signature is not canonical base64 of the algorithm's length"),
     ("signature_invalid", [R, O, CH, A, T], None, "the signature does not verify under the key"),
     ("signed_payload_unreadable", [O, CH, A, T], None,
-     "the signed bytes are not read by the reading rule as a JSON object (the chain check reads a row's signed bytes "
-     "before its signatures, to place it: a row of version 1 whose bytes the reading rule refuses answers this, where "
-     "the receipt verifiers and lab-verify, which judge the signatures first, answer signed_instant_unreadable)"),
+     "the signed bytes are not read by the reading rule as a JSON object (the offline check, the chain check and the "
+     "libraries answer this; on such a record signed with Ed25519 the receipt verifiers read the signed bytes for "
+     "occurred_at before they check its signature and answer signed_occurred_at_unreadable, which lab-verify passes "
+     "through)"),
     ("signed_metadata_missing", [R, CH, A, T], None, "the signed bytes carry no metadata object"),
     ("record_malformed", [A, T], None, "the record is not a four-field envelope"),
     ("record_form_ambiguous", [O, A, T], None, "the record file holds more than one record form (usage)"),
@@ -2357,8 +2357,28 @@ def minted(corpus):
                     corpus.files[os.path.relpath(full, ROOT)] = handle.read()
     taken = {row["id"] for row in corpus.rows}
     assert not taken & {row["id"] for row in rows}, "a minted row's id is taken"
+    assert not any("needs" in row for row in rows), "a minted row carries a hand-written needs mark"
     corpus.rows.extend(rows)
     corpus.files["minted.json"] = open(MINTED, "rb").read()
+
+
+# NEEDS. `needs` on a row is never written by hand: needs.json lists the ids tools/derive-needs.py derives (a receipt row
+# whose answer, from the reference verifier run without its vendored ML-DSA-87 file, is usage,
+# mldsa87_unavailable_in_runtime), and the marks are added to the rows here.
+NEEDS = os.path.join(ROOT, "needs.json")
+
+
+def needs(corpus):
+    assert not any("needs" in row for row in corpus.rows), "a row carries a hand-written needs mark"
+    with open(NEEDS, "rb") as handle:
+        raw = handle.read()
+    listed = set(json.loads(raw)["mldsa87"])
+    ids = {row["id"] for row in corpus.rows if row["surface"] == "receipt"}
+    assert listed <= ids, "needs.json names rows that are no receipt row: %s" % sorted(listed - ids)[:5]
+    for row in corpus.rows:
+        if row["id"] in listed:
+            row["needs"] = ["mldsa87"]
+    corpus.files["needs.json"] = raw
 
 
 def main(argv):
@@ -2371,6 +2391,7 @@ def main(argv):
         return 2
     corpus = build(noble)
     minted(corpus)
+    needs(corpus)
     table = (json.dumps({"format": "requisition-conformance/v1", "cases": corpus.rows}, indent=1, sort_keys=True,
                         ensure_ascii=True) + "\n").encode()
     outputs = dict(corpus.files)

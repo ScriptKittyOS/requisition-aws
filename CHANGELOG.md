@@ -1,5 +1,78 @@
 # Changelog
 
+## 0.5.1
+
+The conformance corpus is corrected: its `needs` marks (`tests/vectors/conformance/`, the byte copy of the offline
+verifier kit's release 0.5.1; `tests/conformance_run.py` is the kit's runner of the same release). Release 0.5.0 marked
+219 rows `needs: ["mldsa87"]` by hand. Run without ML-DSA-87, the Python receipt verifier answers 166 of them usage,
+`mldsa87_unavailable_in_runtime`, and the other 53 as their rows say (42 rows of class `V1D` and 11 of class `LK`);
+those 53 marks are removed, none was added, so 166 rows carry the mark now. The mark says that the reference verifier reaches the row's expected answer only after its ML-DSA-87 step: of the 166 rows, 52 expect a pass and 114 a refusal (66 `lab_authority_group_inconsistent`, 22 `lab_record_family_unsupported`, 6 `signature_invalid`, 4 `checkpoint_key_fork`, 4 `checkpoint_no_trusted_signature`, 4 `checkpoint_transition_unendorsed`, 3 `signature_malformed`, 2 `key_revoked`, 1 `line_algorithm_unknown`, 1 `pq_missing` and 1 `required_line_missing`), and most of these refusals are not about the ML-DSA-87 signature itself; a verifier without ML-DSA-87 must answer usage, `mldsa87_unavailable_in_runtime`, on all 166, so the order of the checks is part of the rule. The `note` of 14 rows of the corpus no longer begins with an internal label (the corpus is the kit's); no id, input or expected answer changed. Comments, tests and docs of this repository no longer carry the labels of the review that found a case, and the tests that scan the tracked files refuse such a label and read a file that is not UTF-8 instead of skipping it. Two things keep one, unchanged in this release: `tests/fixtures/verify_receipt_r4/verify_receipt.py`, a byte copy of a Requisition file that the label census does not read (its list of exempt files names it), in one comment; and the name of the script `deploy/gateway/g12-change-set.sh`, with the names it gives its outputs (`g12-change-set-out`, `template.g12.yaml`, `template.g12.diff`, `template.before-g12.yaml`, change sets `reqdemo-g12-<time>`), the word `g12` in the two lines it adds to its log of AWS writes, and the texts that name the script. In the corpus's `codes.json`, the meaning of `signed_payload_unreadable` named the wrong code for the receipt verifiers and lab-verify in 0.5.0 (`signed_instant_unreadable`; on a record signed with Ed25519 whose signed bytes the reading rule does not read, they answer `signed_occurred_at_unreadable`); it is corrected, and no row and no answer changed. The conformance corpus still holds 2,744 cases. No expected answer of a row changed.
+Except for the demos' module `requisition_aws/demo_flow.py` (the first fault below), no check, no answer and no code
+path of the package changed: its other Python files, compared as syntax trees with their strings set aside, are the
+same. The text of these five messages no longer carries a review label: the refusal of
+`requisition_aws/gate.py` when no key file is pinned now reads `no pinned key file: an unverified record is never
+remembered; refused` (a label in parentheses after "remembered" is removed); the description of the command
+`python -m requisition_aws.catalog` reads `Clear the interceptor's catalog marks (the operator's command).` (a label
+before "catalog marks" is removed); the single-instance notice of `requisition_aws/store.py`, which the store's and
+the Strands hook's warnings print, and the store's refusal to start without `REQUISITION_ALLOW_SINGLE_INSTANCE_STORE`
+say `the rollback memory is per instance` (a label in parentheses after "rollback memory" is removed); and
+`deploy/gateway/g12-change-set.sh` refuses with `refused: the template already carries this change` (it named the
+change by two labels). One text of data changed the same way: the `note` member of
+`deploy/registration/aws_demo_v2.INCOMPLETE.json`, the incomplete registration payload of the demo's tool at
+`schema_version` 2 that `deploy/registration/fill_gateway_digest.py` completes, now begins with `payments.refund_send at
+schema_version 2` (a label before it is removed). Comments and docstrings were reworded the same way. Comments
+that were wrong in 0.5.0 about what `deploy/gateway/g12-change-set.sh` does are corrected: it writes the changed template
+back to `$TEMPLATE` only with `--go --execute` (its header said with `--go`); without `--go` it writes the patched
+template and its diff to a local folder (`tests/test_gateway_change_set.py` said that it writes nothing); and the Lambda
+permission in its change set only adds an allow, so by itself it does not restrict who can invoke the interceptor (the
+same test file said that invoke is restricted to the Gateway); and a test of this repository runs the script without
+`--go`, with a stand-in for `aws` (its header said that nothing in this repository runs it). The runner, told `--without mldsa87`,
+expects the held-state file of every marked row that has a held-state input as the relying party started with it,
+whether or not the row names `held_after`. A correction to the 0.5.0 entry below: of the 2,369 rows of 0.4.0, two did change
+(compared by script: none removed, 375 added, 2 changed): `c10-offline-pass-writes` and `c10-receipt-pass-writes` now
+also expect the held log keys (`log_keys`) in `held_after`; the other 2,367 are unchanged.
+A correction to the 0.3.0 entry below: it says the offline verifiers answer one set of rules shared with every public
+verifier of Requisition's records; that set is the rules of the offline verifier kit's verifiers and of the
+`requisition-aws` and `requisition-ts` packages, which the conformance corpus pins, and `README.md` now says so of the
+code table.
+
+Release 0.5.0 has these faults, corrected here:
+
+- The demos' check without a network refused good records. `demo/run_airgap.py`, `demo/run_demo.py --airgap` and step 4
+  of `demo/rehearse.sh` run `bin/verify_offline.py` in a container, and did not tell it to accept the signers `dev` and
+  `kms`, as the same check outside the container does. So every record signed by a development key was refused there.
+  Both checks now take the two signers from one constant, and a test compares the two command lines flag by flag.
+- The interceptor demo refused the approved call. `demo/run_interceptor_local.py` (step 2 of `demo/rehearse.sh`) used
+  the interceptor's default, which accepts the signer `kms` alone, so with a server that signs with a development key
+  every record was refused, `signer_not_accepted`. The demo now accepts `dev` and `kms`, and its transcript says so; when
+  `REQUISITION_ACCEPT_SIGNERS` is set, that value is used. The interceptor's default is unchanged: `kms` alone.
+- The interceptor demo reported success (exit 0) whenever the records it had received verified, even when the approved
+  call was refused. It now exits 1, and its transcript says why, when the approved call is not passed on or when a call
+  is passed on without an approval of its own.
+- No test that runs by default showed either of the first two faults (the test of the container runs only when asked
+  for, and needs docker). Now one test runs the interceptor demo to its end, and one runs steps 1 to 3 of
+  `demo/rehearse.sh`, both against the tests' stand-in for the server.
+- The commands given for two demos did not run as written: the commands for `demo/run_demo.py` in `README.md` did not
+  set `REQUISITION_LAB_KEY_FILE`, and the text at the head of `demo/run_interceptor_local.py` named neither that variable
+  nor `REQUISITION_DEMO_DIR`; the demos stop without them. Both texts now name them, and the head of
+  `demo/run_target_local.py` names `REQUISITION_DEMO_DIR`. The list of what a demo needs in `README.md` names the key
+  file too. `README.md` now gives the name of the folder the demo writes its records to as the demo makes it: the
+  transcript's name without its extension, then `-records`.
+- The list of variables in `deploy/lambda/interceptor_entry.py` did not name `REQUISITION_ACCEPT_SIGNERS`, which the
+  interceptor reads (default: `kms` alone). It does now.
+- The tests could not be loaded with `cryptography` 46, which the package accepts: they sign with its ML-DSA-87, and
+  48.0.0 is the first release whose published wheel can do that (measured on Linux x86_64). The development requirements
+  and `CONTRIBUTING.md` now say 48.0.0 or later for the tests. The package's own requirement is unchanged.
+- `deploy/gateway/capture_tools_list.py --go` without usable AWS credentials ended in a traceback. It now says in one line
+  that it has none and exits 1; nothing is sent.
+- `README.md` told the reader to install from the unpacked offline bundle and named the check of the bundle after that.
+  It now gives the order: check the bundle file against the release's signed digest lists, unpack it, install. It also
+  says that the bundle's own list of digests does not prove where the bundle came from.
+- `.github/release/test-release-scripts.sh` failed in a checkout that holds the tag of its own version, because it made a
+  test tag of the same name in a clone; those clones now take no tags.
+
+The test suite passes with CPython 3.12.3, 3.13.12 and 3.14.3 on Linux x86-64.
+
 ## 0.5.0
 
 The offline verifiers answer the conformance corpus of 2,744 cases (`tests/vectors/conformance/`, the byte copy of

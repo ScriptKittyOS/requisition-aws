@@ -42,6 +42,8 @@ WORKFLOW = re.compile("|".join([
     r"(?<![A-Za-z])[Rr][Ss]" + r"[Dd][Kk](?![A-Za-z])", r"R-" + r"SDK",
     # how the project speaks of merging a change and of a group of changes
     r"(?i:\blan" + r"d(?:ing|ed)\b)", r"(?i:\bser" + r"ies\b)",
+    # the private server tree named as one block (a public text says what the server does, not what it is called inside)
+    r"(?i:mono" + r"lith)",
     # a numbered round of the work, a shape named after the one who reviewed it, a vector by the specification's own number
     r"(?i:\bro" + r"und[- ][0-9]+\b)", r"(?i:review" + r"er's)", r"\bV-[0-9]+" + r"-[0-9]+\b",
 ]))
@@ -112,6 +114,9 @@ PUBLIC_COMMITS = {
     "c9b00387": "this repository's public tag v0.4.0: the commit it names (VERSIONS)",
     "afb85a87": "this repository's public tag v0.4.0: the tag object (VERSIONS)",
     "85da8756": "this repository's public tag v0.4.0: the tree of its commit (VERSIONS)",
+    "634748a8": "this repository's public tag v0.5.0: the commit it names (VERSIONS)",
+    "dfd6ea3c": "this repository's public tag v0.5.0: the tag object (VERSIONS)",
+    "6919d830": "this repository's public tag v0.5.0: the tree of its commit (VERSIONS)",
 }
 # the token right after one of these is named as what it is (a tree id of requisition_aws/, or a digest)
 NAMED_NOT_A_COMMIT = re.compile(r"(?:requisition_aws tree: `|\"requisition_aws_tree\": \"|(?i:sha-?256:? ))$")
@@ -199,15 +204,43 @@ def _tracked_files():
     return [name for name in out.decode("utf-8").split("\0") if name]
 
 
+def _decode(data):
+    """(text, is_utf8): the bytes as UTF-8 text, or, when they are not UTF-8, as Latin-1, which never fails and keeps
+    every ASCII character in place, so a census still reads a path or a word in a file of another encoding."""
+    try:
+        return data.decode("utf-8"), True
+    except UnicodeDecodeError:
+        return data.decode("latin-1"), False
+
+
 def _tracked_texts():
     for name in _tracked_files():
         path = REPO / name
         if not path.is_file():
             continue
-        try:
-            yield name, path.read_bytes().decode("utf-8")
-        except UnicodeDecodeError:
-            continue
+        yield name, _decode(path.read_bytes())[0]
+
+
+def _tracked_not_utf8():
+    return [name for name in _tracked_files() if (REPO / name).is_file() and not _decode((REPO / name).read_bytes())[1]]
+
+
+# Tracked files that are not UTF-8 text (each with its reason). Empty: every tracked file of this repository is UTF-8.
+# A file that is not UTF-8 is read through Latin-1 by every census here, and is a failure of the test below unless it is
+# named here as a binary file.
+NAMED_BINARY = {}
+
+
+def test_every_tracked_file_is_utf8_text_or_a_named_binary():
+    assert [n for n in _tracked_not_utf8() if n not in NAMED_BINARY] == []
+    assert [n for n in NAMED_BINARY if n not in _tracked_not_utf8()] == [], "a named binary is tracked and not UTF-8"
+
+
+def test_a_file_that_is_not_utf8_is_read_by_the_census_not_skipped():
+    planted = b"caf\xe9 \xff " + b"/ho" + b"me/someone/x\n"
+    text, utf8 = _decode(planted)
+    assert not utf8 and HOME_PATH.search(text), "a Latin-1 file with a home path is read and refused"
+    assert _decode("caf\u00e9 \ufffd".encode("utf-8")) == ("caf\u00e9 \ufffd", True)
 
 
 def _tracked_lines_matching(pattern, exempt=lambda name: False, drop=None):
@@ -242,6 +275,57 @@ def test_no_tracked_file_names_a_private_working_folder():
 def test_no_tracked_file_speaks_the_internal_workflow():
     hits = _tracked_lines_matching(WORKFLOW, exempt=_workflow_exempt, drop=WORKFLOW_DROP)
     assert hits == [], "tracked files with internal workflow wording: %s" % hits
+
+
+# a finding or round label of the project's review work: the letter F or G and digits (a small letter may follow), or the
+# same after "pre-" ("the pre-" and a label); a flake8 code after "noqa:" is a name of that tool and is dropped first
+LABEL = re.compile(r"\b(?:pre-)?[F" + r"G][0-9]+[a-z]?\b")
+NOQA = re.compile(r"noq" + r"a:[ A-Z0-9,]*")
+
+
+# a run of 40 or more base64 or base64url characters: a digest, a signature, a proof (random bytes, in which a label
+# occurs by chance between two slashes)
+LONG_TOKEN = re.compile(r"[A-Za-z0-9+/_-]{40,}={0,2}")
+
+
+class _Drop:
+    """What the label census does not read in a line: a flake8 code, the base64 value of a signature or a key (the
+    workflow census drops the same values), and any long run of base64 characters."""
+
+    @staticmethod
+    def sub(_replacement, line):
+        return LONG_TOKEN.sub("", WORKFLOW_DROP.sub("", NOQA.sub("", line)))
+
+
+LABEL_DROP = _Drop()
+# Text this repository does not author, or that is data, so the label census does not read it (each with its reason).
+LABEL_EXEMPT = {
+    "tests/fixtures/verify_receipt_r4/verify_receipt.py": "a byte copy of Requisition's file (its PROVENANCE.md)",
+    "tests/vectors/canonical_v4/negative/cases.jsonl": "a byte copy of the public canonical v4 vectors (its PROVENANCE.md): "
+                                                       "a hexadecimal byte value in a description, not a label",
+}
+
+
+def test_no_tracked_file_carries_a_finding_label():
+    hits = _tracked_lines_matching(LABEL, exempt=lambda name: name in LABEL_EXEMPT, drop=LABEL_DROP)
+    assert hits == [], "tracked files with a finding label (write the words, not the label): %s" % hits
+
+
+def test_the_label_census_finds_a_label_and_keeps_a_flake8_code():
+    for line in ["see (F" + "1)", "the pre-" + "G" + "1 limit", "G" + "2: the digest", "F" + "1b: the chain"]:
+        assert LABEL.search(NOQA.sub("", line)), line
+    for line in ["import x  # noq" + "a: F" + "401", "id F-1", "FG1", "XG1"]:
+        assert not LABEL.search(NOQA.sub("", line)), line
+    # A bare two-character hexadecimal byte written alone (an F and a digit) DOES match: the census cannot
+    # tell it from a label, which is why the canonical v4 vectors (a byte copy that names such bytes) are exempt
+    # by name above.
+    assert LABEL.search("a byte F" + "0 overwritten")
+
+
+def test_the_label_exemptions_are_exact():
+    texts = dict(_tracked_texts())
+    for name in LABEL_EXEMPT:
+        assert name in texts and any(LABEL.search(NOQA.sub("", line)) for line in texts[name].splitlines()), name
 
 
 def test_no_tracked_file_names_a_private_commit():
@@ -411,6 +495,7 @@ KEPT_PATHS = {
     ".gi" + "thub/release/checker-deps/package-lock.json": "a file of the offline verifier kit's release workflow, named by this repository's copy of the workflow check",
     ".gi" + "thub/release/verify-release-sums.mjs": "a file of the offline verifier kit's release workflow, named by this repository's copy of the workflow check",
     ".gi" + "thub/release/hex-publish.sh": "a file of the offline verifier kit's release workflow, named by this repository's copy of the workflow check",
+    "too" + "ls/derive-needs.py": "a program of the offline verifier kit, named by the corpus README and tools/build.py",
     "too" + "ls/check-kit-archive.py": "a program of the offline verifier kit, named by this repository's copy of the release script tests",
     "/usr/bi" + "n/env": "the system's env, in the first line of a program",
     "/bi" + "n/sh": "the system's shell (tests/test_verify_chain.py)",

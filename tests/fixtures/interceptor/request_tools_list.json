@@ -1,5 +1,5 @@
 {
-  "_comment": "AWS documented shape, fetched 2026-11-09, not a live Gateway. The REQUEST interceptor input example, verbatim in structure (placeholders filled), passRequestHeaders true. Authorization is a SigV4 header (G1: the deployed Gateway is AWS_IAM inbound; the documented example shows a bearer), changed 2026-11-10.",
+  "_comment": "AWS documented shape, fetched 2026-11-09, not a live Gateway. The REQUEST interceptor input example, verbatim in structure (placeholders filled), passRequestHeaders true. Authorization is a SigV4 header (the deployed Gateway is AWS_IAM inbound; the documented example shows a bearer), changed 2026-11-10.",
   "_source": [
     "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-interceptors-types.html",
     "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-interceptors-configuration.html"

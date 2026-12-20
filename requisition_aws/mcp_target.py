@@ -63,7 +63,7 @@ after the approvals (a new JSON-RPC id) executes once. The arguments object's ``
 a configured value, or a header the gateway forwards (``metadataConfiguration``); it is not the
 transport session, which the gateway may vary per call (not measured: only a live call shows it).
 
-THE CALLER HEADER (G1): under stateless MCP the
+THE CALLER HEADER: under stateless MCP the
 transport session is absent, so without more the call key is ``(target id, "", JSON-RPC id,
 act_hash)``, every caller signs the one configured ``session``, and one caller could spend another's approval.
 So ``caller_header`` (``REQUISITION_CALLER_HEADER``) is REQUIRED: ``from_env`` refuses to start without it, and
@@ -93,7 +93,7 @@ read, the position memory write) does not use the approval up: the retry runs th
 
 LIMITS: the store is one local file (per microVM on Runtime; no durable store is built here), and ``from_env``
 refuses to start on it unless ``REQUISITION_ALLOW_SINGLE_INSTANCE_STORE`` is exactly ``1`` (store.py ``from_env``).
-F1 (fence.py): every signed record read enters the store's position
+The position memory (fence.py): every signed record read enters the store's position
 memory (a different record at a held position: ``authority_equivocated``, both kept as evidence) and
 the run is claimed on the statement AND the approval it names (``approval_already_used`` for a
 re-minted statement). On Runtime that memory is per microVM: the deployed target makes NO rollback
@@ -514,7 +514,7 @@ class McpTarget:
         if not self.gate.runnable(decision):
             return self._error(f"the allow's exec_not_after ({decision.exec_not_after}) has passed; the tool did not run", meta)
         store = self.gate.store
-        # F1: one atomic claim of the statement AND its approval, persisted BEFORE the tool runs
+        # position memory: one atomic claim of the statement AND its approval, persisted BEFORE the tool runs
         admission = self.gate.claim(decision, {"state": "running", "key": key, "tool": name, "form": "target"})
         if admission.code == fence.ALLOW_ALREADY_RELEASED:  # replayed: true, a release this store never held
             return self._error(f"statement {decision.statement_id[:16]}... is not run: "
@@ -623,7 +623,7 @@ def from_env(env: dict | None = None) -> tuple[McpTarget, dict]:
     REQUISITION_STORE_BACKEND   default (and today only) "file"
     REQUISITION_TARGET_ID   this target's id (part of every call key)
     REQUISITION_AGENT, REQUISITION_SESSION, REQUISITION_SESSION_HEADER   the arguments object
-    REQUISITION_CALLER_HEADER   REQUIRED: the caller-namespace header (G1; a namespace, never an identity)
+    REQUISITION_CALLER_HEADER   REQUIRED: the caller-namespace header (a namespace, never an identity)
     REQUISITION_ALLOW_LEGACY_SESSION_CALLER  "1": start WITHOUT a caller header (one unverified caller for everyone;
                             it warns at every start). Unset or "0" without a caller header refuses to start
     REQUISITION_APPROVAL_BASE   the console base URL for approval links

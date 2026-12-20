@@ -22,7 +22,7 @@ So the adapter remembers, before each call:
   only for a verified decision of the same receipt hash: an allow is acted on only when this store holds its
   release (gate.py, fence.py). Keyed on the pair, a release recorded from an altered payload is a row of its own
   and never stands in the way of the genuine payload's.
-* F1 (fence.py): ``positions`` (every signed record read, by its signed (chain_scope,
+* The position memory (fence.py): ``positions`` (every signed record read, by its signed (chain_scope,
   sequence)), ``approvals`` (the approval-keyed spend), ``statement_approvals`` (statement id -> the
   approval it names, as read) and ``evidence`` (equivocation pairs). ``admit`` checks and writes them,
   and the claim, in ONE transaction.
@@ -49,7 +49,7 @@ this package: ``file`` is the only name.
 
 What the opt-in does and does not give up. With per-instance stores the release rule above still holds (only the
 instance that received ``replayed: false`` acts), so one approval never runs twice. What is lost is availability
-and memory: a retry that lands on another instance is refused there and needs a new approval, and F1's position
+and memory: a retry that lands on another instance is refused there and needs a new approval, and the position
 memory and approval-keyed spend (fence.py) are per instance.
 """
 
@@ -291,7 +291,7 @@ class Store:
     def has_run(self, statement_id: str) -> bool:
         return self.get("ran", statement_id) is not None
 
-    # --- F1: position memory, approval-keyed spend, evidence (fence.py) -----------------------------
+    # --- position memory, approval-keyed spend, evidence (fence.py) -----------------------------
 
     def admit(self, record: dict, *, spend: dict | None = None) -> "fence.Admission":
         """ONE transaction (fence.py's two rules). ``record``: a four-field envelope whose signature the
@@ -372,7 +372,7 @@ BACKENDS: dict[str, Callable[[Mapping[str, str], str], Store]] = {"file": _file_
 
 SINGLE_INSTANCE_NOTICE = ("An allow is acted on only by the instance that received its first release (replayed: "
                           "false); a retry that reaches another instance is refused and needs a new approval; the "
-                          "rollback memory (F1) is per instance. Not for a deployment with more than one instance.")
+                          "rollback memory is per instance. Not for a deployment with more than one instance.")
 
 
 def from_env(env: Mapping[str, str], default_path: str) -> Store:
@@ -403,7 +403,7 @@ def from_env(env: Mapping[str, str], default_path: str) -> Store:
             f"this package has no shared conditional-write store ({BACKEND_SETTING}: {', '.join(sorted(BACKENDS))}). "
             "Set it only where exactly one instance of this deployment runs (a local run, a demo). With several "
             "instances an approved call whose retry reaches another instance is refused there and needs a new "
-            "approval, and the rollback memory (F1) is per instance; refusing to start")
+            "approval, and the rollback memory is per instance; refusing to start")
     log.warning("requisition-aws: SINGLE-INSTANCE STORE (%s=1). The %s store is seen by this instance only. %s",
                 SINGLE_INSTANCE_OPT_IN, name, SINGLE_INSTANCE_NOTICE)
     return backend(env, default_path)

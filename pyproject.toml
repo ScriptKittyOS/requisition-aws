@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "requisition-aws"
-version = "0.5.0"
+version = "0.5.1"
 description = "AWS demo adapters for Requisition (Strands hook, AgentCore Gateway REQUEST interceptor and MCP server target); the source distribution carries the offline record and account-chain checks."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -44,7 +44,9 @@ only-include = ["requisition_aws", "bin", "demo", "deploy", "tests", "pyproject.
 exclude = ["**/__pycache__"]
 
 [dependency-groups]
-dev = ["pytest", "strands-agents==1.64.0", "botocore[crt]>=1.43.126"]  # the demo (Bedrock) runs from the dev env
+# the tests sign with cryptography's ML-DSA-87, and 48.0.0 is the first release whose published wheel can do that
+# (measured on Linux x86_64); the package itself needs 46 or later (above)
+dev = ["pytest", "cryptography>=48", "strands-agents==1.64.0", "botocore[crt]>=1.43.126"]  # the demo (Bedrock) runs from the dev env
 
 [tool.uv]
 package = false
